@@ -1,12 +1,13 @@
 # ADR 0102: Rewinding a game with external state
 
 - **Date:** 2026-12-26
-- **Status:** Proposed
+- **Status:** Accepted
+- **Accepted:** 2026-12-26, by the user, with all six recommendations
 - **Builds on:** [ADR 0002](0002-hot-state-and-checkpoint-spine.md), [ADR 0074](0074-core-and-optional-modules.md), [ADR 0084](0084-headless-replay.md), [ADR 0094](0094-awards-stats-and-saves-in-the-cloud.md), [ADR 0101](0101-hot-state-save-and-load.md)
 - **Extends:** [ADR 0020](0020-live-timeline-and-rolling-dvr.md)
 - **Amends:** [ADR 0086](0086-online-play-under-sausage-dev.md)
 
-## Open questions
+## Open questions (answered as recommended on 2026-12-26)
 
 1. **When may we resume from the past?** Recommend a private writable fork for every mutable store and refusal while attached to a live peer in a game using this protocol. For an opted-in online game, recover a trap only by reproducing the committed external observations, roots and effects through the last completed tick. Local state may change as on a normal reload. A mismatch or missing transport journal can end the connected session. Keep today's online behaviour for games that do not opt in.
 2. **Must every take travel alone?** Recommend self-contained by default. Allow explicitly local takes with immutable dependencies and a stated retention limit. Refuse export if neither is possible. A crash can leave diagnostics alone when the data exceeds the crash quota or cannot be exported.
@@ -158,3 +159,13 @@ Register new proofs in compat/checks.toml as they land. Run the native fixture u
 - No persistent branch UI, automatic reconciliation with a live server, general SQL API, production save format or network rollback algorithm. The cost of retaining real simulation workloads remains unknown.
 
 ## As built
+
+### Slice 1
+
+### Slice 2
+
+### Slice 3
+
+### Slice 4
+
+### Slice 5

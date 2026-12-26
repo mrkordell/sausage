@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-23
 - **Status:** Accepted
-- **Extended by:** [ADR 0102](0102-external-history.md) (proposed)
+- **Extended by:** [ADR 0102](0102-external-history.md)
 - **Refines:** [ADR 0010](0010-record-and-loop.md), [ADR 0011](0011-ask-the-player.md), [ADR 0013](0013-pictures-of-play.md)
 - **Depends on:** [ADR 0018](0018-unified-time-timelines-and-feel.md), [ADR 0019](0019-areas-and-triggers.md)
 

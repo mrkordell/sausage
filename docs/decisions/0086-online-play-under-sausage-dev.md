@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-25
 - **Status:** Accepted. Parts 1 to 5 are built: see [As built: parts 1 and 3](#as-built-parts-1-and-3), [What part 2 built](#what-part-2-built), [As built: part 4](#as-built-part-4) and [As built: part 5](#as-built-part-5). Part 6 is optional and open
-- **Amended by:** [ADR 0102](0102-external-history.md) (proposed, opted-in games only)
+- **Amended by:** [ADR 0102](0102-external-history.md) (opted-in games only)
 - **Builds on:** [ADR 0010](0010-record-and-loop.md) (takes), [ADR 0020](0020-live-timeline-and-rolling-dvr.md) (DVR), [ADR 0071](0071-each-load-its-own-across-reloads.md) (reload), [ADR 0074](0074-core-and-optional-modules.md) (links outside the game), [ADR 0084](0084-headless-replay.md) (`loop run`)
 - **Is:** slice 9 of [ADR 0079](0079-netcode.md)
 
@@ -91,10 +91,10 @@ A game can also use a link without `netcode`. So the `Sockets` of `net_dev` are 
 |---|---|
 | The host saves an edit | Nothing |
 | The host's new build does not compile | Nothing; the old one goes on |
-| The host traps | The game stands still (`Stalled` after 45 ticks). It goes on with the build that fixes it |
+| The host traps without ADR 0102 | The game stands still (`Stalled` after 45 ticks). It goes on with the build that fixes it |
 | The host holds, scrubs or loops | The same. Their input of that time is not used |
 | The host steps past the newest tick | One tick of the game for each step |
-| The host goes on from an earlier tick | The world jumps to there. They stay in it, with their seats |
+| The host goes on from an earlier tick without ADR 0102 | The world jumps to there. They stay in it, with their seats |
 | A guest saves an edit | News `Back`, without an `Absent`. Its seats are kept, and it blanks for a moment |
 | A guest traps, holds or scrubs | `Absent` after 5 s, as on a bad line, then `Back` |
 

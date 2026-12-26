@@ -108,3 +108,4 @@ How to write one is in [ADR 0092](0092-how-we-write-adrs.md); begin with [TEMPLA
 | [0099](0099-one-reader-of-packs.md) | One Reader of Packs: C Gets Only the Pieces | Accepted | all |
 | [0100](0100-jobs-and-effort-budgeting.md) | Effort Budgets, Steppable Jobs, and Bounded Async Lanes | Accepted | 5/6, 1 undecided |
 | [0101](0101-hot-state-save-and-load.md) | `core.HotState` Owns Binary Save and Load | Accepted | all |
+| [0102](0102-external-history.md) | Rewinding a game with external state | Accepted | 0/5 |
