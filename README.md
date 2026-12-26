@@ -121,7 +121,7 @@ In a new git worktree, run `bun tools/build_deps.ts` too: it copies what the mai
 
 `bun tools/compat.ts` shows what was tested on which platform and is still up to date. `bun tools/compat.ts run` tests the rest on this machine. See [ADR 0054](docs/decisions/0054-compatibility-matrix.md). Among them are the packages with C code under the address sanitizer (`audio-asan`, `net-asan`, `jolt-asan`, `steam-asan`, `host-asan`, `sdl3-asan`), on Linux.
 
-Blood does not delete its caches of git worktrees that are gone. `bun tools/clean_caches.ts` lists them, and `--delete` deletes them.
+Run `blood cache prune --dry-run` to see how much space Blood can reclaim, including caches of removed worktrees.
 
 ## License
 

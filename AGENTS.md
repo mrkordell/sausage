@@ -54,5 +54,5 @@ Several agents often work here at once. What ran out then was the GPU's memory, 
 
 - **Measure alone.** GPU timings taken beside other work were thrown away and taken again. On Linux, start a benchmark with `flock "$XDG_RUNTIME_DIR/sausage-gpu.lock" COMMAND`: it waits for its turn, and nobody has to poll `nvidia-smi`. Build first, so that the turn is short.
 - **`gpu.no_device: Failed to create logical device!` can mean that the GPU's memory is full.** Look at `nvidia-smi` before you look for a fault in the code, and run the test again when there is room.
-- **Blood keeps the caches of removed worktrees.** They are in `<cache>/v1/ws`, often more than 1 GB for each. `bun tools/clean_caches.ts` lists those whose checkout is gone, and deletes them only with `--delete`, which is for the user or whoever merges. The script goes when Blood does this itself, which is planned for 0.0.24.
+- **Blood 0.0.24 counts workspace caches in `blood cache prune`.** Use `blood cache prune --dry-run` to see how much it would remove. Leave deletion to the user or whoever merges.
 - **Tests need no turn.** Four runs of GPU tests side by side took no longer than one after the other.

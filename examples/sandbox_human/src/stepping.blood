@@ -133,8 +133,9 @@ pub fn Climber.start(c: Flight, seed: u64, f: human.Figure) -> Climber needs { p
 pub fn Climber.step(mut x: Climber, f: human.Figure) needs { platform.Physics } fails { core.Diagnostic } {
     let root = x.a.pose.root
     let pace = if x.tick < 30u32 { human.Pace.Idle } else if x.c.way == .Run { human.Pace.Run } else { human.Pace.Walk }
-    // Who falls to one side comes back to the middle.
-    let dir = if std.f32.abs(root.x) > 1.0f32 && x.tick > 30u32 { core.V3.new(-root.x * 0.4f32, 0.0f32, 1.0f32).normalized() } else { x.dir }
+    // Blend the correction near the edge so crossing it does not reverse the steering in one tick.
+    let weight = if x.tick > 30u32 { std.f32.clamp((std.f32.abs(root.x) - 0.8f32) / 0.2f32, 0.0f32, 1.0f32) } else { 0.0f32 }
+    let dir = if weight > 0.0f32 { x.dir.lerp(core.V3.new(-root.x * 0.4f32, 0.0f32, 1.0f32).normalized(), weight).normalized() } else { x.dir }
     if x.c.push != 0.0f32 && !x.pushed && x.tick > 60u32 && root.z > FLIGHT_AT + 0.10f32 + x.c.tread * (x.c.count / 2u32).to_f32() {
         x.pushed = true
         platform.Physics.flush([platform.BodyCmd { id: x.a.doll.bodies[1], flags: platform.CMD_IMPULSE, ix: x.c.push, iz: -std.f32.abs(x.c.push) * 0.6f32 }])

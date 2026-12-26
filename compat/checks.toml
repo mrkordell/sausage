@@ -26,15 +26,6 @@ about = "The checker of the ADRs finds each kind of error"
 run = "bun test ./tools/check_adrs.test.ts"
 covers = ["tools/check_adrs.ts", "tools/check_adrs.test.ts", "tools/lib"]
 
-# This one and tools/clean_caches.ts go when Blood empties v1/ws itself, which is planned for 0.0.24.
-[[check]]
-id = "clean-caches"
-about = "What tools/clean_caches.ts would delete of Blood's caches, and what it leaves alone: a drive that is not mounted, a cache in use, links out of the cache, and anything it does not know"
-run = "bun test ./tools/clean_caches.test.ts"
-covers = ["tools/clean_caches.ts", "tools/clean_caches.test.ts", "tools/lib"]
-not_on.windows = "the script deletes on Linux only, where it can see which process uses a cache"
-not_on.macos = "the script deletes on Linux only, where it can see which process uses a cache"
-
 [[check]]
 id = "build-deps-voice"
 about = "libopus builds from its pinned sources, for games with voice (ADR 0075)"

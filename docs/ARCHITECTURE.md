@@ -100,10 +100,10 @@ Lessons from the early prototypes (Blood `0.0.19`) that govern Sausage's design:
 - **Blood started from Blood:** what a pinned Blood starts, such as a program under `blood run` and every test, has `BLOOD_TOOLCHAIN_ACTIVE` in its environment, and a `blood` started from there goes by no pin. Take it out, as `blood_command` in `packages/cli/src/main.blood` does.
 - **A cache that others may write to:** 0.0.23 does not use `~/.cache/blood`, or `toolchain` in it, when the group may write there. It says so on each run and works in `/tmp`. An older Blood made them so where the umask is 002, as on many Linux systems. The cure is `chmod go-w ~/.cache/blood ~/.cache/blood/toolchain`.
 
-To raise it:
+To raise it, keep the old version number for `--from`. If the installed Blood is the target version, `BLOOD_TOOLCHAIN=local` lets it run in a workspace that still pins the old one.
 
-1. In the root: `blood toolchain install X.Y.Z`, `blood toolchain use X.Y.Z` and `blood pkg update`, as `package.lock` pins Blood's own packages to the same version. Then `blood check`, and `blood build packages/cli -o build/sausage`.
-2. In `games/ragball`, `examples/fireflies`, `examples/sandbox_nav` and `examples/sandbox_scene`: `blood toolchain use X.Y.Z`, `../../build/sausage sync` and `blood pkg update`. In `examples/dev_proof/fixture` only the first.
+1. In the root, run `blood toolchain install X.Y.Z`, `blood toolchain use X.Y.Z` and `blood pkg update`, as `package.lock` pins Blood's own packages to the same version. Preview the bundled migrations with `blood rewrite --to X.Y.Z --from OLD`. Review the diff and repeat with `--apply --allow-dirty`. Then run `blood check` and `blood build packages/cli -o build/sausage`.
+2. In `games/ragball`, `examples/fireflies`, `examples/sandbox_nav` and `examples/sandbox_scene`, run `blood toolchain use X.Y.Z`, `../../build/sausage sync` and `blood pkg update`. Repeat both rewrite commands with one `--in DIR` per game source directory to exclude generated files under `.sausage`. In `examples/dev_proof/fixture` only change the pin. Check its migrations in a synced copy.
 3. Write `packages/core/licenses/blood.txt` again, out of the licences in `~/.blood/toolchains/vX.Y.Z`.
 4. Run all of the checks in [AGENTS.md](../AGENTS.md). The tests of `packages/cli` name a game or a licence that was forgotten.
 

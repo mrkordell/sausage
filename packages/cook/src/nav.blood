@@ -31,7 +31,8 @@ priv fn bake_scenes(s: Setup, old: Record, mut new: Record, mut r: Report) needs
         let before = [b.clone() for b in baked if is_nav_of(b, name)]
         // The scene as it was has the ground that it had. In a folder that nobody may look into, this is there already.
         if e.inputs.is_empty() { for b in before { if !at.contains(b.name) { r.assets.push(line_of(b, .Failed)); new.files.push(as_failed(b)) } }; continue }
-        let table = (e.scene ?? SceneView {}).nav ?? continue
+        let .Some(scene_view) = e.scene else { continue }
+        let .Some(table) = scene_view.nav else { continue }
         let wrong = try {
             for (b, changed) in bake_scene(s, new.files.view_of(), at, e, table, before)? { r.assets.push(line_of(b, if changed { .Cooked } else { .Unchanged })); new.files.push(b.clone()) }
             Option<core.Diagnostic>.None
@@ -83,7 +84,13 @@ priv fn key_of_level(input: nav_bake.BakeInput) -> u64 {
 /// The ground for each body of the scene `e`, and whether it is news.
 priv fn bake_scene(s: Setup, files: [Entry], at: Map<str, u64>, e: Entry, table: scene.NavTable, before: Vec<Entry>) -> Vec<(Entry, bool)> needs { std.sys.Fs } fails { core.Diagnostic, std.sys.IoError } {
     let looks = mixed_text(mixed(mixed(BAKE_VERSION, e.content.hash), e.content.bytes), std.json.encode(scene.NavTable { bodies: [], ..table.clone() }))
-    for u in (e.scene ?? SceneView {}).uses { if assets.kind_of(u.asset) == .Some(.Mesh) { looks = mixed(mixed_text(looks, u.asset), if at.lookup(u.asset) is .Some(i) { files[i].content.hash } else { 0u64 }) } }
+    if e.scene is .Some(scene_view) {
+        for u in scene_view.uses {
+            if assets.kind_of(u.asset) == .Some(.Mesh) {
+                looks = mixed(mixed_text(looks, u.asset), if at.lookup(u.asset) is .Some(i) { files[i].content.hash } else { 0u64 })
+            }
+        }
+    }
     let path = "${s.source}/${e.name}"
     let raw = std.text.from_utf8_lossy(std.sys.Fs.read(path)?.view_of())
     let read: Option<(nav_bake.BakeInput, u64)> = .None
