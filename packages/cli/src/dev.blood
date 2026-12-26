@@ -13,6 +13,7 @@ priv const ART_LOOK_NS: u64 = 15_000_000u64
 pub struct DevArgs {
     pub json: bool = false
     pub headless: bool = false
+    pub fixed_window: bool = false
     /// Whether the timeline is there from the start.
     pub timeline: bool = false
     /// Whether the game's editor opens in its window at once.
@@ -27,9 +28,10 @@ pub struct DevArgs {
 /// What the command line leaves out is as the manifest has it.
 priv fn parse_dev_args(args: [str], json_out: bool, manifest: DevSetup) -> DevArgs fails { core.Diagnostic } {
     let a = DevArgs { json: json_out, setup: manifest.twin() }
-    for (name, value) in flags("sausage dev", args, ["--perf", "--dvr", "--text", "--mods", "--simulate-missing"], ["--jsonl", "--headless", "--timeline", "--edit", "--stop"])? {
+    for (name, value) in flags("sausage dev", args, ["--perf", "--dvr", "--text", "--mods", "--simulate-missing"], ["--jsonl", "--headless", "--fixed-window", "--timeline", "--edit", "--stop"])? {
         match name {
             "--jsonl" => { a.json = true },
+            "--fixed-window" => { a.fixed_window = true },
             "--headless" => { a.headless = true },
             "--timeline" => { a.timeline = true },
             "--edit" => { a.edit = true },
@@ -38,7 +40,7 @@ priv fn parse_dev_args(args: [str], json_out: bool, manifest: DevSetup) -> DevAr
             "--perf" => { a.setup.perf = check_channels(value, "")? },
             "--dvr" => { a.setup.seconds = .Some(whole_arg("--dvr", value, MOST_SECONDS)?) },
             "--text" => { a.setup.text = check_text(value, "", "--text")? },
-            _ => fail diag_with_code(core.unknown_field("sausage dev", name, ["--jsonl", "--headless", "--timeline", "--edit", "--perf", "--dvr", "--text", "--mods", "--simulate-missing", "--stop"]), "cli.unknown_arg"),
+            _ => fail diag_with_code(core.unknown_field("sausage dev", name, ["--jsonl", "--headless", "--fixed-window", "--timeline", "--edit", "--perf", "--dvr", "--text", "--mods", "--simulate-missing", "--stop"]), "cli.unknown_arg"),
         }
     }
     a
@@ -80,6 +82,7 @@ pub fn whole_arg(name: str, value: str, most: u64) -> u64 fails { core.Diagnosti
 /// The runner's arguments for them.
 pub fn DevArgs.pass_on(a: DevArgs) -> Vec<str> {
     let out: Vec<str> = []
+    if a.fixed_window { out.push("--fixed-window") }
     if a.headless { out.push("--headless") }
     if a.timeline { out.push("--timeline") }
     if a.edit { out.push("--edit") }
@@ -193,7 +196,7 @@ pub struct Dev {
     pub runner: u64 = 0u64
 }
 
-/// `sausage dev [--jsonl] [--headless] [--timeline] [--edit] [--perf CHANNELS] [--dvr SECONDS] [--text SIZE] [--mods DIR] [--simulate-missing PACKS]` (`--stop`: stop.blood): runs the game and reloads it on every edit. Returns the exit code.
+/// `sausage dev [--jsonl] [--headless] [--fixed-window] [--timeline] [--edit] [--perf CHANNELS] [--dvr SECONDS] [--text SIZE] [--mods DIR] [--simulate-missing PACKS]` (`--stop`: stop.blood): runs the game and reloads it on every edit. Returns the exit code.
 pub fn run_dev(p: Project, engine: str, setup: cook.Setup, args: [str], json_out: bool) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     let d = Dev { dir: p.dir.clone(), engine: engine.clone(), args: DevArgs { json: json_out }, art: Art { setup: setup.clone() } }
     let code = try {

@@ -13,8 +13,8 @@ pub linear struct Session {
 ///
 /// Without `shaders`, any driver may be chosen, and a shader without its code fails as it is made (`shader.no_format`):
 /// pass them to be told at once.
-pub fn Session.open(title: str, width: u32, height: u32, headless: bool, shaders: u32 = 0u32) -> Session needs { Raw } fails { core.Diagnostic } {
-    open_as(title, width, height, if headless { 1u32 } else { 0u32 }, shaders)?
+pub fn Session.open(title: str, width: u32, height: u32, headless: bool, shaders: u32 = 0u32, resizable: bool = true) -> Session needs { Raw } fails { core.Diagnostic } {
+    open_as(title, width, height, if headless { 1u32 } else { 0u32 }, shaders, resizable)?
 }
 
 /// A headless session that opens no GPU device, for a machine that has none. Its pads, keys and window state are as in any
@@ -24,7 +24,7 @@ pub fn Session.open_without_gpu(title: str, width: u32, height: u32) -> Session 
 
 /// `headless` is 0 for a window, 1 for none, 2 for no GPU either, and 3 for the window that SDL_VIDEO_DRIVER=offscreen gives:
 /// one that nobody sees.
-priv fn open_as(title: str, width: u32, height: u32, headless: u32, shaders: u32) -> Session needs { Raw } fails { core.Diagnostic } {
+priv fn open_as(title: str, width: u32, height: u32, headless: u32, shaders: u32, resizable: bool = true) -> Session needs { Raw } fails { core.Diagnostic } {
     if width == 0u32 || height == 0u32 || width > 16384u32 || height > 16384u32 {
         fail core.Diagnostic {
             code: "gpu.bad_size", message: "a ${width}x${height} session cannot be rendered to",
@@ -33,7 +33,7 @@ priv fn open_as(title: str, width: u32, height: u32, headless: u32, shaders: u32
     }
     let preset = preset_in_env()?
     let bytes = std.bytes.of_str(title)
-    let handle = Raw.create(bytes.view_of(), width, height, headless, if shaders == 0u32 { 0u32 } else { shaders | platform.ShaderFormat.Spirv.bit() })
+    let handle = Raw.create(bytes.view_of(), width, height, headless, if shaders == 0u32 { 0u32 } else { shaders | platform.ShaderFormat.Spirv.bit() }, if resizable { 1u32 } else { 0u32 })
     if handle == 0u64 { fail last_error() ?? unknown_error() }
     let _ = Raw.bind_keys(handle, platform.DEFAULT_KEYS)
     if preset is .Some(p) { Raw.set_host_preset(handle, p.code()) }

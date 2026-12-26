@@ -8,6 +8,7 @@ pub struct Options {
     pub width: u32 = 1280u32
     pub height: u32 = 720u32
     pub headless: bool = false
+    pub fixed_window: bool = false
     pub state_file: str = ""
     /// The folder of cooked assets.
     pub assets: str = ""
@@ -52,6 +53,7 @@ pub fn parse_options(args: [str]) -> Options fails { core.Diagnostic } {
     while i < args.len() {
         let name = args[i]
         i += 1
+        if name == "--fixed-window" { o.fixed_window = true; continue }
         if name == "--headless" { o.headless = true; continue }
         if name == "--timeline" { o.timeline = true; continue }
         if name == "--edit" { o.edit = true; continue }
@@ -102,7 +104,7 @@ priv fn value_of(mut o: Options, name: str, value: str) fails { core.Diagnostic 
             "--out" => { o.out = value.clone() },
             "--fps" => { o.fps = whole(name, value, 1u64, 60u64)?.to_u32() },
             "--crf" => { o.crf = whole(name, value, 0u64, 51u64)?.to_u32() },
-            _ => fail core.unknown_field("runner", name, ["--lib", "--blood", "--title", "--width", "--height", "--headless", "--state-file", "--assets", "--mods", "--mod-sdk", "--away", "--perf", "--timeline", "--edit", "--sausage", "--engine", "--dvr", "--keyframe", "--font", "--text", "--tape", "--video", "--fps", "--crf", "--silent", "--replay", "--ticks", "--out"]),
+            _ => fail core.unknown_field("runner", name, ["--lib", "--blood", "--title", "--width", "--height", "--headless", "--fixed-window", "--state-file", "--assets", "--mods", "--mod-sdk", "--away", "--perf", "--timeline", "--edit", "--sausage", "--engine", "--dvr", "--keyframe", "--font", "--text", "--tape", "--video", "--fps", "--crf", "--silent", "--replay", "--ticks", "--out"]),
         }
 }
 

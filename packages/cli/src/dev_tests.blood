@@ -4,6 +4,7 @@ priv fn dev_fault(args: [str]) -> core.Diagnostic { try { let _ = parse_dev_args
 
 test "sausage dev takes its flags and names the nearest for others" {
     assert parse_dev_args(["--jsonl", "--headless"], false, DevSetup {})? == DevArgs { json: true, headless: true }
+    assert parse_dev_args(["--fixed-window"], false, DevSetup {})?.pass_on() == ["--fixed-window"].to_vec()
     assert parse_dev_args(["--edit"], false, DevSetup {})?.pass_on() == ["--edit"].to_vec()
     let d = dev_fault(["--headles"])
     assert d.code == "cli.unknown_arg" && d.did_you_mean == "--headless"

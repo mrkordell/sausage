@@ -26,6 +26,23 @@ priv fn corner_button(w: f32, h: f32, spec: StageSpec, safe: Insets = Insets {})
     out
 }
 
+test "picture reaches the pane edges beyond a fitted stage and the pointer follows" {
+    let (v, msgs) = (stage_view(), Vec.new<StageMsg>())
+    for (w, h) in [(960.0f32, 960.0f32), (1920.0f32, 540.0f32), (960.0f32, 540.0f32)] {
+        msgs.clear()
+        v.begin(w, h, Insets.zero())
+        v.stage("s", StageSpec {}) { mut v =>
+            let r = v.picture()
+            assert near_rect(r, core.Rect.new(960.0f32 - w, 540.0f32 - h, w * 2.0f32, h * 2.0f32))
+            v.pane("bar", core.Rect.new(r.x, r.y + r.h - 100.0f32, r.w, 100.0f32), .None) { mut v =>
+                v.button("b", "", sized(r.w, 100.0f32), .A)
+            }
+        }
+        v.finish_draws([mouse_at(w - 10.0f32, h - 10.0f32)], mut msgs)
+        assert msgs.len() == 1 && msgs[0] == .A
+    }
+}
+
 test "a stage has its design size on every shape of screen, and the pointer follows" {
     let spec = StageSpec { design_w: 1920.0f32, design_h: 1080.0f32 }
     for (w, h, fit, place, r) in [

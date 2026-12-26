@@ -288,6 +288,10 @@ priv fn unsafe_part(rect: core.Rect, keep: core.Rect) -> Insets {
     }
 }
 
+/// The output pane in the current stage's units, including space outside a fitted design.
+/// Use it for backgrounds and edge bars. Anchors still respect the design and safe area.
+pub fn View.picture<Msg: Copy>(v: View<Msg>) -> core.Rect { v.ctx.here.picture }
+
 /// A layout in design units, at any size of the pane it is in: write it for 1920 by 1080, and it is as large on every screen.
 /// The pointer, borders and text follow. It fills the pane, wherever it is declared in it, and what sticks out of the pane is
 /// cut off. Anchors keep `spec.safe` and the output's unsafe edges free.

@@ -661,7 +661,7 @@ priv fn run(o: Options, modules: Vec<Module>) needs { Raw, host.Raw, sdl3.Raw, j
         if tape_size(opts.tape) is .Some((w, h)) { opts.width = w; opts.height = h }
     }
     // What a replay draws nobody sees, and the machine it runs on may have no GPU.
-    let window = if opts.replay { sdl3.Session.open_without_gpu(opts.title, opts.width, opts.height)? } else { sdl3.Session.open(opts.title, opts.width, opts.height, opts.headless, render.shader_formats())? }
+    let window = if opts.replay { sdl3.Session.open_without_gpu(opts.title, opts.width, opts.height)? } else { sdl3.Session.open(opts.title, opts.width, opts.height, opts.headless, render.shader_formats(), !opts.fixed_window)? }
     defer window.close()
     let probe = if opts.replay { std.hot.box_new<gpu.ProbeState>(gpu.ProbeState {}) } else { 0u64 }
     defer if probe != 0u64 { std.hot.box_drop<gpu.ProbeState>(probe) }
