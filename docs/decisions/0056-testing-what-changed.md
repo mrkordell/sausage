@@ -12,7 +12,10 @@ Most changes cannot break most of that. Of the 249 commits so far that are not m
 1. **`bun tools/test_changed.ts` runs `blood test` for the packages with a changed file, and for all that use one of those,** however indirectly.
 2. **A package uses another when its manifest depends on it, or when one of its files names the other's folder.** Tests of `sandbox_ui_stage` read a font of `packages/runner`, and C files include headers of other packages. Neither is in a manifest. A comment that names a folder counts too, which costs a few tests and misses none.
 3. **What is in no package reaches all of them,** such as `shaders/` or `workspace.blood`. The exceptions are listed in the script: documents, results, games, and tools that no test uses.
-4. **All tests run once for a batch of merges, not once for each branch.** Whoever merges runs them, every 3 to 5 merges and always before anything reaches `main`. A branch that someone else merges is tested with this script only. `AGENTS.md` has the rules for both.
+4. **Documentation-only changes skip the test suite**, including before merging to `main`. Follow the documentation checks in [AGENTS.md](../../AGENTS.md). For other changes, the branch author runs this script and the merger runs all tests every 3 to 5 non-documentation merges and before a batch containing such changes reaches `main`.
+
+## Changed on 2026-12-26
+Point 4 now exempts documentation-only changes. ADR 0102 reached zero packages, yet the old rule triggered the full engine and game suites.
 
 ## Changed on 2026-12-25
 Point 4 used to say that all tests run before a merge. The briefs of delegated agents turned that into a full run on each branch. By that afternoon, agents in worktrees had run all or nearly all tests 24 times, for 46 minutes, often beside each other, and the merged result was then tested again in any case.

@@ -19,7 +19,9 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/decisions/README.md]
 
 ## Verification
 
-These are all of the checks. Who runs which is below.
+**Documentation-only changes** (including ADRs and AGENTS.md) skip builds, Blood checks, tests, benchmarks and `dev_proof`, including on the way to `main`. Run `git diff --check` and verify affected links. For ADRs, follow the ADR checker and index steps below.
+
+The checks below apply to all other changes and mixed batches. Count only merges with changes beyond documentation toward the batch size.
 
 ```sh
 bun tools/build_deps.ts   # once per clone, and after changing packages/jolt/csrc
@@ -35,7 +37,7 @@ bun tools/check_adrs.ts
 `bun tools/test_changed.ts` tests the packages that your change can reach ([ADR 0056](docs/decisions/0056-testing-what-changed.md)). Use it instead of `blood test`, which is for whole batches of merges:
 
 - **On a branch that someone else merges** (a delegated task, one of several worktrees): run `blood check`, `blood lint` and `bun tools/test_changed.ts`, and the one part of `dev_proof` that covers your change, if there is one. Do not run all of `blood test` or all of `dev_proof`, also not before you finish. When `test_changed.ts --list` names more than about 10 packages, run `blood test` on the packages you edited and leave the rest to the batch. Say in your report what you did not run.
-- **When you merge the branches:** after each merge, run `blood check` and `bun tools/test_changed.ts --base COMMIT`, with the commit before the merge. Run all of the checks above and all of `dev_proof` (`blood run examples/dev_proof`, which runs its parts side by side) once for a batch of 3 to 5 merges, and always before anything reaches `main`. When a batch fails, run only the failed test on its merges to find the one at fault.
+- **When you merge the branches:** after each merge, run `blood check` and `bun tools/test_changed.ts --base COMMIT`, with the commit before the merge. Run all of the checks above and all of `dev_proof` (`blood run examples/dev_proof`, which runs its parts side by side) once for a batch of 3 to 5 merges, and always before a batch with changes beyond documentation reaches `main`. When a batch fails, run only the failed test on its merges to find the one at fault.
 - **When you work alone, with nobody to merge for you:** both are your job, so run all of the checks once, before your work reaches `main`.
 - **Benchmarks** are for whoever merges, unless speed is what the task is about.
 
