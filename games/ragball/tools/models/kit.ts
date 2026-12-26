@@ -105,7 +105,7 @@ for(let i=0;i<16;i++){
 }
 report.pad=await save("pad",[1,-3.6,3],[0,0,0])
 // Enamel boards with finials and the club's winged disc.
-box(0,.75,-.25,3.8,1.5,.5,navy)
+box(0,.69,-.25,3.8,1.38,.5,navy)
 box(0,.83,.005,3.72,.99,.045,sea)
 box(0,1.44,-.24,3.8,.12,.57,cream)
 box(0,1.337,.024,3.8,.055,.055,gold)
@@ -123,7 +123,7 @@ for(const [z,r,c] of [[.03,.382,navy],[.06,.333,gold],[.079,.271,sea],[.098,.196
 report.board=await save("board",[2,-5,2],[0,0,.75])
 // Alternate board with recessed flutes. The day and night sets share mounting points.
 for(const [name,base,edge,line] of [["fluted",sea,cream,mint],["polar",0x306297,white,0xa2e2ef],["metro",0x241638,0xff459c,0x52fff9]]){
-    box(0,.75,-.25,3.8,1.5,.5,base)
+    box(0,.69,-.25,3.8,1.38,.5,base)
     box(0,1.44,-.24,3.8,.12,.57,edge)
     box(0,.39,.018,3.8,.052,.043,line)
     for(const sign of [-1,1]){

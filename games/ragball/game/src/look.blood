@@ -122,7 +122,7 @@ priv fn field(s: sim.GameState, show: Show, mut out: Vec<platform.DrawBox>, mut 
     }
     for i in 0..10u64 {
         let mesh = if s.venue == 0u32 && i % 3 == 0 { show.boards[3] } else { board }
-        meshes.push(blob(mesh, material, sim.Bone { pos: core.V3 { x: (i.to_f32() - 4.5f32) * 3.8f32, z: -w } }, 1.0f32, WHITE, 0.0f32))
+        meshes.push(blob(mesh, material, sim.Bone { pos: core.V3 { x: (i.to_f32() - 4.5f32) * 3.8f32, y: 0.002f32, z: -w } }, 1.0f32, WHITE, 0.0f32))
     }
     let paint = [core.Color.rgb(0.08f32, 0.29f32, 0.28f32), core.Color.rgb(0.16f32, 0.13f32, 0.34f32), core.Color.rgb(0.42f32, 0.64f32, 0.83f32)][s.venue.to_u64()]
     for b in sim.slabs() {
