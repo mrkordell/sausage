@@ -36,3 +36,16 @@ The changes to recovery, authority and ownership require round 2.
 - M7 Fixed. Pin SQLite for the isolated fixture, close handles before publication and deletion, cover video, comparison outputs and module registration.
 - M8 Fixed. Expand all five proofs and link the proposed change from 0020 and 0086. Existing online promises still apply to games outside the protocol.
 - L9 Fixed. Name module tiers and route state_after through the planner.
+
+## Round 2 · Opus 5.6 xhigh
+
+Reviewed 23c1ec8c. No Critical findings.
+
+- H1 Fixed. Q1 now gates recovery on external commitments after on_reload. Local changes such as recreated body IDs remain diagnostic. Test recovery and return across body recreation.
+- M1 Fixed. Slice 2 stages network output and notes and journals ingress for retry. Incomplete recovery requires disconnect or restart.
+- M2 Fixed. Continuing at the actual held head preserves authority. Leaving a detached fork requires a fresh session.
+- M3 Fixed. Restore bounded object references for large replies and reserve batch space before delivery.
+- M4 Fixed. Import initial roots separately from ordinary tick budgets.
+- M5 Fixed. Permit bounded runner-only crash bundling and disclose the quota and permission limits in Q2.
+- L1 Fixed. Prepare and recheck before disconnect.
+- L2 Fixed. Automate return, reload and re-entry for connected views. Keep offline loop editing in place.
