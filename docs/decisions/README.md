@@ -109,3 +109,4 @@ How to write one is in [ADR 0092](0092-how-we-write-adrs.md); begin with [TEMPLA
 | [0100](0100-jobs-and-effort-budgeting.md) | Effort Budgets, Steppable Jobs, and Bounded Async Lanes | Accepted | 5/6, 1 undecided |
 | [0101](0101-hot-state-save-and-load.md) | `core.HotState` Owns Binary Save and Load | Accepted | all |
 | [0102](0102-external-history.md) | Rewinding a game with external state | Accepted | 0/5 |
+| [0103](0103-fixed-windows-and-visible-pane.md) | Fixed windows and the visible pane of a UI stage | Proposed | yes |

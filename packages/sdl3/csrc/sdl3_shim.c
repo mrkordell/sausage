@@ -111,7 +111,7 @@ static bool own_video_when_headless(uint32_t shaders) {
 #endif
 }
 
-uint64_t sausage_sdl_create(const uint8_t *title, size_t title_len, uint32_t width, uint32_t height, uint32_t headless, uint32_t shaders) {
+uint64_t sausage_sdl_create(const uint8_t *title, size_t title_len, uint32_t width, uint32_t height, uint32_t headless, uint32_t shaders, uint32_t resizable) {
     const bool unseen = headless == UNSEEN_WINDOW, own_video = headless && !unseen && own_video_when_headless(shaders);
     if (headless && !own_video) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     else SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
@@ -135,7 +135,7 @@ uint64_t sausage_sdl_create(const uint8_t *title, size_t title_len, uint32_t wid
         size_t n = SDL_min(title_len, sizeof(name) - 1);
         memcpy(name, title, n);
         name[n] = '\0';
-        s->window = SDL_CreateWindow(name, (int)width, (int)height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        s->window = SDL_CreateWindow(name, (int)width, (int)height, (resizable ? SDL_WINDOW_RESIZABLE : 0) | SDL_WINDOW_HIGH_PIXEL_DENSITY);
         if (!s->window) {
             sg_fail("gpu.no_window", "%s", SDL_GetError());
             sausage_sdl_destroy(ctx);

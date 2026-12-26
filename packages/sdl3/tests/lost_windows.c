@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
         *(void **)&set = lib ? dlsym(lib, "vulkan_fault") : NULL;
         if (!set) { fprintf(stderr, "no faults in %s\n", argv[1]); return 2; }
     }
-    const uint64_t ctx = sausage_sdl_create((const uint8_t *)"lost", 4, 320, 180, 0, 0);
+    const uint64_t ctx = sausage_sdl_create((const uint8_t *)"lost", 4, 320, 180, 0, 0, 1);
     if (!ctx) {
         keep_code();
         printf("refused %s\n", g_code);
