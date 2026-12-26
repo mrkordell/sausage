@@ -15,7 +15,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/decisions/README.md]
 5. **Dual-parity authoring.** Any text schema (`.bp.toml`, `.scene.toml`, rigs, manifests) maps cleanly to typed Blood structs so code-first construction and hot-reloadable TOML share one canonical representation.
 6. **Observability is built in.** Every new subsystem exposes a structured text/JSON inspection view and (where visual/spatial) a debug-overlay hook or probe layer.
 7. **Ship vs. Dev isolation.** Dev bridges, test harnesses, labs, and editor gizmos never link into a game's production `app/` target.
-8. **Repository scripts are TypeScript run by `bun`,** not Python or `sh`, with no packages to install. Shared parts are in `tools/lib` ([ADR 0053](docs/decisions/0053-scripts-in-bun.md)).
+8. **Repository scripts are TypeScript run by `bun`,** not Python or `sh`, with no packages to install. Shared parts are in `tools/lib` ([ADR 0053](docs/decisions/0053-scripts-in-bun.md)). Only the end-user bootstrap installers `tools/install/install.sh` (POSIX `sh`) and `tools/install/install.ps1` (PowerShell) are exempt ([ADR 0104](docs/decisions/0104-releases-versioning-and-installation.md)).
 
 ## Verification
 

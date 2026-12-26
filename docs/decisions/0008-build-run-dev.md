@@ -4,6 +4,7 @@
 - **Status:** Accepted
 - **Refines:** [ADR 0004](0004-consumer-dependencies-and-sync.md), [ADR 0005](0005-hot-reload-seam-as-built.md)
 - **Amended by:** [ADR 0101](0101-hot-state-save-and-load.md) (`core.HotState` saves and loads the state, so a state no longer derives `bind.Pack`)
+- **Extended by:** [ADR 0104](0104-releases-versioning-and-installation.md) (installed release toolchains, self-dispatching version resolution, and enforced engine-version reload boundary `hot.other_engine`)
 
 ## Context
 ADR 0005 proved that a game library can be swapped, with a stand-in for the GPU and glue written by hand. A game also needs the real renderer, input and physics while it runs as a library, and one command to build, watch and reload it.

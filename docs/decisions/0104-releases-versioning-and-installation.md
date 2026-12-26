@@ -1,12 +1,13 @@
 # ADR 0104: Releases, Versioning, and Toolchain Installation
 
 - **Date:** 2026-12-26
-- **Status:** Proposed
+- **Status:** Accepted
+- **Accepted:** 2026-12-26, by the user, with the recommendation of every open question
 - **Builds on:** [ADR 0004](0004-consumer-dependencies-and-sync.md), [ADR 0008](0008-build-run-dev.md), [ADR 0034](0034-windows-as-built.md), [ADR 0053](0053-scripts-in-bun.md), [ADR 0054](0054-compatibility-matrix.md), [ADR 0074](0074-core-and-optional-modules.md)
-- **Amends:** [ADR 0004](0004-consumer-dependencies-and-sync.md), [ADR 0053](0053-scripts-in-bun.md) *(reciprocal references, struck-through bullets, and `AGENTS.md` Hard Invariant 8 update applied in the acceptance commit per [ADR 0092](0092-how-we-write-adrs.md))*
+- **Amends:** [ADR 0004](0004-consumer-dependencies-and-sync.md), [ADR 0053](0053-scripts-in-bun.md)
 - **Extends:** [ADR 0008](0008-build-run-dev.md)
 
-## Open questions
+## Open questions (all answered on 2026-12-26 as recommended)
 
 1. **Public archive hosting (`precogg/sausage`):** *Answered on 2026-12-26 by the user:* `precogg/sausage` goes public before `v0.0.1`, hosting release archives and `SHA256SUMS.txt` on GitHub Releases directly (matching Blood's `anomalyco/blood` layout), while `sausage-engine.org` hosts release manifests and bootstrap scripts.
 2. **Publishing `sausage-engine.org` static release files (`stable.json`, `versions/vX.Y.Z.json`, `install.sh`, `install.ps1`):** Automate deployment from `.github/workflows/release.yml` (e.g. Cloudflare Pages / R2 or GitHub Pages behind `sausage-engine.org`), or upload manually per release? *(Recommended: automate publishing from `release.yml` as the final step after re-downloading and verifying the GitHub Release assets, so manifests and archives never drift.)*
@@ -306,8 +307,6 @@ Before full verb parsing or `load_project`, `sausage` uses a small, stable pre-d
 
 ## Rollout
 
-*(Note: Upon user acceptance, the acceptance commit records the reciprocal `Amends`/`Extends` edits in ADRs `0004`, `0008`, `0053`, strikes through ADR 0004's Git-URL pinning bullet, and adds the bootstrap-installer exception to `AGENTS.md` Hard Invariant 8 per [ADR 0092](0092-how-we-write-adrs.md) §4.)*
-
 | Slice | Scope / files | Needs | Acceptance proof | State |
 | --- | --- | --- | --- | --- |
 | 1 | Version source of truth (`VERSION`, `packages/cli/src/version.blood`, align `packages/*/package.blood` to `0.0.1`), `sausage --version` / `-V` (`--json`), `VERBS`/`help`/`guide` updates, and `bun tools/release.ts bump\|check` | User accepts ADR 0104 | `blood test packages/cli -k version:`; `bun tools/release.ts check` passes (including `package.lock`, `blood.txt`, and tag-collision checks); `sausage --version --json` reports `0.0.1` and pinned Blood version | planned |
@@ -333,3 +332,11 @@ Before full verb parsing or `load_project`, `sausage` uses a small, stable pre-d
 - **Known boundaries:** Cross-compilation of games for another OS is out of scope for this ADR (each release archive targets host builds; cross-target `vendor/` bundles can be added later without changing this layout). macOS signing/notarization is deferred until `macos-arm64` is proven in [compat/checks.toml](../../compat/checks.toml). Public release is gated on flipping `precogg/sausage` public and completing the [ADR 0074](0074-core-and-optional-modules.md) lawyer license review.
 
 ## As built
+
+### Slice 1
+
+### Slice 2
+
+### Slice 3
+
+### Slice 4
