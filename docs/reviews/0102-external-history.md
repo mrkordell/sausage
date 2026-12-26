@@ -49,3 +49,17 @@ Reviewed 23c1ec8c. No Critical findings.
 - M5 Fixed. Permit bounded runner-only crash bundling and disclose the quota and permission limits in Q2.
 - L1 Fixed. Prepare and recheck before disconnect.
 - L2 Fixed. Automate return, reload and re-entry for connected views. Keep offline loop editing in place.
+
+## Round 2 · Gemini 4 Neon high
+
+Reviewed 23c1ec8c. No Critical findings.
+
+- H1 Fixed. Q6 adds a trusted project dev_host registration target independent of shipped module discovery. The SQL fixture uses that same path. Reject guest and ship dependency leaks.
+- H2 Fixed. Preserve Host.hear with a gated Random layer, restrict direct use and cover netcode and awards in slice 2.
+- H3 Fixed in 7b55cecc and clarified here. Stage transport effects and notes, journal failed ingress and retain it across the isolated trial for the first live poll.
+- H4 Fixed. Prepare the tick-T view before frame and publish only after frame succeeds. Cover visibility and abort in slice 2.
+- M5 Fixed. Both code and asset reload use pinned loop heads, recovery and compensation even when halted.
+- M6 Fixed. Leases persist roots and immutable ancestors independently of temporary overlays and the source. Test fresh-process replay after source removal.
+- L7 Fixed. Compare compatibility keys separately from budgets and permissions and test inspection limits and DVR reporting.
+
+Both review rounds are complete. The writer addressed the final findings after review. No Critical or High finding remains open. The implementation proofs remain planned.
