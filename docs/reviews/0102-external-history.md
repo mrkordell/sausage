@@ -24,3 +24,15 @@ No Critical findings.
 - L16 Fixed. Name the Ring 2 SQLite proof package, version and dependency script.
 
 The changes to recovery, authority and ownership require round 2.
+
+## Gemini 4 Neon high
+
+- C1 Fixed. A typed history target selects the shared generated host path. Runner-owned pages and a batched ABI keep guest data independent of image lifetime.
+- C2 Fixed in 2d483d1f. Hold the return head, replay the safe suffix under exact checks and distinguish budget refusal from traps.
+- C3 Fixed. Specify access per hook and include external-only changes in requests, loop comparison, readers and CLI verdicts.
+- H4 Fixed. Isolate SQL overlays, maintain incremental digests, cap eviction attempts and reconcile durable leases after restart.
+- H5 Fixed. Reserve keys, encode empty batches, compare issues, separate discrete completions from network takeover and gate barriers.
+- H6 Fixed. Keep handles off disk and trace editor, tape and temporary owners across collection.
+- M7 Fixed. Pin SQLite for the isolated fixture, close handles before publication and deletion, cover video, comparison outputs and module registration.
+- M8 Fixed. Expand all five proofs and link the proposed change from 0020 and 0086. Existing online promises still apply to games outside the protocol.
+- L9 Fixed. Name module tiers and route state_after through the planner.

@@ -2,6 +2,7 @@
 
 - **Date:** 2026-12-25
 - **Status:** Accepted. Parts 1 to 5 are built: see [As built: parts 1 and 3](#as-built-parts-1-and-3), [What part 2 built](#what-part-2-built), [As built: part 4](#as-built-part-4) and [As built: part 5](#as-built-part-5). Part 6 is optional and open
+- **Amended by:** [ADR 0102](0102-external-history.md) (proposed, opted-in games only)
 - **Builds on:** [ADR 0010](0010-record-and-loop.md) (takes), [ADR 0020](0020-live-timeline-and-rolling-dvr.md) (DVR), [ADR 0071](0071-each-load-its-own-across-reloads.md) (reload), [ADR 0074](0074-core-and-optional-modules.md) (links outside the game), [ADR 0084](0084-headless-replay.md) (`loop run`)
 - **Is:** slice 9 of [ADR 0079](0079-netcode.md)
 
