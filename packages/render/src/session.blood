@@ -404,6 +404,7 @@ priv fn draw_to(
     r.device.set_drawing(true)
     let ok = try { r.render(target, viewports, boxes, meshes, joints, debug_lines, ui_quads)?; true } catch { e => { r.error = .Some(e); false } }
     r.device.set_drawing(false)
+    r.drop_fights()
     // They were for this frame, drawn or not.
     r.clear_extras()
     r.ui_list.clear()

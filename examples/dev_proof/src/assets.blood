@@ -179,6 +179,22 @@ pub fn Proof.play_art(mut p: Proof, mut d: Dev) needs { std.sys.Fs, std.sys.Proc
     put(MESH, mesh.view_of())?
     let _ = d.wait("assets")?
 
+    // Each of its triangles twice, in the same place: nobody sees that in a picture, so whoever takes one is told.
+    let calm = sausage(["look", "--json"])?
+    let twice = mesh.clone()
+    let indices = std.bytes.load_u32_le(mesh.view_of(), 8).to_u64()
+    for i in mesh.len() - indices * 4..mesh.len() { twice.push(mesh[i]) }
+    for k in 0..4u64 { twice[8 + k] = ((indices * 2 >> k * 8) & 255u64).to_u8() }
+    put(MESH, twice.view_of())?
+    let _ = d.wait("assets")?
+    let (seen, marked) = (sausage(["look", "--json"])?, sausage(["look", "--fights", "--json"])?)
+    p.check("surfaces that lie in one plane are told with every picture, by the name of their file",
+        calm.contains("\"fights\":[]") && [seen.clone(), marked].all({ t => t.contains("render.z_fight") && t.contains("two faces of hero.mesh") }) && get("${WORK}/game/.sausage/dev/fights.png")?.len() > 1000u64, "${calm} ${seen}")
+    let told = d.wait("diagnostic")?
+    p.check("and whoever runs `sausage dev` hears of it", told.diagnostic.code == "render.z_fight", told.diagnostic.message)
+    put(MESH, mesh.view_of())?
+    let _ = d.wait("assets")?
+
     // A sound, then one with the same content as the other, across a build of the code too.
     let (jump, land) = (get(JUMP)?, get(LAND)?)
     let quiet = jump.clone()

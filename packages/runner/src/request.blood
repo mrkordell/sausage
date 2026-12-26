@@ -240,7 +240,11 @@ pub fn Play.send_replies(mut p: Play) needs { platform.Render, platform.Gpu, std
     for r in std.mem.take(mut p.replying) {
         let more = ""
         if !r.picture.is_empty() {
-            more = try { picture(p.ctx, r.picture, 16384u32)?; ",\"pictures\":${std.json.encode(r.picture)}" } catch {
+            more = try {
+                let found = picture(p.ctx, r.picture, 16384u32)?
+                p.tell_fights(found)
+                ",\"pictures\":${std.json.encode(r.picture)}${fights_field(found)}"
+            } catch {
                 std.sys.IoError { path, kind } => ",\"picture_error\":${std.json.encode(core.Diagnostic { code: "look.io_error", path, message: "the picture could not be saved: ${kind}", fix: "check that the disk has room" })}",
                 d => ",\"picture_error\":${std.json.encode(d)}",
             }

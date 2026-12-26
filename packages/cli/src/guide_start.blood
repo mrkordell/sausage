@@ -11,7 +11,7 @@ For an agent or a build server. Nobody has to sit there:
   sausage pad plug 1                                  A pad that is not there takes the first free seat
   sausage pad tap 1 south                             Presses and lets go: south confirms and jumps, east goes back, start pauses
   sausage pad hold 1 move-up move-right               Until the next hold; `sausage pad hold 1` lets go
-  sausage look                                        A picture of now, in .sausage/dev/look.png
+  sausage look                                        A picture of now, in .sausage/dev/look.png, and a warning of what flickers (--fights marks it)
   sausage dvr state round.score                       One value of the state; without a path all of it
   sausage dev --stop                                  Ends it, and not the one of another project as pkill does
 

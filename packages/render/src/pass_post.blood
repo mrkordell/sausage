@@ -265,10 +265,10 @@ priv fn Renderer.draw_view(mut r: Renderer, pane: Pane, p: platform.PostProcess,
     let stage = r.push_stage(pane, p, t)
     let bloom = maps.bloom.valid() && r.wants_bloom(p)
     for x in [
-        match p.view { .Off => 0.0f32, .Depth => 1.0f32, .Normals => 2.0f32, .Occlusion => 3.0f32, .ContactShadows => 4.0f32, .Cascades => 5.0f32, .Bloom => 6.0f32, .Clipping => 7.0f32, .Batches => 8.0f32 },
+        match p.view { .Off => 0.0f32, .Depth => 1.0f32, .Normals => 2.0f32, .Occlusion => 3.0f32, .ContactShadows => 4.0f32, .Cascades => 5.0f32, .Bloom => 6.0f32, .Clipping => 7.0f32, .Batches => 8.0f32, .Fights => 9.0f32 },
         if bloom { p.bloom * p.exposure } else { 0.0f32 }, 0.0f32, 0.0f32,
     ] { r.graph.push(x) }
-    let light = if p.view == .Occlusion || p.view == .ContactShadows { maps.occlusion } else { maps.bloom }
+    let light = if p.view == .Occlusion || p.view == .ContactShadows { maps.occlusion } else if p.view == .Fights { r.fight_sums(pane) } else { maps.bloom }
     r.graph.draw(platform.DrawCall {
         pipeline: r.post.view[t.format()], clip, count: 3u32, fragment_data: [pane.camera, platform.Words { count: stage.count + 4u32, ..stage }], bind_count: 3u32,
         first_bind: r.graph.bind([platform.TextureBind { texture: maps.flat, sampler: r.nearest }, r.bind_or_white(maps.scene), r.bind_or_white(light)]),

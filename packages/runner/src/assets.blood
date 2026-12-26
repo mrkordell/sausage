@@ -97,6 +97,13 @@ pub struct Swap {
 
 priv fn origin_of(name: str) -> u64 { std.num.max(1u64, std.hash.wyhash(std.bytes.of_str(name).view_of(), 7u64)) }
 
+/// The name of the file with that origin.
+pub fn Files.name_of(f: Files, origin: u64) -> Option<str> {
+    if origin == 0u64 { return .None }
+    for name in f.given.keys() { if origin_of(name) == origin { return .Some(name.clone()) } }
+    .None
+}
+
 pub fn Files.view(f: Files) -> FilesView {
     let used = [x.clone() for x in f.library.now.files if f.given.contains_str(x.name)]
     FilesView { generation: f.library.now.id, files: f.library.now.files.len(), used, vfs: f.library.view() }

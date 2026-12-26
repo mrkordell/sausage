@@ -34,7 +34,7 @@ priv fn Play.look_through_editor(mut p: Play, c: Command) -> str needs { Raw, ho
         if (std.hot.with_box<Kept, bool>(p.ctx) { k => k.frame.viewports.is_empty() }) {
             fail core.Diagnostic { code: "edit.nothing_drawn", message: "the `draw` of the game's editor drew no frame", expected: "a call of `platform.Render.render_frame` with the camera it was given", fix: "let `draw` call the function that draws the game's scene" }
         }
-        if !c.path.is_empty() { picture(p.ctx, c.path, 16384u32)? }
+        if !c.path.is_empty() { p.tell_fights(picture(p.ctx, c.path, 16384u32)?) }
         .Ok(reply)
     } catch {
         std.sys.IoError { path, kind } => .Err(core.Diagnostic { code: "look.io_error", path, message: "the picture could not be saved: ${kind}", fix: "check that the disk has room" }),

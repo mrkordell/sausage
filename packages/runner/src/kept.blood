@@ -580,6 +580,9 @@ pub fn Kept.canvas(mut k: Kept, width: u32, height: u32) -> platform.TextureId n
     id
 }
 
+/// Which file a mesh came from, or 0.
+pub fn Kept.origin_of_mesh(k: Kept, id: u32) -> u64 { match k.owners.lookup(owner(.Mesh, id)) { .Some(a) => a.origin, .None => 0u64 } }
+
 /// Shows the last frame again, with the banner if there is one.
 pub fn present(ctx: u64) -> bool needs { platform.Render } {
     let k: Kept = std.hot.box_take(ctx)

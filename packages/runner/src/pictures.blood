@@ -22,8 +22,11 @@ pub fn picture_size(w: u32, h: u32, longest: u32) -> (u32, u32) {
 
 priv fn fit(x: u32, longest: u32, long: u32) -> u32 { std.num.max(1u32, ((x.to_u64() * longest.to_u64() + long.to_u64() / 2) / long.to_u64()).to_u32()) }
 
-/// Draws the last frame again, into a file: width and height as little-endian u32, then RGBA rows from the top.
-pub fn picture(ctx: u64, path: str, longest: u32) needs { platform.Render, platform.Gpu, std.sys.Fs } fails { core.Diagnostic, std.sys.IoError } {
+/// The last frame, drawn again into a target of the runner's, and what flickers in it.
+pub struct Redrawn { pub id: platform.TextureId = platform.TextureId {}, pub w: u32 = 0u32, pub h: u32 = 0u32, pub drawn: bool = false, pub fights: Vec<core.Diagnostic> = [] }
+
+/// `marked` shows `DebugView.Fights` instead of the game's picture.
+pub fn shoot(ctx: u64, longest: u32, marked: bool) -> Redrawn needs { platform.Render, platform.Gpu } {
     let k: Kept = std.hot.box_take(ctx)
     let (vw, vh) = (k.input.view_w, k.input.view_h)
     let (w, h) = picture_size(vw, vh, longest)
@@ -47,8 +50,18 @@ pub fn picture(ctx: u64, path: str, longest: u32) needs { platform.Render, platf
     platform.Render.set_frame_extras(e.particles, e.ribbons, e.spans, e.decals, glyphs)
     e.ui.scaled(sx, sy).supply()
     e.supply_look()
+    if marked { platform.Render.set_frame_look(e.world ?? platform.Environment {}, [platform.PostProcess { view: .Fights }]) }
+    if k.handles.view != 0u64 { render.scan_fights(k.handles.view) }
     let drawn = id.valid() && platform.Render.render_to(id, views, f.boxes, f.meshes, f.joints, f.lines, quads)
+    let fights = if k.handles.view != 0u64 { k.fight_warnings(render.take_fights(k.handles.view)) } else { [] }
     std.hot.box_put(ctx, move k)
+    Redrawn { id, w, h, drawn, fights }
+}
+
+/// Draws the last frame again, into a file: width and height as little-endian u32, then RGBA rows from the top. What flickers
+/// in it, as warnings.
+pub fn picture(ctx: u64, path: str, longest: u32, marked: bool = false) -> Vec<core.Diagnostic> needs { platform.Render, platform.Gpu, std.sys.Fs } fails { core.Diagnostic, std.sys.IoError } {
+    let Redrawn { id, w, h, drawn, fights } = shoot(ctx, longest, marked)
     let bytes = w.to_u64() * h.to_u64() * 4
     let out = Vec.filled<u8>(bytes + 8, 0u8)
     for i in 0..4u64 {
@@ -62,4 +75,5 @@ pub fn picture(ctx: u64, path: str, longest: u32) needs { platform.Render, platf
     let file = std.sys.Fs.open(path, .ReadWriteCreateTrunc)?
     defer std.sys.Fs.close_quiet(move file)
     std.sys.Fs.write_all(file, out)?
+    fights
 }

@@ -28,6 +28,8 @@ priv struct Replied {
     picture_error: Option<core.Diagnostic> = .None
     /// As the runner left it.
     pictures: str = ""
+    /// What flickers in the picture, as surfaces lie in one plane.
+    fights: Vec<core.Diagnostic> = []
 }
 
 priv struct RequestArgs { body: str = "", hold: str = "", step: u64 = 0u64, look: str = "", timeout: u64 = PATIENCE, outcome: str = "" }
@@ -139,6 +141,7 @@ pub fn run_request(p: Project, args: [str], json_out: bool) -> u8 needs { std.sy
         emit_diag(d, false)
         if got.undone { std.sys.Stdio.eprintln("nothing of the request happened: the game is as it was before it") }
     }
+    if !json_out { warn_fights(got.fights) }
     if !json_out && got.picture_error is .Some(d) { emit_diag(core.Diagnostic { severity: "warning", ..d }, false) }
     if got.ok { 0u8 } else if (got.diagnostic is .Some(d) && (d.code.ends_with(".waiting") || d.code.ends_with(".withdrawn"))) { 4u8 } else { 1u8 }
 }

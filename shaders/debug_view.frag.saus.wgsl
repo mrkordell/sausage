@@ -11,7 +11,7 @@ struct View {
 @slot(1) var<uniform> show: View;
 @slot(1) var scene: texture_2d<f32>;
 @slot(1) var scene_smp: sampler;
-@slot(2) var light_map: texture_2d<f32>; // the occlusion, or the bloom
+@slot(2) var light_map: texture_2d<f32>; // the occlusion, the bloom, or how many surfaces lie in one plane
 @slot(2) var light_smp: sampler;
 
 fn cascade_color(i: i32) -> vec3f {
@@ -30,6 +30,22 @@ fn occlusion_near(px: vec2i) -> vec3f {
         return vec3f(1.0);
     }
     return textureLoad(light_map, min(px / i32(max(frame.shadow_map.w, 1.0)), size - 1), 0).rgb;
+}
+
+fn fights_at(at: vec2i, size: vec2i) -> bool { return textureLoad(light_map, clamp(at, vec2i(0), size - 1), 0).r > 1.5; }
+
+// Whether surfaces fight over the pixel and its neighbours: over all of a square of two by two. Where only edges cross, as those of
+// grass do, single pixels have two things as near, and those are no fight. The map may be smaller than the picture.
+fn fought(uv: vec2f) -> bool {
+    let size = vec2i(textureDimensions(light_map));
+    let at = vec2i(uv * vec2f(size));
+    for (var i = 0; i < 4; i++) {
+        let first = at - vec2i(i & 1, i >> 1);
+        if fights_at(first, size) && fights_at(first + vec2i(1, 0), size) && fights_at(first + vec2i(0, 1), size) && fights_at(first + 1, size) {
+            return true;
+        }
+    }
+    return false;
 }
 
 fn seen(px: vec2i) -> vec3f {
@@ -65,6 +81,13 @@ fn seen(px: vec2i) -> vec3f {
                 }
             }
             return lit;
+        }
+        case 9: {
+            // The picture in grey, and what fights in a color that hardly any game has.
+            if fought(uv) {
+                return vec3f(1.0, 0.0, 0.85);
+            }
+            return to_srgb(saturate(vec3f(luma_of(textureSampleLevel(scene, scene_smp, uv, 0.0).rgb)))) * 0.6;
         }
         default: {
             let pane = vec4f(frame.viewport.zw, frame.viewport.xy);

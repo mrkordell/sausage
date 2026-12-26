@@ -499,7 +499,7 @@ priv fn shader_arg(args: [str], at: u64, names: [str], where: str, mut problems:
 /// Every vertex and fragment shader that the engine puts in one pipeline, as their files. From the engine's source, so
 /// that a new pipeline is in it: `build` and `build_lit` name both, `build_post` the fragment shader after fullscreen.vert;
 /// a surface (and an asset is one unless its part says otherwise) is drawn after mesh.vert and after a game's own vertex
-/// shader, and both are drawn with the passes of surfaces.blood; UI effects after the UI's quads and triangles, text
+/// shader, and both are drawn with the passes of surfaces.blood and fights.blood; UI effects after the UI's quads and triangles, text
 /// effects after glyph.vert. (A stencil mask is popped with fullscreen.vert and depth.frag, which `build` names too.) What
 /// is not read is a problem: a call whose shaders are not the engine's constants, and a constant in no pair.
 priv fn pipeline_pairs(shaders: [(str, Vec<Source>, bool)], mut problems: Vec<str>) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, core.Diagnostic } {
@@ -526,7 +526,7 @@ priv fn pipeline_pairs(shaders: [(str, Vec<Source>, bool)], mut problems: Vec<st
             let f = shader_arg(args.view_of(), 2u64, names.view_of(), "${file}:${line} build_post", mut problems)
             if !f.is_empty() { add_pair(mut out, "shaders/fullscreen.vert.saus.wgsl", f) }
         }
-        if file == "surfaces.blood" { for (_, args) in calls_of(text, "d.shader") { if args.len() == 1u64 && args[0].ends_with("_FRAG") && names.contains(args[0]) { mesh_passes.push(file_of_const(args[0])) } } }
+        if file is "surfaces.blood" | "fights.blood" { for (_, args) in calls_of(text, "d.shader") { if args.len() == 1u64 && args[0].ends_with("_FRAG") && names.contains(args[0]) { mesh_passes.push(file_of_const(args[0])) } } }
     }
     if mesh_passes.is_empty() { problems.push("surfaces.blood: no pass of a surface read") }
     let uses: Vec<(str, Option<ShaderUse>)> = []

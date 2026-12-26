@@ -153,6 +153,7 @@ pub struct Renderer {
     pub occlusion: OcclusionPipes = OcclusionPipes {}
     pub lens: LensPipes = LensPipes {}
     pub post: PostPipes = PostPipes {}
+    pub fights: Fights = Fights {}
     /// An id is a place in these, or one more. What is released leaves its place empty for good, so an old id names
     /// nothing, and never something newer.
     pub meshes: Vec<Option<Mesh>> = []
@@ -427,7 +428,7 @@ pub fn Renderer.draw_run(mut r: Renderer, what: MeshPass, run: Run, from: Source
             let src = draw.vertex_data[1]
             let at = r.graph.data.len()
             for j in 0..DRAW_WORDS {
-                let word = if j == DRAW_PASS_WORD { match what { .Depth => 1u32, .Shadow => 2u32, .Batch(_) => 3u32, .Ink => 4u32, .Surface => 0u32 } } else { r.graph.data[src.at.to_u64() + j] }
+                let word = if j == DRAW_PASS_WORD { match what { .Depth => 1u32, .Shadow => 2u32, .Batch(_) | .Fight(_, _, _) => 3u32, .Ink => 4u32, .Surface => 0u32 } } else { r.graph.data[src.at.to_u64() + j] }
                 r.graph.data.push(word)
             }
             draw.vertex_data[1] = r.graph.since(at)
@@ -458,6 +459,12 @@ pub fn Renderer.draw_run(mut r: Renderer, what: MeshPass, run: Run, from: Source
             draw.pipeline = if custom { surface.passes[BATCH_PASS + both] } else { r.pipelines.batch[both] }
             draw.count = mesh.index_count
             draw.fragment_data = [color, platform.Words {}]
+        }
+        .Fight(who, bind, front) => {
+            draw.pipeline = r.fight_pipe(surface.vertex, both, front)
+            draw.count = mesh.index_count
+            draw.fragment_data = [who, platform.Words {}]
+            if !front { draw.first_bind = bind; draw.bind_count = 1u32 }
         }
         .Surface => {
             let coats = surface.coats
@@ -513,6 +520,8 @@ priv enum MeshPass {
     Depth
     /// In one color, which is four floats.
     Batch(platform.Words)
+    /// With its number, for the maps of fights.blood: the place of the depth among the binds, and whether it is the first pass.
+    Fight(platform.Words, u32, bool)
 }
 
 priv const BOXES: u64 = 0
@@ -689,6 +698,7 @@ pub fn Renderer.render(
     }
     r.stats.draws = r.graph.draw_count()
     r.graph.submit(mut r.device)?
+    r.read_fights(sizes)
     r.sky_done(target)
     r.lamp_shadows.unsure = false
 }
@@ -754,6 +764,7 @@ priv fn Renderer.draw_scene(mut r: Renderer, image: platform.TextureId, kind: u6
     let sky = r.sky_light()?
     let flat = if r.needs_flat_depth() { r.draw_flat_depth(s.scene_w, s.scene_h, skinned) } else { r.white }
     let occlusion = r.draw_occlusion(flat, s.scene_w, s.scene_h)
+    r.draw_fights(s, skinned)?
     let samples = r.samples
     let c = r.panes[0].cascades
     let shadow = if c.count > 0u32 { r.graph.transient(platform.TextureDesc { width: c.width(), height: c.height(), format: DEPTH }) } else { r.white }

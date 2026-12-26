@@ -210,6 +210,9 @@ pub enum DebugView {
     Clipping
     /// The scene without the rest of the look: solid meshes that share a draw call have the same color.
     Batches
+    /// The scene in grey, and in magenta where surfaces lie in one plane: they fight over the pixels there, and which one shows
+    /// flickers as the camera moves. `render.Session.scan_fights` says which they are.
+    Fights
 }
 
 /// What a camera makes of the picture. Each pane may have its own.

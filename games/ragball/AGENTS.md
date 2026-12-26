@@ -17,7 +17,7 @@ Do not write a script that steers the game into a situation. Ask, and the user p
 sausage ask "Run at the edge and jump at the last moment"   # waits; you get a filmstrip, the input, the states and a loop
 # edit the code; it reloads by itself, and the same moment plays again
 sausage loop wait                                           # how it ends under your edit, with before and after pictures
-sausage look                                                # a picture of the game as it is now
+sausage look                                                # a picture of the game as it is now, and a warning of surfaces that flicker (--fights marks them)
 ```
 
 Look at the pictures these name; they show what numbers do not. `ask` needs a `sausage dev` with a window; if none runs, ask the user to start it. More: `sausage guide ask`.

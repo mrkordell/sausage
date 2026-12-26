@@ -46,7 +46,8 @@ pub struct FrameIn {
 ///    the look, the checkpoint, the picture.
 /// 6. The overlay and the game's draw, or that of its editor while it is open (editing.blood); after a trap, its crash take.
 ///    No tick runs while the editor is open, and commands that need one are refused.
-/// 7. Present, the state file, the replies with their pictures, the pictures through the game's editor, and what was refused.
+/// 7. Present, the state file, the replies with their pictures, the pictures through the game's editor, a look for surfaces that
+///    flicker some time after new code or files (fights.blood), and what was refused.
 ///
 /// The number of ticks that ran.
 pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: sdl3.Session, view: render.Session, world: jolt.World, mixer: audio.Mixer) -> u64 needs { Raw, host.Raw, host.Outside, sdl3.Raw, jolt.Raw, audio.Raw, std.Unsafe, platform.Render, platform.Gpu, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, core.Diagnostic } {
@@ -65,6 +66,7 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
                 settle(ctx)
                 p.save(window, view, world, mixer)?
                 emit("reloaded", ",\"report\":${std.json.encode(report)}")?
+                if report.ok { p.look_later() }
                 // The same seconds again from their start, for the new code to show what it changed.
                 if report.ok && p.tape.mode == .Looping { wanted = .Some(.Looping) }
             },
@@ -84,6 +86,7 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
                 emit("assets", ",\"swap\":${std.json.encode(swap)}")?
                 if forgotten is .Some(d) { emit_diagnostic("diagnostic", d)?; if was != .Off { emit("loop", ",\"tape\":${std.json.encode(p.tape.view())}")? } }
                 if trap is .Some(d) { emit_diagnostic("trap", d)? }
+                if !p.stale_assets { p.look_later() }
                 // The same seconds again, to see the new picture in them.
                 if !p.stale_assets && p.tape.mode == .Looping { wanted = .Some(.Looping) }
             },
@@ -134,11 +137,13 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
             },
             "look" => {
                 try {
-                    picture(ctx, c.path, 16384u32)?
-                    emit("looked", ",\"pictures\":${std.json.encode(c.path)}")?
+                    let marked = c.message == "fights"
+                    let found = picture(ctx, c.path, 16384u32, marked)?
+                    p.tell_fights(found)
+                    emit(if marked { "fights" } else { "looked" }, ",\"pictures\":${std.json.encode(c.path)}${fights_field(found)}")?
                 } catch {
                     std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
-                    d => emit_diagnostic("diagnostic", d)?,
+                    d => emit_refusal(if c.message == "fights" { "fights" } else { "look" }, d)?,
                 }
             },
             "audio" => {
@@ -312,9 +317,12 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
             p.save(window, view, world, mixer)?
             let more = if crash.is_empty() { "" } else { ",\"crash\":${std.json.encode(crash)}" }
             if p.game.is_halted() && p.tape.mode == .Looping {
-                more = "${more}${p.write_trace()?}${p.where_pictures()}"
                 // The last thing that was seen of it.
-                if p.tape.view().passes == 0u64 && !p.pictures.is_empty() { picture(ctx, "${p.pictures}/${p.tape.view().at}.rgba", PICTURE_SIZE) ?? () }
+                if p.tape.view().passes == 0u64 && !p.pictures.is_empty() {
+                    let at = p.tape.view().at
+                    p.gather_fights(picture(ctx, "${p.pictures}/${at}.rgba", PICTURE_SIZE) ?? [], at)
+                }
+                more = "${more}${p.write_trace()?}${p.where_pictures()}"
             }
             // A refused command is no trap, also when the game had stopped before.
             emit(if p.game.is_halted() && !d.code.starts_with("loop.") { "trap" } else { "diagnostic" }, ",\"diagnostic\":${std.json.encode(d)}${more}")?
@@ -334,6 +342,7 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
         p.send_replies()?
     }
     p.take_looks()?
+    p.look_for_fights()
     // While the mouse turns the editor's camera, the window keeps it.
     let hold = !p.turns_with_mouse() && (p.editing.on || p.ask.is_open() || p.game.is_halted() || p.scrub.on || p.hud.mode == .Expanded || p.panel.shown)
     if hold != f.held { window.hold_cursor(hold); f.held = hold }

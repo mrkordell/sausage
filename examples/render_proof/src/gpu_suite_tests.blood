@@ -22,6 +22,9 @@ test "GPU suite 1: core renderer, batches, tint, color, glTF, vertex, and look b
         case_render_14(s)?
         case_batches_1(s)?
         case_batches_2(s)?
+        case_fights_1(s)?
+        case_fights_2(s)?
+        case_fights_3(s)?
         case_tint_1(s)?
         case_tint_2(s)?
         case_color_1(s)?
