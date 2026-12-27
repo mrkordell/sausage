@@ -5,6 +5,8 @@ priv fn dev_fault(args: [str]) -> core.Diagnostic { try { let _ = parse_dev_args
 test "sausage dev takes its flags and names the nearest for others" {
     assert parse_dev_args(["--jsonl", "--headless"], false, DevSetup {})? == DevArgs { json: true, headless: true }
     assert parse_dev_args(["--fixed-window"], false, DevSetup {})?.pass_on() == ["--fixed-window"].to_vec()
+    for size in ["1920x1080", " 1920 X 1080 ", "1920×1080"] { assert parse_dev_args(["--size", size.clone()], false, DevSetup {})?.pass_on() == ["--width", "1920", "--height", "1080"].to_vec() }
+    for size in ["1920", "0x1080", "1920x", "1920x1080x2", "20000x1080", "-5x9"] { assert dev_fault(["--size=${size}"]).code == "cli.bad_value" }
     assert parse_dev_args(["--edit"], false, DevSetup {})?.pass_on() == ["--edit"].to_vec()
     let d = dev_fault(["--headles"])
     assert d.code == "cli.unknown_arg" && d.did_you_mean == "--headless"

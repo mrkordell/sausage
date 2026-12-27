@@ -14,6 +14,8 @@ pub struct DevArgs {
     pub json: bool = false
     pub headless: bool = false
     pub fixed_window: bool = false
+    /// How large the window opens, in the desktop's units. `.None`: as large as the runner has it.
+    pub size: Option<(u32, u32)> = .None
     /// Whether the timeline is there from the start.
     pub timeline: bool = false
     /// Whether the game's editor opens in its window at once.
@@ -30,10 +32,11 @@ pub struct DevArgs {
 /// What the command line leaves out is as the manifest has it.
 priv fn parse_dev_args(args: [str], json_out: bool, manifest: DevSetup) -> DevArgs fails { core.Diagnostic } {
     let a = DevArgs { json: json_out, setup: manifest.twin() }
-    for (name, value) in flags("sausage dev", args, ["--perf", "--dvr", "--text", "--mods", "--deck", "--simulate-missing"], ["--jsonl", "--headless", "--fixed-window", "--timeline", "--edit", "--stop"])? {
+    for (name, value) in flags("sausage dev", args, ["--size", "--perf", "--dvr", "--text", "--mods", "--deck", "--simulate-missing"], ["--jsonl", "--headless", "--fixed-window", "--timeline", "--edit", "--stop"])? {
         match name {
             "--jsonl" => { a.json = true },
             "--fixed-window" => { a.fixed_window = true },
+            "--size" => { a.size = .Some(window_size(value)?) },
             "--headless" => { a.headless = true },
             "--timeline" => { a.timeline = true },
             "--edit" => { a.edit = true },
@@ -43,10 +46,20 @@ priv fn parse_dev_args(args: [str], json_out: bool, manifest: DevSetup) -> DevAr
             "--perf" => { a.setup.perf = check_channels(value, "")? },
             "--dvr" => { a.setup.seconds = .Some(whole_arg("--dvr", value, MOST_SECONDS)?) },
             "--text" => { a.setup.text = check_text(value, "", "--text")? },
-            _ => fail diag_with_code(core.unknown_field("sausage dev", name, ["--jsonl", "--headless", "--fixed-window", "--timeline", "--edit", "--perf", "--dvr", "--text", "--deck", "--mods", "--simulate-missing", "--stop"]), "cli.unknown_arg"),
+            _ => fail diag_with_code(core.unknown_field("sausage dev", name, ["--jsonl", "--headless", "--fixed-window", "--size", "--timeline", "--edit", "--perf", "--dvr", "--text", "--deck", "--mods", "--simulate-missing", "--stop"]), "cli.unknown_arg"),
         }
     }
     a
+}
+
+/// The largest side that the runner takes.
+priv const MOST_PIXELS: u64 = 16384u64
+
+/// "1920x1080", also with spaces, a capital X or a ×.
+priv fn window_size(given: str) -> (u32, u32) fails { core.Diagnostic } {
+    let sides = [std.num.parse_u64(s.trim()) ?? 0u64 for s in given.lower().replace("×", "x").split("x")]
+    if sides.len() == 2 && !sides.any({ n => n == 0u64 || n > MOST_PIXELS }) { return (sides[0].to_u32(), sides[1].to_u32()) }
+    fail core.Diagnostic { code: "cli.bad_value", field: "--size", message: "this is no size of a window", expected: "a width and a height from 1 to ${MOST_PIXELS}", actual: given.clone(), fix: "write e.g. --size 1920x1080" }
 }
 
 /// How much of the window the deck of `sausage dev` takes (ADR 0107).
@@ -95,6 +108,7 @@ pub fn whole_arg(name: str, value: str, most: u64) -> u64 fails { core.Diagnosti
 pub fn DevArgs.pass_on(a: DevArgs) -> Vec<str> {
     let out: Vec<str> = []
     if a.fixed_window { out.push("--fixed-window") }
+    if a.size is .Some((w, h)) { for x in ["--width", "${w}", "--height", "${h}"] { out.push(x.clone()) } }
     if a.headless { out.push("--headless") }
     if a.timeline { out.push("--timeline") }
     if a.edit { out.push("--edit") }
@@ -214,7 +228,7 @@ pub struct Dev {
     pub runner: u64 = 0u64
 }
 
-/// `sausage dev [--jsonl] [--headless] [--fixed-window] [--timeline] [--edit] [--perf CHANNELS] [--dvr SECONDS] [--text SIZE] [--deck SIZE] [--mods DIR] [--simulate-missing PACKS]` (`--stop`: stop.blood): runs the game and reloads it on every edit. Returns the exit code.
+/// `sausage dev [--jsonl] [--headless] [--size WxH] [--fixed-window] [--timeline] [--edit] [--perf CHANNELS] [--dvr SECONDS] [--text SIZE] [--deck SIZE] [--mods DIR] [--simulate-missing PACKS]` (`--stop`: stop.blood): runs the game and reloads it on every edit. Returns the exit code.
 pub fn run_dev(p: Project, engine: str, setup: cook.Setup, args: [str], json_out: bool) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     let d = Dev { dir: p.dir.clone(), engine: engine.clone(), args: DevArgs { json: json_out }, art: Art { setup: setup.clone() }, id: engine_id(engine), pin: pin_now(p.dir) }
     let code = try {
