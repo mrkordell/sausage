@@ -60,8 +60,10 @@ priv fn curl(url: str, to: str, most: u64, etag: str) -> Fetched needs { std.sys
     let ended = ran ?? fail too_big(url, most)
     if exit_of(ended) == 63u8 { fail too_big(url, most) }
     if exit_of(ended) != 0u8 {
+        // It says the same for each time that it tried.
+        let said = (std.sys.Fs.read_text(errors) ?? "").trim().split("\n")
         fail core.Diagnostic {
-            code: "release.unreachable", path: url.clone(), message: "this address cannot be reached", expected: "an answer over HTTPS", actual: (std.sys.Fs.read_text(errors) ?? "").trim().clone(),
+            code: "release.unreachable", path: url.clone(), message: "this address cannot be reached", expected: "an answer over HTTPS", actual: said[said.len() - 1].clone(),
             fix: "check the connection and try again. An installed release works without one",
         }
     }
