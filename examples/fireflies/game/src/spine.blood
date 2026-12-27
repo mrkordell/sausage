@@ -123,13 +123,14 @@ pub fn on_rewind(s: GameState, mut show: GameShow) needs { platform.Audio, platf
 }
 
 /// Runs once for each frame on the screen, and changes nothing that a tick reads. `view` is the window, in pixels.
-pub fn draw(s: GameState, mut show: GameShow, view: core.Rect) needs { platform.Render } {
+pub fn draw(s: GameState, mut show: GameShow, view: core.Rect) needs { platform.Render, platform.Host } {
     let eye = s.rig.sample(1.0f32)
     show.stage.vfx.emit(core.V3.new(eye.eye_x, eye.eye_y, eye.eye_z), mut show.batch)
     let b = show.batch
     platform.Render.set_frame_extras(b.particles.view_of(), b.ribbons.view_of(), b.ribbon_spans.view_of(), b.decals.view_of(), [])
     show.view.begin(view.w, view.h, ui.Insets.zero())
-    hud(s, mut show.view)
+    // Asked here and not in a tick, which has to go the same way on every machine.
+    hud(s, mut show.view, platform.Host.facts().safe_insets.bottom)
     lay_menu(mut show.view, s, mut show.options)
     show.light(s)
     show.view.ctx.draws.submit()

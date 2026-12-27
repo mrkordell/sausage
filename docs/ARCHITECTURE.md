@@ -159,6 +159,7 @@ sausage/
 │   ├── ui/                       # Ring 1: Declarative 0-alloc UI DSL, 4-seat focus, stages, transforms, canvases, masks, controls, themes, tree dump
 │   ├── text/                    # Ring 1: Rich-text markup, locales, seat prompts, line breaking, typewriter and glyph motion (ADR 0015)
 │   ├── script/                   # Ring 1 (optional): Sandboxed TS/JS modding & coroutines via pure-Blood PsychoScript
+│   ├── deck/                     # Ring 1 (dev only): The bar that `sausage dev` lays over the lower edge of a game: its states, buttons and small tape (ADR 0107)
 │   ├── edit/                     # Ring 1 (dev/editor only): Requests about a scene, sizes, picking, looks at a running one, and the panels of the editor; fly-cam and gizmos to come (ADR 0093)
 │   ├── observe/                  # Ring 1: Game Tape, PNG/filmstrip compositor, visual/semantic diff, oracle harness
 │   ├── bridge/                   # Ring 1: Dev/Test JSON-RPC bridge (step, inspect, snapshot/restore, capture, inject)
@@ -483,7 +484,7 @@ On every file edit (by you or an AI agent), `sausage dev` picks the fastest safe
 
 #### Safety Net: Trap Firewall & Automatic Rollback
 - Before every Tier 2/3 swap, the host retains the pre-swap `GameState` snapshot + Jolt `SaveState` + previous working `cdylib`.
-- If a new build fails to compile, or **traps on its first reloaded tick** (`blood_cdylib_last_trap()`), the host catches it, **rolls back to the previous working library and snapshot**, displays a non-blocking error banner, and streams the structured diagnostic over `sausage dev --jsonl` so an agent can immediately fix and re-trigger the reload—your playtest never crashes.
+- If a new build fails to compile, or **traps on its first reloaded tick** (`blood_cdylib_last_trap()`), the host catches it, **rolls back to the previous working library and snapshot**, says so in the bar below the picture ([ADR 0107](decisions/0107-dev-deck.md)), and streams the structured diagnostic over `sausage dev --jsonl` so an agent can immediately fix and re-trigger the reload—your playtest never crashes.
 
 #### Clear "In-Bounds" Rules (Enforced by `sausage check`)
 To make staying reload-safe obvious for both humans and agents:

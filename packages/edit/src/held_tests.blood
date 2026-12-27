@@ -380,3 +380,18 @@ test "a body that is no frame is a look, and one that cannot be read is refused"
     assert asked_of("{\"viewport\":{\"fresh\":true}}")?.wants_scene() && !asked_of("{\"viewport\":{}}")?.wants_scene() && asked_of("{}")?.wants_scene()
     for bad in ["{\"viewport\":3}", "{\"viewport\":{}}\nno scene"] { let d = try { let _ = asked_of(bad)?; core.Diagnostic {} } catch { d => d }; assert d.code == "edit.bad_json" && !d.fix.is_empty() }
 }
+
+test "panels and words keep off the edge that the deck covers, and the handles stay where the scene is" {
+    provide { CourtMeshes } {
+        let s = opened()?
+        let lowest: Vec<f32> = []
+        for covered in [0.0f32, 32.0f32] {
+            for _ in 0..2 { s.step(ViewportIn { covered }, .None)? }
+            let low = 0.0f32
+            for q in s.v.ui.ctx.draws.quads { if q.xf == core.Transform2D.identity() { low = std.num.max(low, q.rect.y + q.rect.h) } }
+            lowest.push(low)
+        }
+        assert lowest == [720.0f32, 688.0f32].to_vec()
+        assert free_of(WINDOW, 9000.0f32).h == 1.0f32
+    }
+}

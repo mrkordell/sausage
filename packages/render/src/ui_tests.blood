@@ -307,3 +307,35 @@ test "a steady frame with every kind of command allocates nothing" {
         }
     }
 }
+
+test "a list of the overlay is drawn after everything, without the frame's clips and masks" {
+    let probe = std.hot.box_new<gpu.ProbeState>(gpu.ProbeState {})
+    defer std.hot.box_drop<gpu.ProbeState>(probe)
+    provide { gpu.Probe(probe) } {
+        let s = Session.open(Look {})?
+        defer s.close()
+        provide { Live(s.handle) } {
+            let over = stock([quads_of(1u32, 2u32), triangles_of(3u32, 3u32), clip_of([1u32, 2u32, 3u32, 4u32]), glyphs_of(0u32, 2u32)])
+            // The frame leaves a clip open that hides all, and its last quad looks like the overlay's first.
+            set(stock([quads_of(0u32, 1u32)]))
+            assert platform.Render.render_frame([], [], [], [], [], []) && draws(probe).len() == 1
+            for _ in 0..2 { add_overlay_list(s.handle, over.cmds, over.quads, over.verts, over.indices, over.glyphs) }
+            set(stock([quads_of(0u32, 1u32), clip_of([90000u32, 0u32, 4u32, 4u32])]))
+            std.hot.with_box_mut<gpu.ProbeState, ()>(probe) { mut p => p.draws.clear() }
+            assert platform.Render.render_frame([], [], [], [], [], [])
+            let all = draws(probe)
+            let glyphs = all[3].vertices[0]
+            // Nothing of the overlay shares a call with the frame.
+            assert [told(d, glyphs) for d in all] == ["q0+1", "q1+2", "t0+3", "g0+2", "q3+2", "t3+3", "g2+2"].to_vec()
+
+            // A mask of the frame hides nothing of it, and one of its own is refused.
+            add_overlay_list(s.handle, over.cmds, over.quads, over.verts, over.indices, over.glyphs)
+            alone([mask_of(1u32), quads_of(0u32, 1u32), quads_of(1u32, 1u32), unmask()])
+            assert passes_of(s) == "output ui overlay" && s.stats().skipped_ui_cmds == 0u32
+            let masked = stock([mask_of(1u32), quads_of(0u32, 1u32), unmask()])
+            add_overlay_list(s.handle, masked.cmds, masked.quads, masked.verts, masked.indices, masked.glyphs)
+            alone([quads_of(0u32, 1u32)])
+            assert s.stats().skipped_ui_cmds > 0u32 && (s.last_error() ?? core.Diagnostic {}).code == "ui_draw.overlay_mask"
+        }
+    }
+}

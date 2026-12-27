@@ -202,7 +202,7 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
                 let refused: Option<core.Diagnostic> = try { window.pretend_host(if c.message == "off" { .None } else { .Some(platform.HostPreset.parse(c.message)?) }); .None } catch { d => .Some(d) }
                 if refused is .Some(d) { emit("diagnostic", ",\"of\":\"host\",\"diagnostic\":${std.json.encode(d)}${of}")? } else {
                     p.save(window, view, world, mixer)?
-                    emit("host", ",\"host\":${std.json.encode(window.host_facts())}${of}")?
+                    emit("host", ",\"host\":${std.json.encode(told_host(ctx))}${of}")?
                 }
             },
             "quit" => { f.why = if x.ended { "input ended" } else { "quit" } },

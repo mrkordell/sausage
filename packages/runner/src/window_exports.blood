@@ -101,8 +101,12 @@ pub fn set_icon(ctx: u64, rgba: [u8], width: u32, height: u32) -> u32 { provide 
 /// The deck covers some of the lower edge, which is one more reason to stay away from it (ADR 0107).
 @export("sausage_runner_host_facts")
 pub fn host_facts(ctx: u64, mut out: [platform.HostFacts]) {
-    if out.is_empty() { return }
-    let covered = std.hot.with_box<Kept, f32>(ctx) { k => k.covered }
-    provide { sdl3.Raw } { out[0] = sdl3.host_facts_of(handles(ctx).window) }
-    out[0].safe_insets.bottom = std.num.max(out[0].safe_insets.bottom, covered)
+    if !out.is_empty() { provide { sdl3.Raw } { out[0] = told_host(ctx) } }
+}
+/// What the game is told, for whoever asks what that is.
+pub fn told_host(ctx: u64) -> platform.HostFacts needs { sdl3.Raw } {
+    let (window, covered) = std.hot.with_box<Kept, (u64, f32)>(ctx) { k => (k.handles.window, k.covered) }
+    let facts = sdl3.host_facts_of(window)
+    facts.safe_insets.bottom = std.num.max(facts.safe_insets.bottom, covered)
+    facts
 }

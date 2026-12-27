@@ -94,10 +94,13 @@ test "a picture with the fights marked is a question of its own, so it never ans
         std.sys.Fs.make_dir_all(ANSWERS)?
         let d = Dev {}
         assert d.on_request(Request { id: "1", cmd: "look" }).contains("\"message\":\"look\",\"path\":\".sausage/dev/look.rgba\"")
+        assert d.on_request(Request { id: "3", cmd: "window" }).contains("\"message\":\"window\",\"path\":\".sausage/dev/window.rgba\"")
         assert d.on_request(Request { id: "2", cmd: "fights" }).contains("\"message\":\"fights\",\"path\":\".sausage/dev/fights.rgba\"")
         let line = "{\"event\":\"fights\",\"pictures\":\"x\",\"fights\":[{\"code\":\"render.z_fight\",\"message\":\"m\"}]}"
         d.note(RunnerEvent { event: "fights" }, line)
-        assert d.waiting.len() == 1 && d.waiting[0].id == "1"
+        assert d.waiting.len() == 2 && d.waiting[0].id == "1" && d.waiting[1].id == "3"
+        d.note(RunnerEvent { event: "window" }, "{\"event\":\"window\",\"covered\":32.0}")
+        assert d.waiting.len() == 1 && read_answer(std.sys.Fs.read_text("${ANSWERS}/3.json")?).event.covered == 32.0f32
         let a = read_answer(std.sys.Fs.read_text("${ANSWERS}/2.json")?)
         assert a.ok && a.event.fights.len() == 1 && a.event.fights[0].code == "render.z_fight"
         // One that cannot be drawn is refused at once.

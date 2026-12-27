@@ -81,7 +81,7 @@ pub struct Hand {
 /// `edit.ViewportIn`, as this end has it.
 @derive(std.Json)
 priv struct EditorHears {
-    fresh: bool, opened: bool, revived: bool, keep: str, camera: Option<platform.Camera>, face: str, cell: f32, density: f32, seat: platform.SeatInput, keys: Vec<platform.KeyEvent>, text: str, dt: f32, reply: str, sent: bool, tell: bool
+    fresh: bool, opened: bool, revived: bool, keep: str, camera: Option<platform.Camera>, face: str, cell: f32, density: f32, covered: f32, seat: platform.SeatInput, keys: Vec<platform.KeyEvent>, text: str, dt: f32, reply: str, sent: bool, tell: bool
 }
 /// `edit.ViewportOut`.
 @derive(std.Json)
@@ -288,7 +288,7 @@ priv fn Play.editor_body(mut p: Play, input: platform.InputFrame, dt: f32, densi
         text = h.text.clone()
     }
     let hears = EditorHears {
-        fresh, opened: p.editing.opened, revived: p.editing.stopped, keep: if fresh { p.editing.keep.clone() } else { "" }, camera, face: if fresh { p.editing.face.clone() } else { "" }, cell: p.ink.cell, density, seat, keys, text, dt, reply: std.mem.replace(mut p.editing.reply, ""), sent: p.editing.sent, tell,
+        fresh, opened: p.editing.opened, revived: p.editing.stopped, keep: if fresh { p.editing.keep.clone() } else { "" }, camera, face: if fresh { p.editing.face.clone() } else { "" }, cell: p.ink.cell, density, covered: std.hot.with_box<Kept, f32>(p.ctx) { k => k.covered }, seat, keys, text, dt, reply: std.mem.replace(mut p.editing.reply, ""), sent: p.editing.sent, tell,
     }
     p.editing.opened = false
     if p.editing.stopped { p.editing.stopped = false; p.editing.notice = [] }
