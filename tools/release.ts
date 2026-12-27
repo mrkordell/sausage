@@ -5,7 +5,7 @@
  *     bun tools/release.ts check            whether they agree, and whether this version is still free
  *     bun tools/release.ts bump 0.0.2       write a new version into all of them
  *     bun tools/release.ts package          the archive of this version for this system, in build/release or --out DIR
- *                                           --container builds and verifies it in Debian 11, as for a real release on Linux
+ *                                           --container builds it in Debian 11, as for a real release on Linux, and tries it there without playing
  *     bun tools/release.ts verify ARCHIVE   install it into an empty folder, and make, test, build and play games with it
  *
  * VERSION is the source. Right after the tag vX.Y.Z, main gets the next version, so that no checkout passes for a release.
@@ -100,7 +100,7 @@ export function bump(root: string, version: string): string[] {
 
 const USAGE = `usage: bun tools/release.ts check | bump X.Y.Z
        bun tools/release.ts package [--out DIR] [--dirty] [--container]
-       bun tools/release.ts verify ARCHIVE [--any-glibc] [--keep]`;
+       bun tools/release.ts verify ARCHIVE [--any-glibc] [--no-gpu] [--keep]`;
 
 function versions(): void {
   const errors = check(ROOT);
@@ -139,8 +139,8 @@ async function main(verb: string | undefined, args: string[]): Promise<void> {
       return console.log(`${made.path}\n${made.files} files, ${(made.size / 1e6).toFixed(1)} MB, sha256 ${made.sha256}`);
     }
     case "verify": {
-      const { values, given } = wordsOf(args, { "any-glibc": { type: "boolean" }, keep: { type: "boolean" } }, 1);
-      const failed = await verifyRelease(resolve(given[0]), { anyGlibc: values["any-glibc"] === true, keep: values.keep === true });
+      const { values, given } = wordsOf(args, { "any-glibc": { type: "boolean" }, "no-gpu": { type: "boolean" }, keep: { type: "boolean" } }, 1);
+      const failed = await verifyRelease(resolve(given[0]), { anyGlibc: values["any-glibc"] === true, keep: values.keep === true, gpu: values["no-gpu"] !== true });
       if (failed.length) fail(`${failed.length} of the checks failed`);
       return console.log("the archive is good");
     }

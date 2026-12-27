@@ -47,7 +47,8 @@ export function inContainer(root: string, out: string): void {
     inside(maker, home, "bun", "tools/release.ts", "package", "--out", "/out");
     mkdirSync(fresh, { recursive: true, mode: 0o700 });
     const file = archiveName(readFileSync(join(work, "VERSION"), "utf8").trim(), TARGET);
-    inside(player, fresh, "bun", "tools/release.ts", "verify", `/out/${file}`);
+    // Its software driver for Vulkan is too old to draw without a window: run `verify` once more outside.
+    inside(player, fresh, "bun", "tools/release.ts", "verify", `/out/${file}`, "--no-gpu");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

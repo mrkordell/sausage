@@ -5,14 +5,14 @@
 FROM debian:11@sha256:6f519a81440354a85eb592c5f32109ab80605f6b892455983a6f618bf87fabe9 AS player
 
 # `player` is the machine of somebody who makes games: Blood, Clang and the C library, and none of the engine's own build tools.
-# Besides them it has what `release.ts verify` itself uses, and a Vulkan driver that needs no graphics card.
+# Besides them it has what `release.ts verify` itself uses.
 # The last updates: soon after, Debian took the files of 11 out of its archive, and a later day has only their list.
 ARG DEBIAN_DAY=20260901T000000Z
 RUN rm -f /etc/apt/sources.list.d/* \
  && printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/%s\n' \
       "debian/$DEBIAN_DAY bullseye main" "debian/$DEBIAN_DAY bullseye-updates main" "debian-security/$DEBIAN_DAY bullseye-security main" > /etc/apt/sources.list \
  && printf 'Acquire::Retries "5";\nAPT::Install-Recommends "false";\n' > /etc/apt/apt.conf.d/90release \
- && apt-get update && apt-get install -y ca-certificates curl binutils libc6-dev git openssl unzip mesa-vulkan-drivers libvulkan1 \
+ && apt-get update && apt-get install -y ca-certificates curl binutils libc6-dev git openssl unzip \
  && rm -rf /var/lib/apt/lists/*
 
 ARG LLVM_SIGNED=8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d
