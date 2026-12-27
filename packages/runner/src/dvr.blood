@@ -48,7 +48,11 @@ pub struct Dvr {
     pub build: u64 = 0u64
     /// Counts the times that what is kept became another past: a tick has the same state as long as this and `build` are the same.
     pub turns: u64 = 0u64
+    /// The first tick whose state is another one since somebody asked last (`StateLook`).
+    pub changed_from: u64 = ALL_TICKS
 }
+/// After every tick there will be.
+pub const ALL_TICKS: u64 = 0xFFFF_FFFF_FFFF_FFFFu64
 
 @derive(Copy, std.Json)
 pub struct DvrView {
@@ -81,6 +85,7 @@ pub fn Dvr.oldest(d: Dvr) -> Option<u64> { if d.keys.is_empty() { .None } else {
 
 /// Forgets everything. The next tick is `tick + 1`.
 pub fn Dvr.start(mut d: Dvr, tick: u64) {
+    d.changed_from = 0u64
     d.turns += 1u64
     d.first = tick + 1u64
     d.head = tick
@@ -163,7 +168,7 @@ pub fn Dvr.not_kept(d: Dvr, from: u64, to: u64) -> Option<(u64, u32)> {
 }
 
 /// A request changed the game after the newest tick. Keep its checkpoint next, so that none of that tick is without it.
-pub fn Dvr.note(mut d: Dvr, body: str) { d.turns += 1u64; if d.is_on() { d.asked.push(Asked { tick: d.head, body: body.clone() }) } }
+pub fn Dvr.note(mut d: Dvr, body: str) { d.turns += 1u64; d.changed_from = std.num.min(d.changed_from, d.head); if d.is_on() { d.asked.push(Asked { tick: d.head, body: body.clone() }) } }
 
 /// Forgets the last `n` requests after `tick`, which are about to be made again: a loop that starts over makes those of its
 /// start. Those before them were made before the recording began, which has them in its checkpoint, and an export from
@@ -202,6 +207,7 @@ pub fn Dvr.cut(mut d: Dvr, tick: u64) {
     if tick >= d.head { return }
     if tick + 1u64 < d.first { d.start(tick); return }
     d.turns += 1u64
+    d.changed_from = std.num.min(d.changed_from, tick + 1u64)
     if !d.spans.is_empty() {
         let next = d.spans[(tick + 1u64) % d.spans.len()].from
         d.bytes.truncate(std.num.max(next, d.gone) - d.gone)

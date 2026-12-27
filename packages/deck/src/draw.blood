@@ -22,7 +22,7 @@ pub fn Deck.draw(mut d: Deck, f: Facts, words: Words, w: f32, h: f32, density: f
     if d.has_tape {
         d.tape.paint(mut d.pens, mut d.digits, d.pointer, if f.crashed && !f.held { RED } else { YELLOW }, d.has_frame, u, mut out)
     }
-    if d.has_frame { show_frame(mut d, u, mut out) }
+    if d.has_frame || d.has_state { show_below(mut d, u, mut out) }
     d.pens.wait()
     defer d.pens.let_go(mut out)
     let row = d.words_at.h > 0.0f32
@@ -60,7 +60,7 @@ priv fn Deck.draw_words(mut d: Deck, words: Words, u: Units, mut out: ui.DrawLis
     let end = r.x + r.w
     if d.tape.newest > 0u64 && r.w > wide * 2.0f32 {
         let b = core.Rect.new(end - wide, r.y + u.px(1.0f32), wide, r.h - u.px(1.0f32))
-        if d.is_over(b) { fill(mut out, b, RAISED) }
+        if is_over(d, b) { fill(mut out, b, RAISED) }
         let _ = d.pens.say(.Label, does, b.x + u.px(PAD), mid, u.px(LABEL_PX), INK, mut out)
         d.hits.push((b, .Before))
         end = b.x
@@ -95,12 +95,12 @@ priv fn Deck.button_wide(mut d: Deck, a: Action, f: Facts, u: Units, lean: u32) 
     if lean >= NO_KEYS || key.is_empty() { std.f32.ceil(wide) } else { std.f32.ceil(wide + u.px(GAP) + d.pens.measure(.Label, key, u.px(KEY_PX))) }
 }
 
-priv fn Deck.is_over(d: Deck, r: core.Rect) -> bool { d.pointer is .Some(p) && inside(r, p.0, p.1) }
+priv fn is_over(d: Deck, r: core.Rect) -> bool { d.pointer is .Some(p) && inside(r, p.0, p.1) }
 
 priv fn Deck.button(mut d: Deck, a: Action, on: bool, x: f32, f: Facts, u: Units, lean: u32, mut out: ui.DrawList) -> f32 {
     let r = core.Rect.new(x, d.row.y, d.button_wide(a, f, u, lean), d.row.h)
     let can = usable(a, f)
-    if on || can && d.is_over(r) { fill(mut out, r, RAISED) }
+    if on || can && is_over(d, r) { fill(mut out, r, RAISED) }
     if on { fill(mut out, core.Rect.new(r.x, r.y + r.h - u.px(2.0f32), r.w, u.px(2.0f32)), INK) }
     let (word, key) = words_of(a, f)
     let end = d.pens.say(.Label, word, x + u.px(PAD), d.mid(), u.px(LABEL_PX), if can { INK } else { OFF }, mut out)
@@ -112,7 +112,7 @@ priv fn Deck.button(mut d: Deck, a: Action, on: bool, x: f32, f: Facts, u: Units
 /// An arrow head in a button of its own, pointing down or to a side.
 priv fn Deck.arrow(mut d: Deck, a: Action, f: Facts, x: f32, u: Units, mut out: ui.DrawList) -> f32 {
     let r = core.Rect.new(x, d.row.y, u.px(ARROW_WIDE), d.row.h)
-    if d.is_over(r) { fill(mut out, r, RAISED) }
+    if is_over(d, r) { fill(mut out, r, RAISED) }
     let (at, long, thin) = (core.V2.new(r.x + r.w * 0.5f32, d.mid()), 7.5f32 * u.by, 1.6f32 * u.by)
     let by = long * 0.35355f32 - thin * 0.25f32
     match a {
@@ -207,7 +207,7 @@ priv fn Deck.draw_left(mut d: Deck, f: Facts, u: Units, lean: u32, mut out: ui.D
     let (x, state) = (u.px(8.0f32), f.state())
     let whole = core.Rect.new(x, d.row.y, d.state_wide(f, u, lean), d.row.h)
     let does = main_action(f)
-    if does is .Some(a) { if d.is_over(whole) { fill(mut out, whole, RAISED) }; d.hits.push((whole, a)) }
+    if does is .Some(a) { if is_over(d, whole) { fill(mut out, whole, RAISED) }; d.hits.push((whole, a)) }
     let at = x + u.px(PAD)
     if state == .Recording {
         fill(mut out, core.Rect.new(at, d.mid() - u.px(DOT) * 0.5f32, u.px(DOT), u.px(DOT)), RED)
@@ -264,7 +264,7 @@ priv fn Deck.draw_right(mut d: Deck, f: Facts, u: Units, lean: u32, mut out: ui.
     if lean < NO_TOOLS {
         if !f.held { x = d.button(.Record, f.recording || f.looping, d.rule(x, u, mut out), f, u, lean, mut out) }
         x = d.button(.Tape, d.shown(f) == .Open, d.rule(x, u, mut out), f, u, lean, mut out)
-        x = d.button(.State, f.state_shown, d.rule(x, u, mut out), f, u, lean, mut out)
+        x = d.button(.State, d.has_state, d.rule(x, u, mut out), f, u, lean, mut out)
     }
     let _ = d.arrow(.Collapse, f, d.rule(x, u, mut out), u, mut out)
     from

@@ -96,7 +96,7 @@ pub struct Play {
     pub dvr: Dvr = Dvr {}
     pub ticks_since_audio_gc: u64 = 0u64
     pub scrub: Scrub = Scrub {}
-    pub panel: StatePanel = StatePanel {}
+    pub state: StateLook = StateLook {}
     pub ink: Ink = Ink {}
     pub text: ui.TextSize = .Normal
     /// The input of a tick that has not ended.
@@ -499,7 +499,7 @@ pub fn Play.save(p: Play, window: sdl3.Session, view: render.Session, world: jol
     let at = p.game.tick_count()
     let hud = p.hud_mode()
     let (perf, haptics, pads) = std.hot.with_box<Kept, (str, str, str)>(p.ctx) { k => (std.json.encode(k.told.view(at, hud)), std.json.encode((if p.scrub.on || p.game.is_halted() { [platform.RumbleState {}; 4] } else { k.rumble }).to_vec()), std.json.encode(pads_view(k, p.injected))) }
-    let text = "{\"tick\":${p.game.tick_count()},\"halted\":${p.game.is_halted()},\"render\":${std.json.encode(view.stats())},\"lamp_shadows\":${std.json.encode(view.lamp_shadows())},\"gpu\":${std.json.encode(window.stats())},\"window\":${std.json.encode(window_view(window))},\"host\":${std.json.encode(told_host(p.ctx))},\"physics\":${std.json.encode(world.stats())},\"audio\":${std.json.encode(mixer.view())},\"stale\":{\"code\":${p.stale_code},\"assets\":${p.stale_assets}},\"assets\":${std.json.encode(std.hot.with_box<Kept, FilesView>(p.ctx) { k => k.files.view() })},\"memory\":${std.json.encode(std.hot.with_box<Kept, MemoryView>(p.ctx) { k => k.memory() })},\"tape\":${std.json.encode(p.tape.view())},\"dvr\":${std.json.encode(p.dvr_view())},\"keeper\":${std.json.encode(p.keeper_view())},\"state_panel\":${std.json.encode(p.panel.view())},\"perf\":${perf},\"haptics\":${haptics},\"pads\":${pads},\"modules\":${modules_view(p.ctx)},\"editor\":${p.editing_view()},\"deck\":${std.json.encode(p.deck_view())},\"state\":${state}}\n"
+    let text = "{\"tick\":${p.game.tick_count()},\"halted\":${p.game.is_halted()},\"render\":${std.json.encode(view.stats())},\"lamp_shadows\":${std.json.encode(view.lamp_shadows())},\"gpu\":${std.json.encode(window.stats())},\"window\":${std.json.encode(window_view(window))},\"host\":${std.json.encode(told_host(p.ctx))},\"physics\":${std.json.encode(world.stats())},\"audio\":${std.json.encode(mixer.view())},\"stale\":{\"code\":${p.stale_code},\"assets\":${p.stale_assets}},\"assets\":${std.json.encode(std.hot.with_box<Kept, FilesView>(p.ctx) { k => k.files.view() })},\"memory\":${std.json.encode(std.hot.with_box<Kept, MemoryView>(p.ctx) { k => k.memory() })},\"tape\":${std.json.encode(p.tape.view())},\"dvr\":${std.json.encode(p.dvr_view())},\"keeper\":${std.json.encode(p.keeper_view())},\"state_panel\":${std.json.encode(p.state.view(p.deck.bar.tape.watched))},\"perf\":${perf},\"haptics\":${haptics},\"pads\":${pads},\"modules\":${modules_view(p.ctx)},\"editor\":${p.editing_view()},\"deck\":${std.json.encode(p.deck_view())},\"state\":${state}}\n"
     // Not `write` or `write_atomic`: those also wait for the disk, 20 ms of it, which would show as a stutter.
     let next = "${p.state_file}.next"
     write_now(next, text)?
@@ -550,10 +550,9 @@ pub fn Play.show(mut p: Play, input: platform.InputFrame, density: f32) {
     // All else keeps clear of the deck.
     h -= p.show_deck(mut k, w, h, density)
     p.ink.fit(w, density, p.text)
-    for l in mut k.layers { l.clear() }
-    if p.panel.shown { p.panel.draw(w, h, p.ink, mut k.layers[0]) }
-    if p.ask.is_open() { p.ask.card(tape, w, h, p.ink, mut k.layers[1]) }
-    if !p.editing.notice.is_empty() { p.editing.card(w, h, p.ink, mut k.layers[1]) }
+    k.cards.clear()
+    if p.ask.is_open() { p.ask.card(tape, w, h, p.ink, mut k.cards) }
+    if !p.editing.notice.is_empty() { p.editing.card(w, h, p.ink, mut k.cards) }
     std.hot.box_put(p.ctx, move k)
 }
 

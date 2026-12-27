@@ -18,12 +18,13 @@ pub fn Play.take_mouse(mut p: Play, mut input: platform.InputFrame, unclicked: p
     let nav = p.deck.nav.sample(input.seats[0])
     let (x, y) = (nav.mouse_x, nav.mouse_y)
     let on_deck = !p.deck.no_pointer && p.deck.bar.has(x, y)
-    let over = p.deck.bar.tape.dragged || on_deck || p.panel.has(x, y)
+    let over = p.deck.bar.tape.dragged || on_deck
     let mine = p.deck.owns_mouse(over, input.seats[0].mouse_buttons | input.seats[0].mouse_down)
     // Back to the game, which may lock its cursor again.
     if p.deck.mouse == .Game { p.deck.frees = false }
     p.deck.bar.pointer = if mine && on_deck { .Some((x, y)) } else { .None }
-    if p.panel.shown { p.panel.use_mouse(nav) }
+    // A click elsewhere ends the typing.
+    if nav.mouse_clicked && p.state.typing { p.state.typing = false; p.state.stale = true }
     if !mine { return .None }
     p.deck.pressed = input.seats[0].mouse_down != 0u32
     input.seats[0].mouse_down = 0u32
@@ -38,13 +39,13 @@ pub fn Play.take_mouse(mut p: Play, mut input: platform.InputFrame, unclicked: p
     input.seats[0].scroll_y = 0.0f32
     input.seats[0].mouse_dx = 0.0f32
     input.seats[0].mouse_dy = 0.0f32
-    .Some(ui.SeatNav { active: true, mouse_x: x, mouse_y: y, mouse_clicked: nav.mouse_clicked })
+    .Some(ui.SeatNav { active: true, mouse_x: x, mouse_y: y, mouse_clicked: nav.mouse_clicked, scroll_y: nav.scroll_y })
 }
 
 /// F8, F9 and F10, clicks on the deck, and the keys of a game that is held.
 pub fn Play.controls(mut p: Play, pressed: u32, mouse: Option<ui.SeatNav>, input: platform.InputFrame) needs { Raw, host.Raw, host.Outside, audio.Raw, sdl3.Raw, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { core.Diagnostic, std.sys.IoError } {
     if pressed & F9 != 0u32 { p.deck.toggle_tape(p.deck_facts()) }
-    if pressed & F10 != 0u32 { p.panel.toggle() }
+    if pressed & F10 != 0u32 { p.deck.toggle_state(p.deck_facts()) }
     if pressed & F8 != 0u32 {
         if p.scrub.on { go_on(mut p)? }
         // Without a past there is still what happens now.
@@ -123,7 +124,7 @@ priv fn switch_perf(mut p: Play, c: Command) fails { core.Diagnostic } {
     for word in c.enable { channels.switch(word, true)? }
     for word in c.disable { channels.switch(word, false)? }
     match c.hud {
-        "" => (), "off" => { p.show_tape(false); p.deck.bar.with_frame = false }, "compact" => { p.show_tape(true); p.deck.bar.with_frame = false }, "expanded" => { p.show_tape(true); p.deck.bar.with_frame = true },
+        "" => (), "off" => { p.show_tape(false); p.deck.bar.set_frame(false) }, "compact" => { p.show_tape(true); p.deck.bar.set_frame(false) }, "expanded" => { p.show_tape(true); p.deck.bar.set_frame(true) },
         _ => fail core.unknown_field("hud", c.hud, ["off", "compact", "expanded"]),
     }
     std.hot.with_box_mut<Kept, ()>(p.ctx) { mut k => k.told.channels = channels.twin() }
