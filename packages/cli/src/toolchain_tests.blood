@@ -21,7 +21,7 @@ priv fn folder(path: str) -> Option<EnginePin> { both("", path) }
 
 priv fn routed(line: str, pin: Option<EnginePin>, w: Wish, at: Place) -> str needs { std.sys.Fs } {
     let words = [x.clone() for x in line.split(" ") if !x.is_empty()]
-    try { let r = route(glance(words), pin, w, at)?; if !r.note.is_empty() { "note" } else if r.exe.is_empty() { "here" } else { r.exe } } catch { d => d.code }
+    try { let r = route(glance(words), pin, w, at)?; if !r.missing.is_empty() { NOT_INSTALLED } else if !r.note.is_empty() { "note" } else if r.exe.is_empty() { "here" } else { r.exe } } catch { d => d.code }
 }
 
 priv fn rooted(pin: Option<EnginePin>, w: Wish, at: Place) -> str needs { std.sys.Fs } { try { engine_root("/g", pin, w, at)? } catch { d => d.code } }

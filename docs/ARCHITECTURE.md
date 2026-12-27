@@ -121,6 +121,8 @@ To raise it, keep the old version number for `--from`. If the installed Blood is
 
 **Commands work in any folder of a project.** `sausage` goes to the nearest `sausage.toml` above. Paths that you type count from your own folder.
 
+**Getting releases:** `sausage toolchain install|list|default|use|uninstall` and `sausage update`, which `sausage guide releases` explains. They run the system's `curl`, `tar` and SHA-256 program ([fetch.blood](../packages/cli/src/fetch.blood)), believe an archive only where two lists agree on it ([release.blood](../packages/cli/src/release.blood)), look at every name in it before they unpack it ([archive.blood](../packages/cli/src/archive.blood)), and put it in place with one rename ([install.blood](../packages/cli/src/install.blood)). A release that a game asks for and that is not there is only got after a yes at a terminal, or with `SAUSAGE_TOOLCHAIN_AUTO=1`. There is no public release yet, so for now these commands need `SAUSAGE_RELEASE_URL`.
+
 An engine of another version than the program is refused (`toolchain.version_mismatch`): use the `build/sausage` of that checkout. `SAUSAGE_OFFLINE=1` also keeps Blood off the network.
 
 ---

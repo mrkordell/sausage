@@ -41,6 +41,14 @@ env.SAUSAGE_HOME = ""
 not_on.windows = "the release in this test is a script, which Windows does not start"
 
 [[check]]
+id = "toolchain-install"
+about = "sausage installs, updates and removes releases over HTTPS with the system's curl, tar and SHA-256, and asks before it gets a missing one (ADR 0104)"
+run = "bun test ./tools/install.test.ts"
+covers = ["packages/cli", "tools/install.test.ts", "tools/lib"]
+env.SAUSAGE_HOME = ""
+not_on.windows = "the releases in this test are scripts, which Windows does not start"
+
+[[check]]
 id = "build-deps-voice"
 about = "libopus builds from its pinned sources, for games with voice (ADR 0075)"
 run = "bun tools/build_deps.ts --with voice"

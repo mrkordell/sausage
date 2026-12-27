@@ -34,7 +34,7 @@ priv fn damaged(root: str, path: str, message: str, actual: str) -> core.Diagnos
 }
 
 /// What to do about a release that lacks something it came with.
-pub fn mend_release(root: str) -> str { "this release of the engine is damaged: delete ${root} and unpack Sausage ${ENGINE_VERSION} there again" }
+pub fn mend_release(root: str) -> str { "this release of the engine is damaged: run `sausage toolchain install ${(std.path.file_name(root) ?? "").strip_prefix("v") ?? ENGINE_VERSION} --force`" }
 
 /// What to do about native libraries of a package that are not there.
 pub fn mend_natives(project: str, name: str) -> str needs { std.sys.Fs } {
