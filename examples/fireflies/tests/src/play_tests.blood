@@ -9,7 +9,7 @@ test "two players gather until dawn, each fact is heard once, and the record is 
         // `sausage test` cooks them first.
         let files = assets.Session.open_folder(".sausage/assets")?
         defer files.close()
-        provide { gpu.Probe(probe), platform.AudioProbe(ears), platform.HapticsNull, platform.TelemetryProbe(told) } {
+        provide { gpu.Probe(probe), platform.AudioProbe(ears), platform.HapticsNull, platform.StaticHost(platform.HostFacts {}), platform.TelemetryProbe(told) } {
             let view = render.Session.open(render.Look {})?
             defer view.close()
             provide { render.Live(view.handle), assets.Live(files.handle) } {

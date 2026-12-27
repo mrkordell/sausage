@@ -5,7 +5,7 @@ namespace tests
 priv struct Desk { pub s: game.GameState, pub show: game.GameShow, pub ears: u64 }
 
 /// One tick with these buttons, and its picture.
-priv fn play(mut d: Desk, seat: platform.SeatInput) needs { platform.Render, platform.Audio, platform.Haptics, platform.Telemetry } {
+priv fn play(mut d: Desk, seat: platform.SeatInput) needs { platform.Render, platform.Host, platform.Audio, platform.Haptics, platform.Telemetry } {
     let input = platform.InputFrame { view_w: 640u32, view_h: 360u32 }
     input.seats[0] = platform.SeatInput { active: 1u32, ..seat }
     platform.next_audio_tick(d.ears)
@@ -15,7 +15,7 @@ priv fn play(mut d: Desk, seat: platform.SeatInput) needs { platform.Render, pla
 }
 priv fn idle() -> platform.SeatInput { platform.SeatInput {} }
 /// Presses and lets go.
-priv fn tap(mut d: Desk, ui_buttons: u32) needs { platform.Render, platform.Audio, platform.Haptics, platform.Telemetry } {
+priv fn tap(mut d: Desk, ui_buttons: u32) needs { platform.Render, platform.Host, platform.Audio, platform.Haptics, platform.Telemetry } {
     play(mut d, platform.SeatInput { ui_buttons })
     play(mut d, idle())
 }
@@ -28,7 +28,7 @@ test "from the title to the results, with a pause between" {
         // `sausage test` cooks them first.
         let files = assets.Session.open_folder(".sausage/assets")?
         defer files.close()
-        provide { gpu.Probe(probe), platform.AudioProbe(ears), platform.HapticsNull, platform.TelemetryNoop } {
+        provide { gpu.Probe(probe), platform.AudioProbe(ears), platform.HapticsNull, platform.StaticHost(platform.HostFacts {}), platform.TelemetryNoop } {
             let view = render.Session.open(render.Look {})?
             defer view.close()
             provide { render.Live(view.handle), assets.Live(files.handle) } {
@@ -81,7 +81,7 @@ test "a reload keeps the round, and does not tell a fact twice" {
         let ears = std.hot.box_new<platform.AudioProbeState>(platform.AudioProbeState {})
         let files = assets.Session.open_folder(".sausage/assets")?
         defer files.close()
-        provide { gpu.Probe(probe), platform.AudioProbe(ears), platform.HapticsNull, platform.TelemetryNoop } {
+        provide { gpu.Probe(probe), platform.AudioProbe(ears), platform.HapticsNull, platform.StaticHost(platform.HostFacts {}), platform.TelemetryNoop } {
             let view = render.Session.open(render.Look {})?
             defer view.close()
             provide { render.Live(view.handle), assets.Live(files.handle) } {

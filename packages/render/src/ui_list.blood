@@ -16,6 +16,9 @@ pub struct UiList {
     pub masked: bool = false
     /// Where the first of its glyphs is among all of this frame.
     pub first_glyph: u64 = 0u64
+    /// Commands and runs from here on are the overlay's.
+    pub over: u64 = 0u64
+    pub over_run: u64 = 0u64
 }
 
 @derive(Copy, Eq)
@@ -65,11 +68,28 @@ pub fn UiList.clear(mut u: UiList) {
     u.taken.clear()
     u.runs.clear()
     u.masked = false
+    u.over = 0u64
+    u.over_run = 0u64
+}
+
+/// Puts the lists of the overlay after the frame's own, to go up together.
+priv fn UiList.take_overlay(mut u: UiList, o: Overlay) {
+    u.over = u.cmds.len()
+    let (q, v, i, g) = (u.quads.len().to_u32(), u.verts.len().to_u32(), u.indices.len().to_u32(), u.glyphs.len().to_u32())
+    for c in o.list_cmds {
+        let by = match c.kind { .Quads => q, .Triangles => i, .Glyphs => g, .Clip | .PushMask | .PopMask => 0u32 }
+        u.cmds.push(platform.UiCmd { first: c.first + by, ..c })
+    }
+    for x in o.list_quads { u.quads.push(x) }
+    for x in o.list_verts { u.verts.push(x) }
+    for x in o.list_indices { u.indices.push(x + v) }
+    for x in o.list_glyphs { u.glyphs.push(x) }
 }
 
 priv fn UiList.run(mut u: UiList, look: UiLook, first: u32, count: u32) {
     let n = u.runs.len()
-    if n > 0 && u.runs[n - 1].look == look && look.shape != .Everything { u.runs[n - 1].count += count } else { u.runs.push(UiRun { look, first, count }) }
+    // The overlay is drawn apart, so none of its runs goes on with one of the frame's.
+    if n > 0 && n != u.over_run && u.runs[n - 1].look == look && look.shape != .Everything { u.runs[n - 1].count += count } else { u.runs.push(UiRun { look, first, count }) }
 }
 
 /// What is wrong with a command.
@@ -168,6 +188,15 @@ priv fn Renderer.plan_ui(mut r: Renderer, width: u32, height: u32) {
     let (quads, indices) = (0u32, 0u32)
     for i in 0..r.ui_list.cmds.len() {
         let c = r.ui_list.cmds[i]
+        if i == r.ui_list.over {
+            // Whatever the frame left open is not the overlay's.
+            clip = .Some([0u32; 4])
+            depth = 0u32
+            refused = 0u32
+            shape_end = 0u64
+            hidden_end = 0u64
+            r.ui_list.over_run = r.ui_list.runs.len()
+        }
         let in_shape = i < shape_end
         match c.kind {
             .Clip => clip = cut(c.clip, width, height),
@@ -175,6 +204,8 @@ priv fn Renderer.plan_ui(mut r: Renderer, width: u32, height: u32) {
                 let end = i + 1 + c.count.to_u64()
                 let bad: Option<UiFault> = if end > r.ui_list.cmds.len() {
                     has_all(platform.UiCmd { first: i.to_u32() + 1u32, count: c.count }, r.ui_list.cmds.len(), "commands")
+                } else if i >= r.ui_list.over {
+                    .Some(UiFault { code: "ui_draw.overlay_mask", field: "kind", message: "an overlay has no masks", expected: "quads, triangles, glyphs and clips", actual: "PushMask", fix: "clip it to a rectangle instead" })
                 } else if in_shape {
                     .Some(UiFault { code: "ui_draw.nested_shape", field: "kind", message: "a mask begins inside of the shape of another", expected: "quads, triangles and glyphs", actual: "PushMask", fix: "end the shape first; what follows it can have masks" })
                 } else if depth == platform.UI_MASK_DEPTH || refused > 0u32 {
@@ -234,8 +265,10 @@ priv fn Renderer.plan_ui(mut r: Renderer, width: u32, height: u32) {
 /// Uploads what `draw_ui` draws. `prepare_glyphs` comes after it and takes the glyphs along.
 pub fn Renderer.prepare_ui(mut r: Renderer, width: u32, height: u32) needs { platform.Gpu } fails { core.Diagnostic } {
     r.ui_list.first_glyph = r.extras.glyphs.len()
+    r.ui_list.take_overlay(r.overlay)
     if r.ui_list.cmds.is_empty() { return }
     r.plan_ui(width, height)
+    if r.ui_list.over == r.ui_list.cmds.len() { r.ui_list.over_run = r.ui_list.runs.len() }
     // Out of the renderer while it reads from it.
     let u = std.mem.take(mut r.ui_list)
     defer r.ui_list = move u

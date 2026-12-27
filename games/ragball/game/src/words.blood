@@ -143,8 +143,9 @@ priv fn announcement(s: sim.GameState) -> (str, str, core.Color) {
     }
 }
 
-/// All words of a frame, for `platform.Render.set_frame_extras`. The boxes behind them are the HUD's.
-pub fn Words.draw(mut w: Words, s: sim.GameState, view: core.Rect, camera: platform.Camera, foot: str, title: str) {
+/// All words of a frame, for `platform.Render.set_frame_extras`. The boxes behind them are the HUD's. What is not over
+/// something in the world keeps off the edges that are not `safe`.
+pub fn Words.draw(mut w: Words, s: sim.GameState, view: core.Rect, safe: platform.SafeInsets, camera: platform.Camera, foot: str, title: str) {
     w.quads.clear()
     let kit = w.kit()
     let k = view.h / 720.0f32
@@ -178,7 +179,8 @@ pub fn Words.draw(mut w: Words, s: sim.GameState, view: core.Rect, camera: platf
     }
     let (big, small, color) = announcement(s)
     let up = if s.phase is .Goal | .Over { 0.80f32 } else if hidden { 0.47f32 } else { 0.31f32 }
-    w.put(kit, BANNER, big, (if s.phase == .Kickoff { 150.0f32 } else { 104.0f32 }) * k, hue(color), middle, view.h * up)
-    w.put(kit, BELOW, small, 31.0f32 * k, core.Color {}, middle, view.h * up + (if big.is_empty() { 0.0f32 } else { 78.0f32 * k }))
-    if !hidden { w.put(kit, FOOT, foot, 18.0f32 * k, core.Color {}, middle, view.h - 24.0f32 * k) }
+    let at = safe.top + (view.h - safe.top - safe.bottom) * up
+    w.put(kit, BANNER, big, (if s.phase == .Kickoff { 150.0f32 } else { 104.0f32 }) * k, hue(color), middle, at)
+    w.put(kit, BELOW, small, 31.0f32 * k, core.Color {}, middle, at + (if big.is_empty() { 0.0f32 } else { 78.0f32 * k }))
+    if !hidden { w.put(kit, FOOT, foot, 18.0f32 * k, core.Color {}, middle, view.h - safe.bottom - 24.0f32 * k) }
 }

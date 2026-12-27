@@ -687,9 +687,10 @@ pub fn Renderer.render(
         let stencil = r.graph.transient(platform.TextureDesc { width, height, format: .DepthStencil })
         r.graph.pass(gpu.Pass { name: "ui", color: image, depth: stencil, color_load: .Load })
     }
-    r.draw_ui(kind, screen)?
-    if r.ui_list.masked && !r.overlay.ends.is_empty() { r.graph.pass(gpu.Pass { name: "overlay", color: image, color_load: .Load }) }
+    r.draw_ui(false, kind, screen)?
+    if r.ui_list.masked && !r.overlay.is_empty() { r.graph.pass(gpu.Pass { name: "overlay", color: image, color_load: .Load }) }
     r.draw_overlay(quads.len(), kind, screen)?
+    r.draw_ui(true, kind, screen)?
     if !on_screen {
         r.graph.pass(gpu.Pass { name: "copy", color: target })
         r.graph.draw(platform.DrawCall {

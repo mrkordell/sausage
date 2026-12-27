@@ -122,7 +122,7 @@ pub fn Viewport.frame(mut v: Viewport, view: core.Rect, x: ViewportIn, move doc:
     v.hands.follow(x.keys)
     v.open.adding = v.hands.ctrl() || v.hands.shift()
     let mouse = core.V2.new(x.seat.mouse_x, x.seat.mouse_y)
-    let (left, right) = v.areas(view)
+    let (left, right) = v.areas(free_of(view, x.covered))
     let over = !v.keep.hide_panels && (left.contains(mouse.x, mouse.y) || right.contains(mouse.x, mouse.y))
     let clicked = v.hands.press(x.seat.mouse_buttons, over, v.gizmo.is_dragging())
     let grab = v.hands.grab
@@ -420,7 +420,9 @@ pub fn Viewport.ask(mut v: Viewport, a: PanelAsk, view: core.Rect, mut out: View
         .Change { op, target } => v.send(op, target, mut out),
     }
 }
-/// The two panels, from the top of the window to its bottom.
+/// What is left of the window for panels and words. The scene is behind it all, and its handles go by the whole.
+pub fn free_of(view: core.Rect, covered: f32) -> core.Rect { core.Rect.new(view.x, view.y, view.w, std.num.max(view.h - covered, 1.0f32)) }
+/// The two panels, from the top of the room for them to its bottom.
 pub fn Viewport.areas(v: Viewport, view: core.Rect) -> (core.Rect, core.Rect) {
     // In a small window each has at most a third.
     let (left, right) = (std.num.min(LEFT_WIDE * v.density, view.w / 3.0f32), std.num.min(RIGHT_WIDE * v.density, view.w / 3.0f32))
@@ -428,7 +430,8 @@ pub fn Viewport.areas(v: Viewport, view: core.Rect) -> (core.Rect, core.Rect) {
 }
 /// The handles, and over them the panels and what the viewport has to say.
 pub fn Viewport.lay(mut v: Viewport, cam: platform.Camera, view: core.Rect, x: ViewportIn, writing: bool) {
-    let (left, right) = v.areas(view)
+    let free = free_of(view, x.covered)
+    let (left, right) = v.areas(free)
     let input = platform.InputFrame { view_w: view.w.to_u32(), view_h: view.h.to_u32() }
     for k in x.keys { let _ = input.push_key(k) }
     let _ = input.push_text(std.bytes.of_str(x.text))
@@ -437,7 +440,7 @@ pub fn Viewport.lay(mut v: Viewport, cam: platform.Camera, view: core.Rect, x: V
     v.ui.keyboard(input)
     let (handles, icons) = (v.has_handles(), v.icons(cam, view))
     lay_handles(mut v.ui, v.gizmo, handles, cam, view, icons, v.density)
-    v.lay_words(view, if v.keep.hide_panels { (0.0f32, 0.0f32) } else { (left.w, right.w) })
+    v.lay_words(free, if v.keep.hide_panels { (0.0f32, 0.0f32) } else { (left.w, right.w) })
     if !v.keep.hide_panels && v.is_open() { lay_panels(mut v.ui, left, right, v.open, mut v.keep.panels, mut v.asks) }
     // The mouse is a panel's from a press on it until the button is up, and no panel's while it is on the scene.
     let nav = v.nav.sample(x.seat)

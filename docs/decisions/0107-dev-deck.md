@@ -269,7 +269,7 @@ Each slice is complete and leaves `sausage dev` usable. A slice takes out what i
 
 | Slice | Scope / files | Needs | Acceptance proof | State |
 | --- | --- | --- | --- | --- |
-| 1 | `packages/deck` with bar, slashes and collapsing; draw lists as overlays in `render`; the inset; clicks on the deck; fonts; `look --window`; removes banner, dot and loop line; Ragball and `sausage new` follow the inset | — | Runner tests: a press that begins on one side and ends on the other, the wheel, the inset with the deck open, collapsed and off, and with the preset of a console; `view_h`, window and picture are the same in all three; each state has its word and colour. A tape made with the deck open repeats tick for tick without it. Allocation budget. `dev_proof --deck`, and Ragball looked at with the bar and without | planned |
+| 1 | `packages/deck` with bar, slashes and collapsing; draw lists as overlays in `render`; the inset; clicks on the deck; fonts; `look --window`; removes banner, dot and loop line; Ragball and `sausage new` follow the inset | — | Runner tests: a press that begins on one side and ends on the other, the wheel, the inset with the deck open, collapsed and off, and with the preset of a console; `view_h`, window and picture are the same in all three; each state has its word and colour. A tape made with the deck open repeats tick for tick without it. Allocation budget. `dev_proof --deck`, and Ragball looked at with the bar and without | built |
 | 2a | Tape with events, frame cost, clocks, decisions and `This frame`; removes the F8 strip and the F9 HUD | 1 | What `hud_tests.blood` and `dev_proof` say of F8 and F9 holds of the tape, row for row of the table in section 5. 30 s with 32 events a tick are all there; with 96 the tape says how many were lost. The cost is no more than the strip and the HUD now, measured before and after | planned |
 | 2b | Watched values from looks and checkpoints; the state tree as a part; removes the F10 panel | 2a | Each dot is the value in `states.jsonl` of the same ticks. What `dev_proof --state` says of F10 holds of the part | planned |
 | 2c | Filling in, trail | 2b, takes repeat | A gap for each refusal of `state_after`. State, physics, mixer, loads and checkpoints are the same after filling in as before. A tick that traps on the way leaves a game that plays. A key stops it within one stretch. The trail lies on the watched thing in each viewport | planned |
@@ -307,6 +307,21 @@ Each slice is complete and leaves `sausage dev` usable. A slice takes out what i
 ## As built
 
 ### Slice 1
+
+2026-12-26. The bar, its line and the inset, as planned but for this:
+
+- **What the bar's buttons do is what there is.** F8, F9 and F10 still open the old strip, HUD and panel, which stand above the bar until slices 2a and 2b take their place. So the tools are `Record`, `Cost` and `State`, and while held also a tick back, a tick on, `Record from here` and `Save take`. The `ask` card and the editor's notices are where they were, above the bar.
+- **`--deck open` means the bar,** as nothing opens under it yet.
+- **A crash opens nothing,** for the same reason. Its words, which name file and line where the trap does, stand in the message area of the bar, and the button beside `Crashed` says `Look back`. A failed build says that the terminal has the error.
+- **`sausage host` and `state.json` tell of the inset** as the game hears of it, and `state.json` has `deck`: size, state, slashes, height, inset, who has the mouse, and what the last frame took.
+- **The editor keeps off the bar too.** Its panels and words lie in what is left (`ViewportIn.covered`). The scene and its handles go by the whole window.
+- **Overlay lists have clips but no masks** (`ui_draw.overlay_mask`).
+- **A click on what the runner holds the cursor for** does not lock it for the game again, which `sdl3` had to learn (`sg_win_click`).
+- **`game.draw` of `sausage new`, Ragball and `examples/fireflies` needs `platform.Host`,** so a test that calls it provides `platform.StaticHost`. Menus of `sausage new` do not follow the inset: they are laid out in the tick, where host facts must not be read. They stand in the middle.
+
+**Measured** in Ragball at 1280 by 720, without a window, 300 frames each, once with the bar and once without: laying the bar out took 9 us in the frame we looked at, `ui_overlay` is under 0.05 ms in both, `gpu_submit` 0.6 and 0.5 ms and the frame 1.2 ms in both at the median. No tick used the heap. The time on the GPU was not measured.
+
+**Checked:** `dev_proof --deck`, `--code`, `--edit`, `--state` and `--spine` on Linux, and pictures of Ragball in each state. A real window, a mouse in a hand, a display with a density above 1, Windows and macOS were not: `deck-by-hand` in `compat/checks.toml` says what to look at.
 
 ### Slice 2a
 
