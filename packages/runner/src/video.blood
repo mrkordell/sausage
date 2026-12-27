@@ -20,7 +20,7 @@ pub fn record_video(
     mixer: audio.Mixer,
 ) -> observe.VideoReport needs { Raw, host.Raw, host.Outside, sdl3.Raw, audio.Raw, std.Unsafe, platform.Render, platform.Gpu, std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, core.Diagnostic } {
     std.hot.with_box_mut<Kept, ()>(ctx) { mut k => { k.clean = true; k.keeper.offline = true } }
-    let p = Play { game: host.Session.empty(table(ctx), o.blood), ctx, state_file: "", headless: true, dvr: Dvr.new(0u64, o.keyframe) }
+    let p = Play { game: host.Session.empty(table(ctx), o.blood, o.engine_id), ctx, state_file: "", headless: true, dvr: Dvr.new(0u64, o.keyframe) }
     let first = p.load(o.lib)
     if !first.ok {
         p.game.close()

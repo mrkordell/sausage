@@ -81,6 +81,9 @@ pub fn glue_source(p: Project, modules: Vec<DevModule> = []) -> str {
     @export("sausage_game_blood")
     pub fn blood(mut out: [u8]) -> u64 { core.hot_blood(BUILT_BY, mut out) }
 
+    @export("sausage_game_engine")
+    pub fn engine(mut out: [u8]) -> u64 { core.hot_blood(BUILT_WITH, mut out) }
+
     @export("sausage_game_open")
     pub fn open(api: u64) -> u64 {
         provide { guest.Table${tables} } {
@@ -245,13 +248,14 @@ priv fn rewinding(p: Project, take: str, put: str) -> str {
     """
 }
 
-/// Says in the glue which Blood builds it.
-priv fn built_by(blood: str) -> str {
+/// Says in the glue which Blood builds it, and from which engine's packages.
+priv fn built_by(blood: str, engine: str) -> str {
     """
     /// Written by `sausage dev` before each build. Do not edit.
     namespace ${GLUE_PACKAGE}
 
     priv const BUILT_BY: str = ${std.json.encode(blood)}
+    priv const BUILT_WITH: str = ${std.json.encode(engine)}
 
     """
 }
@@ -260,7 +264,7 @@ priv fn built_by(blood: str) -> str {
 /// Blood than the runner's must not be loaded. An edit of the pin that comes between the question and the build is one of the
 /// sources that `sausage dev` watches, so the next build has it right.
 pub fn build_glue(p: Project, lib: str) -> CommandReport needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { core.Diagnostic, std.sys.IoError } {
-    let _ = write_changed(join_path(p.dir, "${GLUE_DIR}/${BUILT_BY_FILE}"), std.bytes.of_str(built_by(blood_version()?)))?
+    let _ = write_changed(join_path(p.dir, "${GLUE_DIR}/${BUILT_BY_FILE}"), std.bytes.of_str(built_by(blood_version()?, engine_text(p.dir))))?
     run_blood("build", ["build", GLUE_PACKAGE, "--emit", "cdylib", "-o", lib.clone()].to_vec())?
 }
 
@@ -276,7 +280,7 @@ pub fn write_glue(p: Project) needs { std.sys.Fs } fails { core.Diagnostic, std.
     let _ = write_changed("${dir}/package.blood", std.bytes.of_str(glue_manifest(p, modules)))?
     let _ = write_changed("${dir}/src/glue.blood", std.bytes.of_str(glue_source(p, modules)))?
     // `sausage check` looks at the glue too, also before the first build.
-    if !file_exists("${dir}/${BUILT_BY_FILE}") { let _ = write_changed("${dir}/${BUILT_BY_FILE}", std.bytes.of_str(built_by("")))? }
+    if !file_exists("${dir}/${BUILT_BY_FILE}") { let _ = write_changed("${dir}/${BUILT_BY_FILE}", std.bytes.of_str(built_by("", "")))? }
     write_host(p, modules)?
 }
 
@@ -355,9 +359,9 @@ test "the glue is written once" {
         assert !write_changed("${GLUE_DIR}/package.blood", std.bytes.of_str(glue_manifest(Project {})))?
         // Which Blood builds it is known at the build, and `sausage sync` in between leaves that.
         let by = "${GLUE_DIR}/${BUILT_BY_FILE}"
-        assert std.sys.Fs.read_text(by)? == built_by("") && built_by("").contains("priv const BUILT_BY: str = \"\"\n")
-        std.sys.write_text(by, built_by("0.0.23 (#304e45c1)"))?
+        assert std.sys.Fs.read_text(by)? == built_by("", "") && built_by("", "").contains("priv const BUILT_BY: str = \"\"\n")
+        std.sys.write_text(by, built_by("0.0.23 (#304e45c1)", "0.0.1 checkout /e"))?
         write_glue(Project {})?
-        assert std.sys.Fs.read_text(by)?.contains("namespace sausage_glue\n\npriv const BUILT_BY: str = \"0.0.23 (#304e45c1)\"\n")
+        assert std.sys.Fs.read_text(by)?.contains("namespace sausage_glue\n\npriv const BUILT_BY: str = \"0.0.23 (#304e45c1)\"\npriv const BUILT_WITH: str = \"0.0.1 checkout /e\"\n")
     }
 }

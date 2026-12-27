@@ -43,25 +43,6 @@ pub fn join_path(base: str, rel: str) -> str {
 /// Whether anything is at `path`, a broken link included.
 pub fn file_exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
-/// Resolve the Sausage engine checkout directory: `--engine` > `$SAUSAGE_HOME` > `sausage.toml` `[engine] path`.
-pub fn resolve_engine_root(project_dir: str, cli_override: str) -> str needs { std.sys.Fs, std.sys.Env } fails { core.Diagnostic } {
-    if cli_override.len() > 0 { return cli_override.clone() }
-    if std.sys.Env.var_non_empty("SAUSAGE_HOME") is .Some(env_path) {
-        return move env_path
-    }
-    let manifest = join_path(project_dir, "sausage.toml")
-    if file_exists(manifest) {
-        let p = load_project(project_dir)?
-        if p.engine.len() > 0 { return join_path(project_dir, p.engine) }
-    }
-    fail core.Diagnostic {
-        code: "sync.no_engine_source",
-        path: manifest,
-        message: "cannot locate Sausage engine source for sync",
-        fix: "pass --engine <path>, set SAUSAGE_HOME, or add `[engine] path = \"../sausage\"` to sausage.toml",
-    }
-}
-
 /// Every engine package but this tool and the cooker, which only this tool uses, by name.
 priv fn engine_packages(root: str) -> Vec<str> needs { std.sys.Fs } fails { core.Diagnostic, std.sys.IoError } {
     let names = Vec.new<str>()
@@ -117,41 +98,6 @@ priv fn stage_dir(src: str, dst: str, mut r: SyncReport) needs { std.sys.Fs } fa
     }
 }
 
-/// Native archives and headers stay in the engine, 36 MB once per machine; a package that links them gets a folder with a link
-/// to each file of its vendor/ there. The folder is no link itself, as Blood 0.0.23 refuses to look for libraries through one.
-/// Without archives it is empty, which `missing_archives` reports: only `sausage build` needs them.
-/// Where Blood cannot make links, which is Windows for now, the package gets a copy instead.
-priv fn link_vendor(src: str, dst: str, mut r: SyncReport) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !(std.sys.Fs.read_text("${src}/package.blood") ?? "").contains("\"vendor/lib\"") { return }
-    let (from, to) = ("${src}/vendor", "${dst}/vendor")
-    // An older sync made one link to all of it.
-    if !(std.sys.Fs.read_link(to) ?? "").is_empty() { std.sys.Fs.remove(to)? }
-    if std.path.host_flavor() is .Windows { copy_vendor(from, to, mut r)? } else { link_files(from, to)? }
-}
-
-/// Makes `dst` a folder with the folders of `src`, and in place of each file a link to it.
-priv fn link_files(src: str, dst: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(dst)?
-    let entries = if file_exists(src) { std.sys.Fs.list(src)? } else { [] }
-    for old in std.sys.Fs.list(dst)? {
-        if entries.any({ e => e.name == old.name && (e.kind is .Dir) == (old.kind is .Dir) }) { continue }
-        let gone = "${dst}/${old.name}"
-        if old.kind is .Dir { std.sys.Fs.remove_tree(gone)? } else { std.sys.Fs.remove(gone)? }
-    }
-    for e in entries {
-        let (from, to) = ("${src}/${e.name}", "${dst}/${e.name}")
-        if e.kind is .Dir { link_files(from, to)?; continue }
-        if (std.sys.Fs.read_link(to) ?? "") == from { continue }
-        if file_exists(to) { std.sys.Fs.remove(to)? }
-        std.sys.Fs.symlink(from, to)?
-    }
-}
-
-/// Without archives this leaves an empty folder, which `missing_archives` reports.
-pub fn copy_vendor(src: str, dst: str, mut r: SyncReport) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if file_exists(src) { stage_dir(src, dst, mut r)? } else { std.sys.Fs.make_dir_all(dst)? }
-}
-
 priv fn locked_packages(lock: str) -> Vec<str> needs { std.sys.Fs } {
     let doc = try { toml.parse(core.unmarked(std.sys.Fs.read_text(lock)?))? } catch {
         std.sys.IoError { .. } | std.Malformed { .. } | toml.Error { .. } => return [],
@@ -205,19 +151,32 @@ priv fn write_staged(project_dir: str, names: Vec<str>) needs { std.sys.Fs } fai
 /// earlier sync staged and nothing needs any more, and writes their names to `sausage.lock`.
 ///
 /// With `only_new` what is staged stays as it is, and only what is missing comes: for a dependency added while `sausage dev`
-/// plays, whose runner was built from the packages that are there.
+/// plays, whose runner was built from the packages that are there. Where another engine is staged, all of it comes.
+///
+/// One sync at a time: another waits. None brings another engine while a `sausage dev` runs (staging.blood).
 pub fn sync_project(project_dir: str, engine_root: str, only_new: bool = false) -> SyncReport needs { std.sys.Fs } fails { core.Diagnostic, std.sys.IoError } {
     let all = engine_packages(engine_root)?
     let root = std.sys.Fs.resolve(engine_root)?
+    let held = hold_sync(project_dir)?
+    defer free_requests(held)
+    let id = engine_id(root)
+    let same = staged_engine(project_dir) == .Some(id.clone())
+    let adding = only_new && same
     let staged = join_path(project_dir, STAGED)
     let before = staged_before(project_dir)
     let needed = needed_packages(project_dir, root, all, before)?
+    let natives = natives_of(root, needed.packages.view_of())?
+    // From here on the project changes.
+    if !same {
+        check_sessions(project_dir, id)?
+        if file_exists(join_path(project_dir, STAGED_ENGINE)) { std.sys.Fs.remove(join_path(project_dir, STAGED_ENGINE))? }
+    }
     let r = SyncReport { engine_root: engine_root.clone(), project_dir: project_dir.clone() }
     // Written first, so that what a sync that fails halfway leaves behind is known to be its own.
     let ours = before.clone()
     for name in needed.packages { if !ours.contains(name) { ours.push(name.clone()) } }
     write_staged(project_dir, ours)?
-    if !only_new {
+    if !adding {
         for old in before {
             let folder = "${staged}/${old}"
             // A link is nothing that a sync makes.
@@ -228,15 +187,17 @@ pub fn sync_project(project_dir: str, engine_root: str, only_new: bool = false) 
         write_staged(project_dir, needed.packages)?
     }
     for name in needed.packages {
-        if only_new && file_exists("${staged}/${name}/package.blood") { continue }
+        if adding && file_exists("${staged}/${name}/package.blood") { continue }
         stage_dir("${root}/packages/${name}", "${staged}/${name}", mut r)?
-        link_vendor("${root}/packages/${name}", "${staged}/${name}", mut r)?
+        let mapped: Vec<VendorFile> = if natives.find_index({ p => p.name == name }) is .Some(i) { natives[i].files.clone() } else { [] }
+        link_vendor("${root}/packages/${name}", "${staged}/${name}", mapped.view_of(), mut r)?
     }
+    write_staged_engine(project_dir, id)?
     seed_package_lock(project_dir, root)?
     let text = "# Written by `sausage sync`.\npackages = ${std.json.encode(needed.packages)}\n"
     let _ = write_changed(join_path(project_dir, "sausage.lock"), std.bytes.of_str(text))?
     for name in needed.used { if missing_archive(project_dir, name, "${STAGED}/${name}") is .Some(d) { r.warnings.push(core.Diagnostic { severity: "warning", ..d }) } }
-    if !only_new {
+    if !adding {
         if refresh_generated(project_dir) is .Some(d) { r.warnings.push(d) }
         if other_toolchain(project_dir, root) is .Some(d) { r.warnings.push(d) }
     }

@@ -60,7 +60,7 @@ pub struct Dxc {
 }
 
 /// From 1.8.2505 on, DXC signs DXIL itself, without the dxil library that is licensed for Windows alone.
-priv const DXC_ADVICE: str = "run `bun tools/get_dxc.ts`, or set SAUSAGE_DXC to a dxc of 1.8.2505 or later; or leave dxil out of the formats"
+priv const DXC_ADVICE: str = "set SAUSAGE_DXC to a dxc of 1.8.2505 or later, or run `bun tools/get_dxc.ts` in a checkout of the engine; or leave dxil out of the formats"
 
 /// Asks `path` for its version. A program that does not answer is no DXC.
 pub fn find_dxc(path: str, scratch: str) -> Dxc needs { std.sys.Fs, std.sys.Process } fails { core.Diagnostic } {
@@ -378,7 +378,7 @@ priv fn dxil_of(c: ShaderCode, path: str, dxc: Dxc) -> Vec<u8> needs { std.sys.F
         if !wrong.is_empty() {
             fail core.Diagnostic {
                 code: "shader.bad_dxil", path: path.clone(), message: "DXC said it made DXIL, and what it wrote is none: ${wrong}", expected: "a signed DXIL container",
-                actual: wrong, fix: "use the DXC that `bun tools/get_dxc.ts` fetches, or set SAUSAGE_DXC to a dxc of 1.8.2505 or later",
+                actual: wrong, fix: DXC_ADVICE,
             }
         }
         made

@@ -6,7 +6,7 @@ priv const VOICE: str = """
 
 Radio channels, where one talks at a time while a button is down, and voices that are heard from where somebody stands. All goes over the link that the session has already, by the host. A game that does not name the package has nothing of it, and one that does records nothing before it calls `open_mic`.
 
-Two packages: `voice` has the session and is all that game/ sees; `voice_native` has the microphone (SDL3) and the codec (Opus), and only app/ names it. Its library is built once for each clone of the engine, in the engine's folder:
+Two packages: `voice` has the session and is all that game/ sees; `voice_native` has the microphone (SDL3) and the codec (Opus), and only app/ names it. A release of the engine has its library. In a checkout it is built once, in the engine's folder:
 
   bun tools/build_deps.ts --with voice
 

@@ -65,7 +65,7 @@ pub fn replay(mut p: Play, o: Options, mixer: audio.Mixer) -> observe.ReplayRepo
 
 /// Loads the game, plays, and tells of it in one `replayed` event.
 priv fn run_replay(o: Options, ctx: u64, mixer: audio.Mixer) needs { Raw, host.Raw, host.Outside, sdl3.Raw, audio.Raw, std.Unsafe, platform.Render, platform.Gpu, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, core.Diagnostic } {
-    let p = Play { game: host.Session.empty(table(ctx), o.blood), ctx, state_file: "", title: o.title.clone(), headless: true, dvr: Dvr.new(0u64, o.keyframe) }
+    let p = Play { game: host.Session.empty(table(ctx), o.blood, o.engine_id), ctx, state_file: "", title: o.title.clone(), headless: true, dvr: Dvr.new(0u64, o.keyframe) }
     let told = Told.new(Raw.telemetry(), read_channels_of(o)?, TAPE_LIMIT)
     let k: Kept = std.hot.box_take(ctx)
     k.told = told

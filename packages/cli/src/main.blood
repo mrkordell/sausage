@@ -57,35 +57,54 @@ priv fn first_line(s: str) -> str {
 /// below it then goes by no pin, and is the machine's default version.
 priv const PIN_USED: str = "BLOOD_TOOLCHAIN_ACTIVE"
 
+/// Beside a BLOOD_TOOLCHAIN that `blood_command` set, and not the user: the version again. Whoever finds both the same drops them.
+priv const PIN_GIVEN: str = "SAUSAGE_INJECTED_BLOOD_TOOLCHAIN"
+
 /// This program's environment, for one that may start Blood, less what would keep that from going by the pin of its folder.
 /// What is not text cannot be passed on in this way.
 pub fn plain_env() -> Vec<str> needs { std.sys.Env } {
     let env: Vec<str> = []
+    let ours = std.sys.Env.var_non_empty(PIN_GIVEN) ?? ""
     for e in std.sys.Env.vars_bytes() {
         let (key, value) = try { (e.key.to_str()?, e.value.to_str()?) } catch { std.Malformed { .. } => continue }
-        if key != PIN_USED { env.push("${key}=${value}") }
+        if key == PIN_USED || key == PIN_GIVEN || key == "BLOOD_TOOLCHAIN" && value == ours { continue }
+        env.push("${key}=${value}")
+    }
+    env
+}
+
+/// `env` for a Blood that works in `dir`. Blood refuses a pin that is older than itself, unless BLOOD_TOOLCHAIN names it. An
+/// installed release was made with one Blood and trusts it, so its games go on building when the machine gets a newer one.
+pub fn blood_env(move env: Vec<str>, dir: str, release: bool) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    if release && !env.any({ e => e.starts_with("BLOOD_TOOLCHAIN=") }) && pin_of(if dir.is_empty() { "." } else { dir }).1 == BLOOD_TOOLCHAIN {
+        env.push("BLOOD_TOOLCHAIN=${BLOOD_TOOLCHAIN}")
+        env.push("${PIN_GIVEN}=${BLOOD_TOOLCHAIN}")
+    }
+    if std.sys.Env.var("SAUSAGE_OFFLINE") == .Some("1") {
+        env.retain { e => !e.starts_with("BLOOD_OFFLINE=") }
+        env.push("BLOOD_OFFLINE=1")
     }
     env
 }
 
 /// `blood` as somebody would start it in a shell in `dir`.
-pub fn blood_command(move args: Vec<str>, dir: str = "") -> std.sys.Command needs { std.sys.Env } {
+pub fn blood_command(move args: Vec<str>, dir: str = "") -> std.sys.Command needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let cmd = std.sys.command("blood")
     cmd.args = args
     cmd.cwd = dir.clone()
-    cmd.env = .Some(plain_env())
+    cmd.env = .Some(blood_env(plain_env(), dir, !own_place().release.is_empty()))
     cmd
 }
 
 /// The same for a program that ships. It is built for Blood's own choice of processor, which is x86-64-v3 (AVX2) on x86-64 and the
 /// M1 on a Mac, and not for what BLOOD_CPU says in the shell of whoever builds it.
-pub fn ship_command(move args: Vec<str>) -> std.sys.Command needs { std.sys.Env } {
+pub fn ship_command(move args: Vec<str>) -> std.sys.Command needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let cmd = blood_command(move args)
     cmd.env = .Some([e.clone() for e in cmd.env ?? [] if !e.starts_with("BLOOD_CPU=")])
     cmd
 }
 
-priv fn probe_tool(name: str, arg: str, required: bool) -> ToolCheck needs { std.sys.Process, std.sys.Env } {
+priv fn probe_tool(name: str, arg: str, required: bool) -> ToolCheck needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let cmd = if name == "blood" { blood_command([]) } else { std.sys.command(name) }
     cmd.args.push(arg.clone())
     try {
@@ -128,10 +147,10 @@ priv fn run_doctor(json_out: bool) -> u8 needs { std.sys.Process, std.sys.Env, s
 }
 
 /// Runs `blood` and keeps what it says.
-pub fn run_blood(verb: str, move args: Vec<str>) -> CommandReport needs { std.sys.Process, std.sys.Env } fails { core.Diagnostic } { run_blood_in("", verb, move args)? }
+pub fn run_blood(verb: str, move args: Vec<str>) -> CommandReport needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { core.Diagnostic } { run_blood_in("", verb, move args)? }
 
 /// The same in the folder of a workspace, as Blood takes the one it is started in.
-pub fn run_blood_in(dir: str, verb: str, move args: Vec<str>) -> CommandReport needs { std.sys.Process, std.sys.Env } fails { core.Diagnostic } { report_of(verb, blood_command(move args, dir))? }
+pub fn run_blood_in(dir: str, verb: str, move args: Vec<str>) -> CommandReport needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { core.Diagnostic } { report_of(verb, blood_command(move args, dir))? }
 
 /// The same for a command of `blood_command` or `ship_command`.
 pub fn report_of(verb: str, cmd: std.sys.Command) -> CommandReport needs { std.sys.Process } fails { core.Diagnostic } {
@@ -144,7 +163,7 @@ pub fn report_of(verb: str, cmd: std.sys.Command) -> CommandReport needs { std.s
 }
 
 /// The Blood that builds in this folder, as "0.0.23 (#304e45c1, store vintage #ce5d0f30)": two builds of one version differ too.
-pub fn blood_version() -> str needs { std.sys.Process, std.sys.Env } fails { core.Diagnostic } {
+pub fn blood_version() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { core.Diagnostic } {
     let said = first_line(run_blood("--version", ["--version"].to_vec())?.stdout)
     said.strip_prefix("blood ") ?? said
 }
@@ -160,7 +179,7 @@ pub fn emit_report(r: CommandReport, json_out: bool) -> u8 needs { std.sys.Stdio
     r.exit_code
 }
 
-priv fn run_blood_subcmd(verb: str, move args: Vec<str>, json_out: bool) -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Stdio } {
+priv fn run_blood_subcmd(verb: str, move args: Vec<str>, json_out: bool) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
     try { emit_report(run_blood(verb, move args)?, json_out) } catch { d => { emit_diag(d, json_out); 3u8 } }
 }
 
@@ -179,6 +198,8 @@ priv fn diag_with_code(move d: core.Diagnostic, code: str) -> core.Diagnostic {
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let raw_args = std.os.args()
+        if hand_over(raw_args) is .Some(code) { return code }
+        if go_up(raw_args) is .Some(code) { return code }
         let json_out = false
         let pos = Vec.new<str>()
         let filter = ""
@@ -237,6 +258,7 @@ pub fn main() -> u8 {
             return try {
                 let root = resolve_engine_root(dir, engine_override)?
                 let rep = sync_project(dir, root)?
+                if unpinned_engine(dir) is .Some(w) { rep.warnings.push(w) }
                 if json_out {
                     out_line(std.json.encode(rep))
                 } else {
@@ -317,8 +339,10 @@ pub fn main() -> u8 {
         } else if verb == "pack" && !(pos.len() > 1 && pos[1] == "plan") {
             return run_pack(pos[1..], json_out)
         } else if verb == "build" || verb == "run" || verb == "dev" || verb == "loop" || verb == "ask" || verb == "look" || verb == "dvr" || verb == "perf" || verb == "audio" || verb == "request" || verb == "pad" || verb == "host" || verb == "pack" {
-            let project = try { load_project(".")? } catch { d => { emit_diag(d, json_out); return 2u8 } }
             let args = pos[1..]
+            // It has to end one of any engine, so it does not read what the manifest says.
+            if verb == "dev" && is_stop(args) && file_exists("sausage.toml") { return run_stop(Project { dir: "." }, args, json_out) }
+            let project = try { load_project(".")? } catch { d => { emit_diag(d, json_out); return 2u8 } }
             if verb == "loop" && !is_loop_run(args) { return run_loop(project, args, json_out) }
             if verb == "look" { return run_look(project, args, json_out) }
             if verb == "dvr" { return run_dvr(project, args, json_out) }
@@ -328,7 +352,6 @@ pub fn main() -> u8 {
             if verb == "request" { return run_request(project, args, json_out) }
             if verb == "pad" { return run_pad(project, args, json_out) }
             if verb == "host" { return run_host(project, args, json_out) }
-            if verb == "dev" && is_stop(args) { return run_stop(project, args, json_out) }
             // Before anything is built.
             if verb == "pack" { try { check_plan_args(args[1..])? } catch { d => { emit_diag(d, json_out); return 2u8 } } }
             if maybe_auto_sync(engine_override, json_out) is .Some(rc) { return rc }
@@ -358,13 +381,15 @@ pub fn main() -> u8 {
                     code: "cli.missing_arg",
                     message: "sausage new requires a target directory path",
                     expected: "sausage new <path>",
-                    fix: "run e.g. 'sausage new my-game --engine ../sausage'",
+                    fix: "run e.g. 'sausage new my-game'",
                 }, json_out)
                 return 2u8
             }
             let target = pos[1].clone()
             return try {
-                let rep = scaffold_project(target, resolve_engine_root(target, engine_override)?)?
+                let engine = resolve_engine_root(target, engine_override)?
+                let release = file_exists(join_path(engine, RELEASE_MARK)) && engine_override.is_empty() && std.sys.Env.var_non_empty("SAUSAGE_HOME") is .None
+                let rep = scaffold_project(target, engine, release)?
                 if json_out {
                     out_line(std.json.encode(rep))
                 } else {
@@ -395,7 +420,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn maybe_auto_sync(engine_override: str, json_out: bool) -> Option<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+priv fn maybe_auto_sync(engine_override: str, json_out: bool) -> Option<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
     let has_manifest = try {
         let _ = std.sys.Fs.lstat("sausage.toml")?
         true

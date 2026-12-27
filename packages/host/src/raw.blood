@@ -7,6 +7,8 @@ pub extern service Raw {
     fn abi(image: u64) -> u32 = "sausage_host_abi"
     /// Which Blood built the library, as `sausage_game_blood` says it; nothing when it has none.
     fn blood(image: u64, mut out: [u8]) -> u64 = "sausage_host_blood"
+    /// Which engine it was built with, as `sausage_game_engine` says it; nothing when it has none.
+    fn engine(image: u64, mut out: [u8]) -> u64 = "sausage_host_engine"
     fn trap_code(image: u64) -> i32 = "sausage_host_trap_code"
     fn trap_msg(image: u64, mut out: [u8]) -> u64 = "sausage_host_trap_msg"
 

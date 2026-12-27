@@ -20,8 +20,9 @@ priv fn path_between(game: str, engine: str) -> str {
     if apart { engine.clone() } else { slashes(std.path.relative_in(std.path.host_flavor(), game, engine)) }
 }
 
-/// Copies `packages/cli/templates/game` of the engine to `target`, fills in its names, and syncs.
-pub fn scaffold_project(target: str, engine_root: str) -> ScaffoldReport needs { std.sys.Fs } fails { core.Diagnostic, std.sys.IoError } {
+/// Copies `packages/cli/templates/game` of the engine to `target`, fills in its names, and syncs. With `release` the game pins
+/// the engine's version, and else it names its folder.
+pub fn scaffold_project(target: str, engine_root: str, release: bool = false) -> ScaffoldReport needs { std.sys.Fs } fails { core.Diagnostic, std.sys.IoError } {
     let _ = engine_packages(engine_root)?
     std.sys.Fs.make_dir_all(target)?
     for e in std.sys.Fs.list(target)? {
@@ -50,7 +51,7 @@ pub fn scaffold_project(target: str, engine_root: str) -> ScaffoldReport needs {
         // Not text, and nothing to fill in.
         if rel.starts_with("assets/") { std.sys.Fs.write_all(file, bytes.view_of())? } else {
             // TOML and Blood escape text alike.
-            let text = std.text.from_utf8_lossy(bytes.view_of()).replace("{{name}}", toml.format_toml_string(r.name)).replace("{{engine}}", toml.format_toml_string(engine)).replace("{{toolchain}}", toml.format_toml_string(pin))
+            let text = std.text.from_utf8_lossy(bytes.view_of()).replace("{{name}}", toml.format_toml_string(r.name)).replace("path = {{engine}}", if release { "version = ${toml.format_toml_string(ENGINE_VERSION)}" } else { "path = ${toml.format_toml_string(engine)}" }).replace("{{toolchain}}", toml.format_toml_string(pin))
             std.sys.Fs.write_all(file, text)?
         }
         r.files_created.push(rel.clone())
