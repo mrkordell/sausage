@@ -127,6 +127,10 @@ pub enum Action {
     OpenWords
     OtherMessage
     Pin(u64)
+    /// Of what an agent asks to be shown: F5, F6 and F7.
+    AskNext
+    AskAgain
+    AskSkip
 }
 
 @derive(Copy, Eq)
@@ -171,6 +175,10 @@ pub struct Deck {
     /// What an agent says, and its row.
     pub talk: TalkPart = TalkPart {}
     pub talk_row: TalkRow = TalkRow {}
+    /// What an agent asks to be shown, its row, and whether that is along the upper edge.
+    pub ask: AskPart = AskPart {}
+    pub ask_row: AskRow = AskRow {}
+    pub ask_top: bool = false
     priv units: Units = Units {}
     /// The size before it was collapsed.
     priv before: Size = .Bar
@@ -181,7 +189,7 @@ pub struct Deck {
 pub fn Deck.new() -> Deck { Deck {} }
 
 priv fn inside(r: core.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
-pub fn Deck.has(d: Deck, x: f32, y: f32) -> bool { inside(d.area, x, y) }
+pub fn Deck.has(d: Deck, x: f32, y: f32) -> bool { inside(d.area, x, y) || inside(d.ask_row.at, x, y) }
 
 /// The size it has now: a game that is held or crashed opens the tape, and one that is edited has none.
 pub fn Deck.shown(d: Deck, f: Facts) -> Size {
@@ -264,6 +272,7 @@ pub fn Deck.layout(mut d: Deck, f: Facts, w: f32, h: f32, density: f32) -> Size 
     d.below_at = core.Rect.new(0.0f32, top + first + words + tape, wide, below)
     d.covers = if size is .Bar | .Open { tall } else { 0.0f32 }
     if d.has_tape { d.tape.place(core.Rect.new(0.0f32, top + first + words, wide, tape), u) } else { d.tape.close() }
+    d.place_ask(f, w, h, u)
     size
 }
 

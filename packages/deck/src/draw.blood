@@ -10,6 +10,13 @@ pub fn Deck.draw(mut d: Deck, f: Facts, words: Words, w: f32, h: f32, density: f
     let size = d.layout(f, w, h, density)
     d.hits.clear()
     d.mini_at = core.Rect {}
+    d.draw_parts(size, f, words, u, mut out)
+    // It lies over the picture, whatever there is of the deck.
+    d.pens.wait()
+    d.draw_ask(f, u, mut out)
+    d.pens.let_go(mut out)
+}
+priv fn Deck.draw_parts(mut d: Deck, size: Size, f: Facts, words: Words, u: Units, mut out: ui.DrawList) {
     if size == .Off { return }
     // Two steps a second, and always the same way.
     let phase = if f.state() is .Looping | .Replaying { std.f32.fract(f.seconds * 2.0f32) } else { 0.0f32 }

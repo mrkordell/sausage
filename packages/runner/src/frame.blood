@@ -40,7 +40,7 @@ pub struct FrameIn {
 ///
 /// 1. The commands up to and including the first request. The rest wait for the next frames.
 /// 2. Each in its order. Those that change what goes on (record, play, stop, an ask, a function key) are gathered.
-/// 3. The window's function keys join them, and they are carried out: the editor (F4), the controls, the card, the tape.
+/// 3. The window's function keys join them, and they are carried out: the editor (F4), the controls, the row of an ask, the tape.
 /// 4. The request, if there is one: hold, body, steps, resume. Then no tick runs in this frame.
 /// 5. Else the ticks the clock wants, each as `Play.tick` has it: the input, the tick, the DVR, the tick's recorded edits,
 ///    the look, the checkpoint, the picture.
@@ -138,8 +138,7 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
             "ask" => {
                 // The player gets the game back, wherever a loop left it.
                 if p.tape.mode != .Off { wanted = .Some(.Off) }
-                p.ask.message = c.message.clone()
-                p.ask.take = c.path.clone()
+                p.ask.turn_to(c.message, c.path)
                 window.flash()
             },
             "unask" => {
@@ -237,10 +236,13 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
         p.switch_editing(true)?
     }
     pressed = p.hold_keys(pressed)
-    let key = p.ask.key(pressed, mut polled)
     // The function keys are the runner's. A tick has to see the others, but only one.
     p.deck.no_pointer = window.window_state().effective_cursor == .LockedRelative
+    let typed = polled.key_events().any({ k => k.pressed })
     let mouse = p.take_mouse(mut polled, window.unclicked_seat())
+    // After the mouse, which gives a seat its buttons anew.
+    p.ask.take_seats(mut polled)
+    p.ask.pass(x.dt)
     if pressed & F1 != 0u32 { p.deck.fold(p.deck_facts()) }
     pressed |= p.press_deck(mouse)
     p.deck.pass(x.dt)
@@ -262,14 +264,16 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
     // the next tick has it and no other. The window's poll came before this frame, and has it up in the next.
     if (std.hot.with_box<Kept, bool>(ctx) { k => k.seating.own }) {
         let pads = x.pads ?? pads_now(window)
+        p.ask.take_pads(mut pads)
         f.pads.add(pads)
         p.injected.saw_taps()
-        if p.injected.let_go() { pads = pads_now(window); f.pads.add(pads) }
+        if p.injected.let_go() { pads = pads_now(window); p.ask.take_pads(mut pads); f.pads.add(pads) }
         std.hot.with_box_mut<Kept, ()>(ctx) { mut k => k.seating.live = pads }
     } else {
         let _ = p.injected.let_go()
         p.injected.saw_taps()
     }
+    let key = p.ask.key(pressed, typed)
     if !p.ask.is_open() && pressed & F5 != 0u32 {
         wanted = .Some(match p.tape.mode { .Off => .Recording, .Recording => .Looping, .Looping => .Off })
     }

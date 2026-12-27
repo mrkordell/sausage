@@ -242,6 +242,7 @@ priv fn play_held(mut p: Play, builds: str, said: u64, window: sdl3.Session, vie
 
     use_tape(mut p, mut s, window, view, world, mixer)?
     use_messages(mut p, mut s, window, view, world, mixer)?
+    use_ask(mut p, mut s, window, view, world, mixer)?
 
     // Also without the editor, a game that a file stopped goes on with the next one, from its last checkpoint.
     let last = as_it_is(p)?

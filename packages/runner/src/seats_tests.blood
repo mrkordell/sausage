@@ -540,6 +540,15 @@ priv fn seats_paused(mut p: Play, window: sdl3.Session, view: render.Session, wo
     let both = p.dvr.pads(from + 6u64).pads.any({ x => x.buttons == platform.BTN_SOUTH | platform.BTN_EAST })
     assert both && p.dvr.pads(from + 7u64).pads.any({ x => x.buttons == platform.BTN_SOUTH })
     hold_pad(mut p, window, 1u64, [])?
+    // While an agent asks, SELECT and what goes with it are the row's and not the game's.
+    p.ask.turn_to("Jump", "dev/takes/1")
+    hold_pad(mut p, window, 1u64, ["select", "south"].to_vec())?
+    let _ = p.frame(mut f, FrameIn { polled: wide(1u64), pads: .Some(settled(window)), ticks: 2u64 }, "", window, view, world, mixer)?
+    assert p.tape.mode == .Recording && p.ask.on_pad && p.dvr.pads(p.dvr.newest()).pads.all({ x => x.buttons == 0u32 })
+    hold_pad(mut p, window, 1u64, [])?
+    let _ = p.frame(mut f, FrameIn { polled: wide(1u64), pads: .Some(settled(window)), ticks: 1u64 }, "", window, view, world, mixer)?
+    p.ask.turn_to("", "")
+    p.set_tape(.Off)?
 }
 test "a press while the game stood still is not the game's when it goes on, and a tap is one tick's" {
     provide { std.sys.Host, Raw, sdl3.Raw, jolt.Raw, audio.Raw, host.Raw, std.Unsafe } {

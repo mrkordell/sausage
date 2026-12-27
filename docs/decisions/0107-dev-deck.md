@@ -274,7 +274,7 @@ Each slice is complete and leaves `sausage dev` usable. A slice takes out what i
 | 2b | Watched values from looks and checkpoints; the state tree as a part; removes the F10 panel | 2a | Each dot is the value in `states.jsonl` of the same ticks. What `dev_proof --state` says of F10 holds of the part | built |
 | 2c | Filling in, trail | 2b, takes repeat | A gap for each refusal of `state_after`. State, physics, mixer, loads and checkpoints are the same after filling in as before. A tick that traps on the way leaves a game that plays. A key stops it within one stretch. The trail lies on the watched thing in each viewport | planned |
 | 3a | `say` with words, F3, `Reply` in a line of its own, marks, `--wait` | 1 | A test for each refusal; two agents that wait at once each get their own reply; a late reply; a pin whose past was played over; control characters and 400 letters; `dev_proof --deck`: `Show me`, and the mark lies on the same thing of the picture with the deck collapsed and open; the editor's card in the row | built |
-| 3b | `ask` as a row, and the last 10 s | 1, takes repeat | The checks of ADR 0011 on the row; the last 10 s end in a take that loops, with pictures; each failure before the loop leaves the question open; at the upper edge; pads, also in a game that seats its own | planned |
+| 3b | `ask` as a row, and the last 10 s | 1, takes repeat | The checks of ADR 0011 on the row; the last 10 s end in a take that loops, with pictures; each failure before the loop leaves the question open; at the upper edge; pads, also in a game that seats its own | built |
 | 4 | Drawing and notes; `sausage notes` | 2a, 3a, takes repeat | `dev_proof --deck` draws, undoes, sends; two `sausage notes --wait` at once and one gets it; neither gets a reply; a note cut off while it is written is never seen; `note.json` read back gives the same marks; a note without a take says why | planned |
 | 5 | Console, `sausage console` | 2b, 4 | Every row there is by then runs, from the console and the CLI, with the same answer; two requests typed at once keep their order; completion of paths; the game sees no key typed there and no key stuck | planned |
 
@@ -407,6 +407,20 @@ The slow frames are those with a look, ten a second. No tick used the heap. Othe
 **Checked:** a runner test plays a game in which two agents speak, and somebody shows, hides, answers and dismisses. It has the refusals, a moment that was played over and one that is no longer kept, 50 open messages, and that no key reaches the game or the tape while somebody types. The CLI's tests have two agents who wait at once, a late reply, and one after `sausage dev` started again. The drawing of a held tick in Ragball is the same to the byte with the deck collapsed and open. `dev_proof --deck` has checks for all of this from outside. It was changed for this and not run, as it runs apart from merges. A reply typed by a person in a real window, a density above 1 on a real display, input methods for other scripts, Windows and macOS were not checked.
 
 ### Slice 3b
+
+2026-12-26. `sausage ask` is a row, and F6 sends what was just played. As planned but for this:
+
+- **Words that do not fit go on in further lines,** up to six and half of the picture, 18 units each. So all of the question is there also with the deck collapsed or off, and F1 is not needed for it. While somebody records it is one line that ends in dots, as the game has to be seen then.
+- **F6 sends as many of the last ten seconds as can run again,** if that is at least one second, and the button says how many. After a reload that is what the new build has played. Without such a second there is no button, and F6 says why.
+- **Held at a tick, it sends the ten seconds up to that one,** so somebody can go back to where it happened first.
+- **What failed is said in the row** for eight seconds, with a red mark, and then the question is there again. `ask` goes on waiting.
+- **The keys that are named are those of what was used last:** F5 to F7, or `SELECT +` and A, B and Y.
+- **A game that seats its own pads** no longer sees SELECT and what goes with it while an agent asks. Before, only the seats of the window were watched, and there a pad could not answer.
+- **The bar says `Sent`** once it was.
+
+A pass of `Send last 10 s` ends as a recording by F5 does. In Ragball the first pass says `same: false` for both, and later ones `same: true`, while `loop run` finds none of the 600 ticks different. So the state is the same, and what differs is something else that a checkpoint has, such as sounds. It was so before, and why was not looked into.
+
+**Checked:** a runner test asks, records, starts over, repeats and skips by keys and by a click on the row, and sends what was just played from a held tick with SELECT + B: the take has those ticks, its first pass ends as it did, and then the answer goes out. A folder that cannot be written leaves the held tick, the state, the tape and the question as they were. A game that seats its pads is answered by one and does not see it. The row is tested in windows from 1 to 3840 pixels, at the upper edge, over each size of the deck, and takes no memory in a frame in which only its seconds change. In Ragball, F6 sent 600 ticks with 12 pictures. `dev_proof --deck` has checks for it. It was changed for this and not run. A gamepad in a hand, a density above 1 on a real display, Windows and macOS were not checked.
 
 ### Slice 4
 

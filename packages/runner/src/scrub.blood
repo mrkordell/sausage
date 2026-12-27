@@ -208,16 +208,10 @@ pub fn part_of(d: Dvr, from: Option<u64>, to: Option<u64>) -> (u64, u64) fails {
 /// more for its states, and is then where it was.
 priv fn export_take(mut p: Play, from: Option<u64>, to: Option<u64>, name: str) -> Exported needs { Raw, host.Raw, host.Outside, audio.Raw, sdl3.Raw, std.Unsafe, std.sys.Fs } fails { core.Diagnostic, std.sys.IoError } {
     let (first, last) = part_of(p.dvr, from, to)?
-    let live = !p.scrub.on
-    if live && p.game.is_halted() {
+    if !p.scrub.on && p.game.is_halted() {
         fail core.Diagnostic { code: "dvr.game_stopped", field: "dvr", message: "the game stopped at a trap, and saving would start it again", fix: "use the take in ${dev_folder(p)}/crashes, which was saved when it stopped, or press F8 in the game first" }
     }
-    stand_still(mut p)?
-    let was = p.scrub.at
-    // It has to go back whatever happens.
-    let made: Result<Tape, core.Diagnostic> = try { .Ok(run_through(mut p, first, last)?) } catch { d => .Err(d) }
-    if live { go_on(mut p)? } else { p.scrub.at = p.game.tick_count(); scrub_to(mut p, was)?; hush(p) }
-    let tape = match made { .Ok(t) => t, .Err(d) => fail d }
+    let tape = run_again(mut p, first, last)?
     let dir = free_folder("${dev_folder(p)}/takes", if name.is_empty() { "tick_${first}_${last}" } else { plain_name(name) })
     std.sys.Fs.make_dir_all(dir)?
     tape.write_recorded(dir, tape.to_whole_file(p.title)?)?
@@ -225,11 +219,24 @@ priv fn export_take(mut p: Play, from: Option<u64>, to: Option<u64>, name: str) 
     Exported { take: dir, from: first, to: last }
 }
 
+/// The part as a tape. The game is then where it was, also when that fails.
+priv fn run_again(mut p: Play, first: u64, last: u64) -> Tape needs { Raw, host.Raw, host.Outside, audio.Raw, sdl3.Raw, std.Unsafe } fails { core.Diagnostic } {
+    let live = !p.scrub.on
+    stand_still(mut p)?
+    let was = p.scrub.at
+    // It has to go back whatever happens.
+    let made: Result<Tape, core.Diagnostic> = try { .Ok(run_through(mut p, first, last)?) } catch { d => .Err(d) }
+    if live { go_on(mut p)? } else { p.scrub.at = p.game.tick_count(); scrub_to(mut p, was)?; hush(p) }
+    match made { .Ok(t) => t, .Err(d) => fail d }
+}
+
 /// The part as a tape, with its states.
 priv fn run_through(mut p: Play, first: u64, last: u64) -> Tape needs { Raw, sdl3.Raw, host.Raw, host.Outside, audio.Raw } fails { core.Diagnostic } {
     go_back(mut p, first)?
     p.game.checkpoint()?
     let tape = Tape { mode: .Recording, start: p.game.last_checkpoint(), packs: pack_set_of(p.ctx) }
+    // It can repeat from here in this build.
+    tape.began(p.newest_key())
     // Nobody waits for these ticks to be over.
     tape.look_closely()
     while p.game.tick_count() < last {
@@ -241,6 +248,7 @@ priv fn run_through(mut p: Play, first: u64, last: u64) -> Tape needs { Raw, sdl
         tape.look(p.game)?
     }
     tape.end_trace(p.game)?
+    tape.end_here(mut p.game)?
     tape
 }
 
