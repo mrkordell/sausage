@@ -44,8 +44,8 @@ pub fn DeckPart.begin(mut d: DeckPart, asked: str, headless: bool, folder: str) 
     if headless { return }
     d.bar.size = .Bar
     // One that is damaged, or not there yet, is no reason to begin without the bar.
-    let left = try { std.json.decode<DeckFile>(std.sys.Fs.read_text(d.file)?)?.size } catch { std.sys.IoError { .. } | std.json.Bad { .. } | std.Malformed { .. } => "" }
-    if !left.is_empty() { d.bar.size = deck.read_size(left) ?? .Bar }
+    let left = try { std.json.decode<DeckFile>(std.sys.Fs.read_text(d.file)?)? } catch { std.sys.IoError { .. } | std.json.Bad { .. } | std.Malformed { .. } => DeckFile {} }
+    if !left.size.is_empty() { d.bar.size = deck.read_size(left.size) ?? .Bar }
 }
 
 /// F1: to the slashes and back. A deck that is off comes with its bar.
