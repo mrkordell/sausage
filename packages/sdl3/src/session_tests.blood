@@ -647,6 +647,16 @@ test "a game that resumes, or a host that lets go, needs no click" {
             assert platform.Window.state().effective_cursor == .Normal && s.window_state().desired_cursor == .LockedRelative
             s.hold_cursor(false)
             assert platform.Window.state().effective_cursor == .LockedRelative
+            // A click on what the host holds it for is no click into the game.
+            desktop(s, .FocusChanged { focused: false })
+            desktop(s, .FocusChanged { focused: true })
+            assert platform.Window.state().effective_cursor == .Normal
+            s.hold_cursor(true)
+            s.pretend(.Click { buttons: platform.MOUSE_LEFT })
+            s.hold_cursor(false)
+            assert platform.Window.state().effective_cursor == .Normal
+            s.pretend(.Click { buttons: platform.MOUSE_LEFT })
+            assert platform.Window.state().effective_cursor == .LockedRelative
             // The host's hold does not hide that the focus went.
             s.hold_cursor(true)
             desktop(s, .FocusChanged { focused: false })

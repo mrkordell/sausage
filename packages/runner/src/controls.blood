@@ -15,7 +15,10 @@ priv const LETTER_E: u32 = 101u32
 pub fn Play.take_mouse(mut p: Play, mut input: platform.InputFrame, unclicked: platform.SeatInput) -> Option<ui.SeatNav> {
     let nav = p.hud.nav.sample(input.seats[0])
     let (x, y) = (nav.mouse_x, nav.mouse_y)
-    let mine = p.strip.dragged || p.strip.has(x, y) || p.hud.has(x, y) || p.panel.has(x, y)
+    let on_deck = !p.deck.no_pointer && p.deck.bar.has(x, y)
+    let over = p.strip.dragged || on_deck || p.strip.has(x, y) || p.hud.has(x, y) || p.panel.has(x, y)
+    let mine = p.deck.owns_mouse(over, input.seats[0].mouse_buttons | input.seats[0].mouse_down)
+    p.deck.bar.pointer = if mine && on_deck { .Some((x, y)) } else { .None }
     if p.panel.shown { p.panel.use_mouse(nav) }
     p.strip.pointer = if mine { .Some((x, y)) } else { .None }
     if !mine { return .None }
@@ -66,12 +69,17 @@ pub fn Play.controls(mut p: Play, pressed: u32, mouse: Option<ui.SeatNav>, input
             MINUS => p.strip.zoom_by(true),
             EQUALS => p.strip.zoom_by(false),
             platform.KEY_ENTER | LETTER_E => {
-                let (from, to) = (p.scrub.first, p.scrub.last ?? p.scrub.at)
-                save_take(mut p, from, .Some(to), "")?
+                p.save_part()?
             },
             _ => (),
         }
     }
+}
+
+/// The part that is marked, or all up to the shown tick.
+pub fn Play.save_part(mut p: Play) needs { Raw, host.Raw, host.Outside, audio.Raw, sdl3.Raw, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let (from, to) = (p.scrub.first, p.scrub.last ?? p.scrub.at)
+    save_take(mut p, from, .Some(to), "")?
 }
 
 /// Saves a take and says where it is, or why there is none.

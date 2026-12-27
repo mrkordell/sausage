@@ -70,8 +70,9 @@ void sausage_sdl_hold_cursor(uint64_t ctx, uint32_t held) {
     update_cursor(w, false);
 }
 
+// A click on what the host holds the cursor for is not one on the game.
 void sg_win_click(SgWin *w) {
-    if (!w->focused) return;
+    if (!w->focused || w->cursor_held) return;
     w->awaits_click = false;
     update_cursor(w, false);
 }

@@ -25,6 +25,9 @@ pub struct DrawList {
     priv marks: Vec<GlideMark> = []
 }
 
+/// For what is drawn without a `View`.
+pub fn DrawList.new() -> DrawList { DrawList {} }
+
 pub fn DrawList.clear(mut d: DrawList) {
     d.cmds.clear()
     d.quads.clear()

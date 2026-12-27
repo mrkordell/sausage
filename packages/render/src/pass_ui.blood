@@ -124,13 +124,14 @@ pub fn Renderer.pipeline_for(mut r: Renderer, shape: UiShape, fx: u32, kind: u64
     made
 }
 
-/// The frame's draw list, in its order.
-pub fn Renderer.draw_ui(mut r: Renderer, kind: u64, screen: platform.Words) needs { platform.Gpu } fails { core.Diagnostic } {
-    for i in 0..r.ui_list.runs.len() {
+/// The frame's draw list, in its order, or that of the overlay.
+pub fn Renderer.draw_ui(mut r: Renderer, over: bool, kind: u64, screen: platform.Words) needs { platform.Gpu } fails { core.Diagnostic } {
+    let (from, to) = if over { (r.ui_list.over_run, r.ui_list.runs.len()) } else { (0u64, r.ui_list.over_run) }
+    for i in from..to {
         let run = r.ui_list.runs[i]
         let look = run.look
         let on = look.on
-        if r.ui_list.masked && on.stencil == .Off { on.stencil = .Inside }
+        if r.ui_list.masked && !over && on.stencil == .Off { on.stencil = .Inside }
         if look.shape == .Glyphs {
             // Not in one line: Blood reads the left side first, and would lose what the call adds to it.
             let drawn = r.draw_glyphs(run.first.to_u64(), (run.first + run.count).to_u64(), kind, screen, on)?

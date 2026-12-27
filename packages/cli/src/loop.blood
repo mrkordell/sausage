@@ -21,7 +21,7 @@ priv const SECOND_NS: u64 = 1_000_000_000u64
 @derive(std.Json)
 pub struct Request {
     pub id: str = ""
-    /// ask, cancel, record, play, stop, wait, look, fights, key, editor, input, export, perf, audio, request, pad, host, state, records, edit or quit.
+    /// ask, cancel, record, play, stop, wait, look, fights, window, key, editor, input, export, perf, audio, request, pad, host, state, records, edit or quit.
     pub cmd: str = ""
     pub message: str = ""
     /// For tests: also ask a game without a window.
@@ -61,6 +61,8 @@ priv struct Told {
     before: str = ""
     /// What flickers in them, as surfaces lie in one plane.
     fights: Vec<core.Diagnostic> = []
+    /// How many pixels of the window's lower edge the deck covers.
+    covered: f32 = 0.0f32
     ticks: u64 = 0u64
     did: Vec<str> = []
     /// Of `state`: its ticks, and the file of each.
@@ -136,16 +138,21 @@ pub fn run_ask(p: Project, args: [str], json_out: bool) -> u8 needs { std.sys.Fs
 /// A picture does not show that something flickers, so whoever gets one is told, on stderr.
 pub fn warn_fights(found: [core.Diagnostic]) needs { std.sys.Stdio } { for d in found { std.sys.Stdio.eprintln(d.format_human()) } }
 
-/// `sausage look [--fights] [FILE]`: a picture of the running game, as large as its window. With --fights it is grey, and what
-/// flickers is magenta.
+/// `sausage look [--fights | --window] [FILE]`: a picture of the running game, as large as its window. With --fights it is
+/// grey, and what flickers is magenta. With --window the tools of `sausage dev` are over it, as on the screen.
 pub fn run_look(p: Project, args: [str], json_out: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
     let marked = args.any({ a => a == "--fights" })
-    let files = [a.clone() for a in args if a != "--fights"]
-    if files.len() > 1 || (files.len() == 1 && (!files[0].ends_with(".png") || files[0].starts_with("--"))) {
-        emit_diag(core.Diagnostic { code: "cli.unknown_arg", field: "sausage look", message: "this is not the name of a PNG", expected: "nothing, --fights, or a path that ends in .png", actual: std.text.join(files, " "), did_you_mean: core.suggest_closest(files[0], ["--fights"]) ?? "", fix: "run `sausage look` or `sausage look --fights`" }, json_out)
+    let whole = args.any({ a => a == "--window" })
+    if marked && whole {
+        emit_diag(core.Diagnostic { code: "cli.unknown_arg", field: "sausage look", message: "one picture cannot do both", expected: "--fights or --window", actual: std.text.join(args.to_vec(), " "), fix: "run `sausage look --fights`, and then `sausage look --window`" }, json_out)
         return 2u8
     }
-    let cmd = if marked { "fights" } else { "look" }
+    let files = [a.clone() for a in args if a != "--fights" && a != "--window"]
+    if files.len() > 1 || (files.len() == 1 && (!files[0].ends_with(".png") || files[0].starts_with("--"))) {
+        emit_diag(core.Diagnostic { code: "cli.unknown_arg", field: "sausage look", message: "this is not the name of a PNG", expected: "nothing, --fights, --window, or a path that ends in .png", actual: std.text.join(files, " "), did_you_mean: core.suggest_closest(files[0], ["--fights", "--window"]) ?? "", fix: "run `sausage look`, or with --fights or --window" }, json_out)
+        return 2u8
+    }
+    let cmd = if marked { "fights" } else if whole { "window" } else { "look" }
     let path = if files.is_empty() { join_path(p.dir, ".sausage/dev/${cmd}.png") } else { files[0].clone() }
     let waiting = core.Diagnostic { code: "look.waiting", message: "no picture came", fix: "run `sausage look` again" }
     let text = call(p, Request { cmd: cmd.clone() }, PATIENCE, waiting)
@@ -158,8 +165,14 @@ pub fn run_look(p: Project, args: [str], json_out: bool) -> u8 needs { std.sys.F
         std.sys.IoError { path, .. } => { emit_diag(core.Diagnostic { code: "look.io_error", path, message: "the picture could not be saved", fix: "check that the folder exists" }, json_out); return 1u8 },
         d => { emit_diag(d, json_out); return 1u8 },
     }
-    if !json_out { out_line(path); warn_fights(answer.event.fights); return 0u8 }
-    out_line("{\"ok\":true,\"path\":${std.json.encode(path)},\"fights\":${std.json.encode(answer.event.fights)}}")
+    let covered = answer.event.covered
+    if !json_out {
+        out_line(path)
+        if covered > 0.0f32 { std.sys.Stdio.eprintln("The deck covers the lowest ${covered.to_u32()} px of the window${if whole { "" } else { ", which this picture does not show" }}. The game knows it from `platform.Host.facts().safe_insets`.") }
+        warn_fights(answer.event.fights)
+        return 0u8
+    }
+    out_line("{\"ok\":true,\"path\":${std.json.encode(path)},\"covered\":${covered},\"fights\":${std.json.encode(answer.event.fights)}}")
     0u8
 }
 
@@ -383,7 +396,7 @@ pub fn Dev.on_request(mut d: Dev, r: Request) -> str needs { std.sys.Fs } {
         "play" => { command = "{\"cmd\":\"play\",\"path\":${std.json.encode(r.message)}}\n" },
         "wait" => (),
         "quit" => { command = "{\"cmd\":\"quit\"}\n"; now = success("{}") },
-        "look" | "fights" => { command = "{\"cmd\":\"look\",\"message\":\"${r.cmd}\",\"path\":${std.json.encode(join_path(d.dir, ".sausage/dev/${r.cmd}.rgba"))}}\n" },
+        "look" | "fights" | "window" => { command = "{\"cmd\":\"look\",\"message\":\"${r.cmd}\",\"path\":${std.json.encode(join_path(d.dir, ".sausage/dev/${r.cmd}.rgba"))}}\n" },
         "export" => { command = "{\"cmd\":\"export\",\"message\":${std.json.encode(r.message)}${tick_field("from", r.from)}${tick_field("to", r.to)}${tick_field("last", r.last)}}\n" },
         "audio" => { command = "{\"cmd\":\"audio\",\"audio_args\":${std.json.encode(r.audio_args)}}\n" },
         "perf" => { command = "{\"cmd\":\"perf\",\"enable\":${std.json.encode(r.enable)},\"disable\":${std.json.encode(r.disable)},\"hud\":${std.json.encode(r.hud)}}\n" },
@@ -436,7 +449,7 @@ pub fn Dev.note(mut d: Dev, e: RunnerEvent, line: str) needs { std.sys.Fs } {
         "looped" => if !d.behind && !d.art_is_old() && (e.tape.passes == 1u64 || e.same == .Some(false)) { d.outcome = success(line) },
         "trap" => if !d.behind && !d.art_is_old() && d.mode == .Looping { d.outcome = refusal_with(e.diagnostic, line) },
         "looked" => d.answer(["look"], success(line)),
-        "fights" => d.answer(["fights"], success(line)),
+        "fights" | "window" => d.answer([e.event.clone()], success(line)),
         "dvr.saved" => d.answer(["export"], success(line)),
         "audio" => d.answer(["audio"], success(line)),
         "perf" => d.answer(["perf"], success(line)),

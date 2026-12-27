@@ -1,0 +1,231 @@
+/// How the bar is laid out: from both ends to the middle, where the message has what is left.
+namespace deck
+
+/// Draws the deck over a picture of `w` by `h` pixels. `said` is the message, and `bad` whether it is an error.
+pub fn Deck.draw(mut d: Deck, f: Facts, said: str, bad: bool, w: f32, h: f32, density: f32, mut out: ui.DrawList) {
+    let u = Units.of(density)
+    let size = d.size.within(h, u)
+    let tall = size.tall(u)
+    d.hits.clear()
+    d.mini_at = core.Rect {}
+    d.area = core.Rect.new(0.0f32, std.f32.round(h) - tall, std.f32.round(w), tall)
+    if size == .Off || !(w > 0.0f32) { d.area = core.Rect {}; return }
+    // Two steps a second, and always the same way.
+    let phase = if f.state() == .Looping { std.f32.fract(f.seconds * 2.0f32) } else { 0.0f32 }
+    let color = f.slashes().color()
+    if size == .Line {
+        slashes(mut out, d.area, u, phase, color)
+        d.hits.push((d.area, .Collapse))
+        return
+    }
+    fill(mut out, d.area, GROUND)
+    let edge = core.Rect.new(0.0f32, d.area.y, u.px(8.0f32), tall)
+    slashes(mut out, edge, u, phase, color)
+    d.hits.push((edge, .Collapse))
+
+    // What gives way, until the message has room.
+    let message = if said.is_empty() { 0.0f32 } else { u.px(MESSAGE) }
+    let lean = 0u32
+    while lean < NO_TOOLS && d.left_wide(f, u, lean) + d.right_wide(f, u, lean) + message > d.area.w { lean += 1u32 }
+    let x = d.draw_left(f, u, lean, mut out)
+    let end = d.draw_right(f, u, lean, mut out)
+    let room = end - x - u.px(2.0f32 * PAD)
+    if said.is_empty() || room < u.px(24.0f32) { return }
+    let at = x + u.px(PAD)
+    if bad { fill(mut out, core.Rect.new(at, d.area.y + u.px(9.0f32), u.px(3.0f32), tall - u.px(18.0f32)), RED); at += u.px(9.0f32); room -= u.px(9.0f32) }
+    d.pens.say_within(.Label, said, at, d.mid(), u.px(LABEL_PX), room, INK, mut out)
+}
+
+priv fn Deck.mid(d: Deck) -> f32 { d.area.y + d.area.h * 0.5f32 }
+
+// -------- buttons --------
+
+/// What a button says, and its key. An empty key is none.
+priv fn words_of(a: Action, f: Facts) -> (str, str) {
+    match a {
+        .Collapse => ("", "F1"),
+        .Hold => if f.crashed && !f.held { ("Look back", "F8") } else if f.held { ("Go live", "F8") } else { ("Hold", "F8") },
+        .Editor => ("Leave", "F4"),
+        .Back | .Forward | .Seek(_) => ("", ""),
+        .Record => if f.held { ("Record from here", "F5") } else if f.looping { ("End loop", "F5") } else if f.recording { ("Stop", "F5") } else { ("Record", "F5") },
+        .Save => ("Save take", "Enter"),
+        .Perf => ("Cost", "F9"),
+        .State => ("State", "F10"),
+    }
+}
+/// Whether it does something now. F5 is the agent's while it asks, and a game that stands still for its editor has no other keys.
+priv fn usable(a: Action, f: Facts) -> bool { match a { .Record => !f.asked && !f.editing && !f.crashed, .State => !f.editing, _ => true } }
+
+priv fn Deck.button_wide(mut d: Deck, a: Action, f: Facts, u: Units, lean: u32) -> f32 {
+    let (word, key) = words_of(a, f)
+    let wide = d.pens.measure(.Label, word, u.px(LABEL_PX)) + u.px(2.0f32 * PAD)
+    if lean >= NO_KEYS || key.is_empty() { std.f32.ceil(wide) } else { std.f32.ceil(wide + u.px(GAP) + d.pens.measure(.Label, key, u.px(KEY_PX))) }
+}
+
+priv fn Deck.is_over(d: Deck, r: core.Rect) -> bool { d.pointer is .Some(p) && inside(r, p.0, p.1) }
+
+priv fn Deck.button(mut d: Deck, a: Action, on: bool, x: f32, f: Facts, u: Units, lean: u32, mut out: ui.DrawList) -> f32 {
+    let r = core.Rect.new(x, d.area.y, d.button_wide(a, f, u, lean), d.area.h)
+    let can = usable(a, f)
+    if on || can && d.is_over(r) { fill(mut out, r, RAISED) }
+    if on { fill(mut out, core.Rect.new(r.x, r.y + r.h - u.px(2.0f32), r.w, u.px(2.0f32)), INK) }
+    let (word, key) = words_of(a, f)
+    let end = d.pens.say(.Label, word, x + u.px(PAD), d.mid(), u.px(LABEL_PX), if can { INK } else { OFF }, mut out)
+    if lean < NO_KEYS && !key.is_empty() { let _ = d.pens.say(.Label, key, end + u.px(GAP), d.mid(), u.px(KEY_PX), if can { DIM } else { OFF }, mut out) }
+    if can { d.hits.push((r, a)) }
+    x + r.w
+}
+
+/// An arrow head in a button of its own, pointing down or to a side.
+priv fn Deck.arrow(mut d: Deck, a: Action, x: f32, u: Units, mut out: ui.DrawList) -> f32 {
+    let r = core.Rect.new(x, d.area.y, u.px(ARROW_WIDE), d.area.h)
+    if d.is_over(r) { fill(mut out, r, RAISED) }
+    let (at, long, thin) = (core.V2.new(r.x + r.w * 0.5f32, d.mid()), 7.5f32 * u.by, 1.6f32 * u.by)
+    let by = long * 0.35355f32 - thin * 0.25f32
+    match a {
+        .Back => { turned(mut out, core.V2.new(at.x, at.y - by), long, thin, -45.0f32, INK); turned(mut out, core.V2.new(at.x, at.y + by), long, thin, 45.0f32, INK) },
+        .Forward => { turned(mut out, core.V2.new(at.x, at.y - by), long, thin, 45.0f32, INK); turned(mut out, core.V2.new(at.x, at.y + by), long, thin, -45.0f32, INK) },
+        _ => { turned(mut out, core.V2.new(at.x - by, at.y), long, thin, 45.0f32, INK); turned(mut out, core.V2.new(at.x + by, at.y), long, thin, -45.0f32, INK) },
+    }
+    d.hits.push((r, a))
+    x + r.w
+}
+priv const ARROW_WIDE: f32 = 32.0f32
+
+priv fn Deck.rule(d: Deck, x: f32, u: Units, mut out: ui.DrawList) -> f32 {
+    fill(mut out, core.Rect.new(x, d.area.y, u.px(1.0f32), d.area.h), LINE)
+    x + u.px(1.0f32)
+}
+
+// -------- the left end --------
+
+/// What the button beside the state does.
+priv fn main_action(f: Facts) -> Option<Action> { if f.editing { .Some(.Editor) } else if f.has_past { .Some(.Hold) } else { .None } }
+
+/// The state and its button are one, and as wide in every state that has room for it, so that the rest does not jump.
+priv fn Deck.state_wide(mut d: Deck, f: Facts, u: Units, lean: u32) -> f32 {
+    let word = d.pens.measure(.Bold, f.state().word(), u.px(WORD_PX)) + u.px(2.0f32 * PAD) + if f.recording && f.state() == .Recording { u.px(DOT + GAP) } else { 0.0f32 }
+    let .Some(a) = main_action(f) else { return std.f32.ceil(word) }
+    if lean >= NO_KEYS { return std.f32.ceil(word) }
+    let (does, key) = words_of(a, f)
+    std.f32.ceil(std.num.max(u.px(168.0f32), word + u.px(2.0f32 * GAP) + d.pens.measure(.Label, does, u.px(KEY_PX)) + u.px(4.0f32) + d.pens.measure(.Label, key, u.px(KEY_PX))))
+}
+priv const DOT: f32 = 8.0f32
+
+/// The numbers beside it: frames a second, or where in the past or the recording the game is.
+priv fn Deck.write_numbers(mut d: Deck, f: Facts) {
+    d.digits.clear()
+    if f.held {
+        let ago = (f.newest - std.num.min(f.newest, f.tick)) * 100u64 / 60u64
+        if ago > 0u64 { d.digits.push(45u8) }
+        put_hundredths(ago, mut d.digits)
+        put(" s  tick ", mut d.digits)
+        put_whole(f.tick, mut d.digits)
+    } else if f.looping {
+        put_tenths(f.tape_at, mut d.digits)
+        put(" / ", mut d.digits)
+        put_tenths(f.tape_ticks, mut d.digits)
+        put(" s", mut d.digits)
+    } else if f.recording {
+        put_tenths(f.tape_ticks, mut d.digits)
+        put(" s", mut d.digits)
+    } else if f.crashed {
+        // It draws on, but no tick ends any more.
+        put("tick ", mut d.digits)
+        put_whole(f.tick, mut d.digits)
+    } else {
+        put_whole(if f.fps > 0.0f32 && f.fps < 100000.0f32 { std.f32.round(f.fps).to_u64() } else { 0u64 }, mut d.digits)
+        put(" fps", mut d.digits)
+    }
+}
+priv fn put(line: str, mut out: Vec<u8>) { for i in 0..line.len() { out.push(line.byte(i)) } }
+priv fn put_whole(n: u64, mut out: Vec<u8>) {
+    let by = 1u64
+    while n / by >= 10u64 { by *= 10u64 }
+    while by > 0u64 { out.push(48u8 + (n / by % 10u64).to_u8()); by /= 10u64 }
+}
+priv fn put_hundredths(n: u64, mut out: Vec<u8>) { put_whole(n / 100u64, mut out); out.push(46u8); out.push(48u8 + (n / 10u64 % 10u64).to_u8()); out.push(48u8 + (n % 10u64).to_u8()) }
+/// Ticks as seconds.
+priv fn put_tenths(ticks: u64, mut out: Vec<u8>) { let n = ticks / 6u64; put_whole(n / 10u64, mut out); out.push(46u8); out.push(48u8 + (n % 10u64).to_u8()) }
+
+/// Steps of a width, so that a digit more does not move what comes after it at once.
+priv fn Deck.numbers_wide(mut d: Deck, f: Facts, u: Units) -> f32 {
+    d.write_numbers(f)
+    let step = u.px(24.0f32)
+    std.f32.ceil(d.pens.width(.Code, d.digits, u.px(CODE_PX)) / step) * step + u.px(2.0f32 * PAD)
+}
+
+priv fn shows_mini(f: Facts, lean: u32) -> bool { !f.held && !f.editing && !f.crashed && f.has_past && lean < NO_MINI }
+
+priv fn Deck.left_wide(mut d: Deck, f: Facts, u: Units, lean: u32) -> f32 {
+    let w = u.px(8.0f32) + d.state_wide(f, u, lean) + u.px(1.0f32)
+    if lean < NO_NUMBERS && !f.editing { w += d.numbers_wide(f, u) + u.px(1.0f32) }
+    if shows_mini(f, lean) { w += u.px(MINI_WIDE + 2.0f32 * PAD) + u.px(1.0f32) }
+    if f.held && !f.editing { w += 2.0f32 * u.px(ARROW_WIDE) + u.px(1.0f32); if lean < NO_TOOLS { w += d.button_wide(.Record, f, u, lean) + d.button_wide(.Save, f, u, lean) + u.px(2.0f32) } }
+    w
+}
+
+priv fn Deck.draw_left(mut d: Deck, f: Facts, u: Units, lean: u32, mut out: ui.DrawList) -> f32 {
+    let (x, state) = (u.px(8.0f32), f.state())
+    let whole = core.Rect.new(x, d.area.y, d.state_wide(f, u, lean), d.area.h)
+    let does = main_action(f)
+    if does is .Some(a) { if d.is_over(whole) { fill(mut out, whole, RAISED) }; d.hits.push((whole, a)) }
+    let at = x + u.px(PAD)
+    if state == .Recording {
+        fill(mut out, core.Rect.new(at, d.mid() - u.px(DOT) * 0.5f32, u.px(DOT), u.px(DOT)), RED)
+        at += u.px(DOT + GAP)
+    }
+    let _ = d.pens.say(.Bold, state.word(), at, d.mid(), u.px(WORD_PX), INK, mut out)
+    if does is .Some(a) && lean < NO_KEYS {
+        // At the right end of the box.
+        let (word, key) = words_of(a, f)
+        let (word_w, key_w) = (d.pens.measure(.Label, word, u.px(KEY_PX)), d.pens.measure(.Label, key, u.px(KEY_PX)))
+        let from = whole.x + whole.w - u.px(PAD) - key_w
+        let _ = d.pens.say(.Label, word, from - u.px(4.0f32) - word_w, d.mid(), u.px(KEY_PX), INK, mut out)
+        let _ = d.pens.say(.Label, key, from, d.mid(), u.px(KEY_PX), DIM, mut out)
+    }
+    x = d.rule(whole.x + whole.w, u, mut out)
+    if lean < NO_NUMBERS && !f.editing {
+        let wide = d.numbers_wide(f, u)
+        let _ = d.pens.write(.Code, d.digits, x + u.px(PAD), d.mid(), u.px(CODE_PX), if f.held { INK } else { DIM }, mut out)
+        x = d.rule(x + wide, u, mut out)
+    }
+    if shows_mini(f, lean) {
+        let r = core.Rect.new(x + u.px(PAD), d.area.y, u.px(MINI_WIDE), d.area.h)
+        d.mini.paint(r, u, mut out)
+        d.mini_at = r
+        x = d.rule(r.x + r.w + u.px(PAD), u, mut out)
+    }
+    if f.held && !f.editing {
+        x = d.arrow(.Back, x, u, mut out)
+        x = d.arrow(.Forward, x, u, mut out)
+        x = d.rule(x, u, mut out)
+        if lean < NO_TOOLS {
+            x = d.rule(d.button(.Record, false, x, f, u, lean, mut out), u, mut out)
+            x = d.rule(d.button(.Save, false, x, f, u, lean, mut out), u, mut out)
+        }
+    }
+    x
+}
+
+// -------- the right end --------
+
+priv fn Deck.right_wide(mut d: Deck, f: Facts, u: Units, lean: u32) -> f32 {
+    let w = u.px(ARROW_WIDE) + u.px(1.0f32)
+    if lean >= NO_TOOLS { return w }
+    if !f.held { w += d.button_wide(.Record, f, u, lean) + u.px(1.0f32) }
+    w + d.button_wide(.Perf, f, u, lean) + d.button_wide(.State, f, u, lean) + u.px(2.0f32)
+}
+
+/// Where it begins.
+priv fn Deck.draw_right(mut d: Deck, f: Facts, u: Units, lean: u32, mut out: ui.DrawList) -> f32 {
+    let from = d.area.w - d.right_wide(f, u, lean)
+    let x = from
+    if lean < NO_TOOLS {
+        if !f.held { x = d.button(.Record, f.recording || f.looping, d.rule(x, u, mut out), f, u, lean, mut out) }
+        x = d.button(.Perf, f.perf_shown, d.rule(x, u, mut out), f, u, lean, mut out)
+        x = d.button(.State, f.state_shown, d.rule(x, u, mut out), f, u, lean, mut out)
+    }
+    let _ = d.arrow(.Collapse, d.rule(x, u, mut out), u, mut out)
+    from
+}

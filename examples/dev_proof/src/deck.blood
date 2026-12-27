@@ -1,0 +1,121 @@
+/// The bar that `sausage dev` lays over the lower edge of the picture (ADR 0107), over a game that knows nothing of it.
+namespace dev_proof
+
+@derive(std.Json)
+priv struct DeckSeen { size: str = "", state: str = "", slashes: str = "", height: f32 = 0.0f32, inset: f32 = 0.0f32, us: u32 = 0u32 }
+@derive(std.Json)
+priv struct HostSeen { safe_insets: platform.SafeInsets = platform.SafeInsets {} }
+@derive(std.Json)
+priv struct DeckState { deck: DeckSeen = DeckSeen {}, host: HostSeen = HostSeen {} }
+@derive(std.Json)
+priv struct Looked { path: str = "", covered: f32 = 0.0f32 }
+
+priv fn deck_now() -> DeckState needs { std.sys.Fs } fails { core.Diagnostic } {
+    let text = read(STATE)?
+    try { std.json.decode<DeckState>(text)? } catch { std.json.Bad { .. } => fail stop("the state file is not JSON: ${text}") }
+}
+/// What the bar says, once it says that.
+priv fn says(word: str, slashes: str) -> (bool, str) needs { std.sys.Fs, std.sys.Clock } fails { core.Diagnostic } {
+    let last = DeckState {}
+    for _ in 0..200 {
+        last = deck_now()?
+        if last.deck.state == word && last.deck.slashes == slashes { return (true, "") }
+        sleep_ms(25i64)
+    }
+    (false, std.json.encode(last.deck))
+}
+priv fn has_size(size: str) -> DeckState needs { std.sys.Fs, std.sys.Clock } fails { core.Diagnostic } {
+    for _ in 0..200 {
+        let now = deck_now()?
+        // The file is there before the first frame is.
+        if now.deck.size == size && now.deck.height == (if size == "bar" { 32.0f32 } else { 6.0f32 }) { return now }
+        sleep_ms(25i64)
+    }
+    fail stop("the deck is not at the size ${size}")
+}
+priv fn deck_key(key: str) needs { std.sys.Fs, std.sys.Clock } fails { core.Diagnostic } { request("deck-key", "key", key)? }
+priv fn looked(args: [str]) -> (Vec<u8>, Looked) needs { std.sys.Fs, std.sys.Process } fails { core.Diagnostic } {
+    let text = tool(args)?
+    let l = try { std.json.decode<Looked>(text)? } catch { std.json.Bad { .. } => fail stop("not a report of a picture: ${text}") }
+    let bytes = try { std.sys.Fs.read("${WORK}/game/${l.path}")? } catch { std.sys.IoError { .. } => try { std.sys.Fs.read(l.path)? } catch { std.sys.IoError { path, .. } => fail stop("no picture in ${path}") } }
+    (bytes, l)
+}
+
+pub fn Proof.play_deck(mut p: Proof, headless: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } fails { core.Diagnostic } {
+    let d = start_with(headless, ["--deck", "bar"])?
+    let failure = try { p.use_deck(mut d)?; "" } catch { e => e.format_human() }
+    if !failure.is_empty() { d.child.abort(); fail stop(failure) }
+    let _ = code_of(move d)
+    let (text, code) = blind(["loop", "run", "beside", "--headless"])?
+    let same = ran(text)?
+    p.check("a take made beside the bar plays the same without it, in every one of its ticks", code == 0i64 && same.ok && same.ticks > 60u64 && same.diff.compared == same.ticks, text)
+}
+
+priv fn Proof.use_deck(mut p: Proof, mut d: Dev) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { core.Diagnostic } {
+    let pid = d.wait("started")?.pid
+    let bar = has_size("bar")?
+    let (playing, why) = says("Playing", "Grey")?
+    p.check("the bar is there, and says that the game plays", playing && bar.deck.us > 0u32, "${why} ${std.json.encode(bar.deck)}")
+    p.check("the game is told of the edge that it covers", deck_now()?.host.safe_insets.bottom == 32.0f32 && tool(["--json", "host"])?.contains("\"bottom\":32"), std.json.encode(deck_now()?.host))
+
+    // One tick, in all sizes.
+    deck_key("F8")?
+    let (held, how) = says("Held", "Yellow")?
+    p.check("F8 holds the game, and the bar says so", held, how)
+    let (under, small) = looked(["--json", "look", "with_bar.png"])?
+    let (whole, large) = looked(["--json", "look", "--window", "whole.png"])?
+    p.check("`look` leaves the bar out and tells how much it covers, and `look --window` shows it", small.covered == 32.0f32 && large.covered == 32.0f32 && under != whole, "${small.covered} ${large.covered}")
+    deck_key("F1")?
+    let line = has_size("line")?
+    let (without, none) = looked(["--json", "look", "with_line.png"])?
+    p.check("collapsed it covers nothing that the game is told of, and the picture under it is the same to the byte", line.deck.height == 6.0f32 && none.covered == 0.0f32 && deck_now()?.host.safe_insets.bottom == 0.0f32 && under == without, std.json.encode(deck_now()?.deck))
+    deck_key("F1")?
+    let _ = has_size("bar")?
+    let _ = tool(["host", "console"])?
+    sleep_ms(300i64)
+    let there = deck_now()?.host.safe_insets
+    p.check("on a console, the larger of both edges counts", there.bottom >= 32.0f32 && there.top > 0.0f32 && there.bottom == std.num.max(there.top, 32.0f32), std.json.encode(there))
+    let _ = tool(["host", "off"])?
+    deck_key("F8")?
+    let (goes_on, stuck) = says("Playing", "Grey")?
+    p.check("and F8 again lets it go on", goes_on, stuck)
+
+    // A player jumps about beside it.
+    let _ = tool(["pad", "plug", "1"])?
+    let _ = tool(["pad", "tap", "1", "south"])?
+    sleep_ms(1_500i64)
+    let _ = tool(["dvr", "export", "--last", "2", "--name", "beside"])?
+
+    deck_key("F5")?
+    let (records, not_recording) = says("Recording", "Grey")?
+    sleep_ms(500i64)
+    deck_key("F5")?
+    let (loops, not_looping) = says("Looping", "Yellow")?
+    deck_key("F5")?
+    let (ends, not_ending) = says("Playing", "Grey")?
+    p.check("so it does for a recording, its loop and the end of it", records && loops && ends, "${not_recording}${not_looping}${not_ending}")
+    request("deck-ask", "ask", "Show me something")?
+    let (asks, not_asked) = says("Playing", "Blue")?
+    request("deck-unask", "cancel", "")?
+    let (quiet, not_quiet) = says("Playing", "Grey")?
+    p.check("an agent that asks makes the slashes blue, and the word stays", asks && quiet, "${not_asked}${not_quiet}")
+
+    let sim = read(SIM)?
+    save(SIM, edit(sim, "    s.tick += 1u64\n", "    s.tick += no_such_thing\n")?)?
+    let (failed, not_failed) = says("Build failed", "Red")?
+    save(SIM, sim)?
+    let (mended, not_mended) = says("Playing", "Grey")?
+    p.check("a build that fails is red until one does not", failed && mended, "${not_failed}${not_mended}")
+    let trap = edit(sim, "    s.tick += 1u64\n", "    s.tick += 1u64\n    let none: Vec<u64> = []\n    if s.tick >= ${AT}u64 { s.tick = none[s.tick] }\n")?
+    let _ = d.trap_ahead(SIM, trap, see()?.tick)?
+    let (crashed, not_crashed) = says("Crashed", "Red")?
+    save(SIM, sim)?
+    let (back, not_back) = says("Playing", "Grey")?
+    p.check("and so is a game that crashed", crashed && back, "${not_crashed}${not_back}")
+
+    let took = deck_now()?.deck.us
+    p.check("the bar takes no more than a millisecond to lay out", took < 1_000u32, "${took} us")
+    if WINDOWS { std.sys.Process.kill(pid, 9i32) ?? (); return }
+    std.sys.Process.kill(pid, 15i32) ?? ()
+    let _ = d.wait("closed")?
+}

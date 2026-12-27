@@ -98,3 +98,14 @@ test "a mistake in the paint of a theme's text says where it is" {
         assert d.code == code && d.field == field && d.did_you_mean == near && d.path == "dusk.theme.toml" && !d.fix.is_empty()
     }
 }
+
+test "a line that a tool places itself is as wide as it is said to be, and is cut at whole letters" {
+    let (m, out) = (text.FontMetrics.fixed(0.5f32), Vec.with_capacity<platform.GlyphQuad>(16))
+    let line = std.bytes.of_str("ABCD")
+    let wide = line_width(m, line.view_of(), 20.0f32)
+    assert near(wide, 40.0f32) && near(emit_line(m, line.view_of(), 5.0f32, 30.0f32, 20.0f32, Color.ink(), mut out), 5.0f32 + wide) && out.len() == 4
+    for (room, fits) in [(0.0f32, 0u64), (9.9f32, 0u64), (10.0f32, 1u64), (35.0f32, 3u64), (900.0f32, 4u64)] { assert line_fits(m, line.view_of(), 20.0f32, room) == fits }
+    // A letter of two bytes is not cut in the middle.
+    let two = std.bytes.of_str("é")
+    assert line_fits(m, two.view_of(), 20.0f32, 5.0f32) == 0u64 && line_fits(m, two.view_of(), 20.0f32, 90.0f32) == 2u64
+}

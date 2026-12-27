@@ -105,7 +105,7 @@ On Windows, `tools/build_deps.ts` needs LLVM (`clang-cl`) and the Visual Studio 
 ```sh
 sausage new ../my_game && cd ../my_game
 sausage guide spine       # what is in it: a title, a round, a pause, options and a save, and who owns what
-sausage dev               # play; every edit you save reloads the code, and the game goes on where it was
+sausage dev               # play; every edit you save reloads the code, and the game goes on where it was. The bar below says what it is doing; F1 collapses it
 sausage loop record       # from another terminal, or F5 in the game: then `play` repeats it while you edit, `stop` ends it
 sausage ask "Jump late"   # for agents: whoever plays shows it, and the agent gets the recording, repeating in the game
 sausage look              # a picture of the running game, in .sausage/dev/look.png, and a warning of surfaces that flicker

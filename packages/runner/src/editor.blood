@@ -48,7 +48,6 @@ priv fn Play.look_through_editor(mut p: Play, c: Command) -> str needs { Raw, ho
     std.hot.box_put(p.ctx, move k)
     if p.game.is_halted() {
         try { let _ = p.enter(.Back(back))? } catch { d => {
-            p.mark()
             fail d
         } }
     }
