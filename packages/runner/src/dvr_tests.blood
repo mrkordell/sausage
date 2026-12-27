@@ -74,6 +74,7 @@ priv fn build_game(dir: str) needs { std.sys.Process, std.sys.Fs } fails { std.s
         ("show", "packages/runner/tests/game.c", ["-DSHOW"]),
         ("frame", "packages/runner/tests/game.c", ["-DFRAME"]),
         ("frame_show", "packages/runner/tests/game.c", ["-DFRAME", "-DSHOW"]),
+        ("rebuild", "packages/runner/tests/game.c", ["-DREBUILD"]),
         ("none", "packages/runner/tests/game.c", ["-DNO_REQUEST"]),
         ("seats", "packages/runner/tests/game.c", ["-DSEATS"]),
         ("window_seats", "packages/runner/tests/game.c", ["-DSEATS", "-DWINDOW_SEATS"]),

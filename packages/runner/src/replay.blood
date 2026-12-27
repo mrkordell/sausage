@@ -28,9 +28,10 @@ priv fn prepare(mut p: Play, o: Options) -> u64 needs { Raw, host.Raw, host.Outs
 pub fn replay(mut p: Play, o: Options, mixer: audio.Mixer) -> observe.ReplayReport needs { Raw, host.Raw, host.Outside, audio.Raw, sdl3.Raw, std.Unsafe, platform.Render, platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { core.Diagnostic, std.sys.IoError } {
     let ticks = prepare(mut p, o)?
     let start = p.game.tick_count()
+    let other_bodies = !o.tape.is_empty() && p.tape.starts_with_other_bodies()?
     if o.out.is_empty() { p.tape.look_never() }
     let counts = is_recording(p.ctx, platform.CHAN_ALLOCS)
-    let out = observe.ReplayReport { from: start + 1u64, ticks }
+    let out = observe.ReplayReport { from: start + 1u64, ticks, other_bodies }
     // What the game told while it was loaded is of no tick here.
     let _ = drain(p.ctx, 0u32)
     for _ in 0u64..ticks {

@@ -107,6 +107,10 @@ pub struct RunTold {
     pub refused: Vec<core.Diagnostic> = []
 }
 
+/// What to do about an `on_reload` that makes the bodies anew. To keep the pass as the recording does not help: its next replay
+/// makes them anew once more.
+priv const KEEP_BODIES: str = "let `on_reload` keep the bodies whose description is still the same, instead of removing them and adding them again, and record the take again. If you changed them on purpose, do only the latter"
+
 /// What to say of a pass. `crash` is whether the take is of a trap, which has next to no states: that it is played to its end is
 /// what counts.
 pub fn judge_run(take: str, out: str, r: observe.ReplayReport, diff: observe.TakeDiff, crash: bool) -> RunTold {
@@ -121,12 +125,20 @@ pub fn judge_run(take: str, out: str, r: observe.ReplayReport, diff: observe.Tak
         told.exit_code = 1u8
         told.diagnostic = .Some(core.Diagnostic {
             code: "loop.other_start", path: take.clone(), field: f.path, message: "`on_reload` left another state than the take starts with, so its ticks cannot be compared", expected: f.a ?? "not there", actual: f.b ?? "not there",
-            fix: "make this pass the recording: copy ${out} over ${take}. It starts with what `on_reload` leaves, and plays the same from then on",
+            fix: if r.other_bodies { "it left another physics world too: ${KEEP_BODIES}" } else { "make this pass the recording: copy ${out} over ${take}. It starts with what `on_reload` leaves, and plays the same from then on" },
         })
     } else if r.bytes is .Some(d) && (if diff.first is .Some(s) { r.bytes_tick <= s.tick } else { true }) {
         // What else went another way follows from it.
         told.exit_code = 1u8
         told.diagnostic = .Some(core.Diagnostic { path: take.clone(), ..d.clone() })
+    } else if diff.first is .Some(s) && r.other_bodies {
+        // The bodies are part of the start, though the state tells only of their ids.
+        let f = s.fields[0].clone()
+        told.exit_code = 1u8
+        told.diagnostic = .Some(core.Diagnostic {
+            code: "loop.other_start", path: take.clone(), field: f.path, message: "`on_reload` left another physics world than the take starts with, and physics solves contacts in the order of the bodies' ids and from those of the last step: ${s.show()}", expected: f.a ?? "not there", actual: f.b ?? "not there",
+            fix: KEEP_BODIES,
+        })
     } else if diff.first is .Some(s) {
         let f = s.fields[0].clone()
         told.exit_code = 1u8
@@ -142,6 +154,7 @@ pub fn judge_run(take: str, out: str, r: observe.ReplayReport, diff: observe.Tak
         })
     }
     told.ok = told.exit_code == 0u8
+    if r.other_bodies { told.diff.notes.push("`on_reload` left another physics world than the take starts with${if told.ok { ", which made no difference in these ticks but may in others: ${KEEP_BODIES}" } else { "" }}") }
     told
 }
 
@@ -159,7 +172,7 @@ pub fn RunTold.format(t: RunTold) -> str {
     }
     for n in t.diff.notes { out.push("note: ${n}\n") }
     if !t.diff.uncompared.is_empty() { out.push("note: not compared: ${std.text.join(t.diff.uncompared, ", ")}\n") }
-    if !t.diff.ids.is_empty() { out.push("note: on_reload handed out ${t.diff.ids.len()} other ids than in the recording, such as ${t.diff.ids[0].show()}, which is no difference\n") }
+    if !t.diff.ids.is_empty() { out.push("note: on_reload handed out ${t.diff.ids.len()} other ids than in the recording, such as ${t.diff.ids[0].show()}; ids are not compared\n") }
     for d in t.refused { out.push("note: refused: ${d.code}: ${d.message}\n") }
     out.push("this pass is in ${t.out}")
     out

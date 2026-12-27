@@ -42,7 +42,12 @@ It names the first tick in which two takes are not the same, and the fields that
 
 A new process has to run `on_reload`, and that hands out ids of assets and bodies anew. So in `loop run`, and only there, a whole number that is not 0 on either side and that differs at the start is taken for an id: it is no difference as long as both sides keep the value they started with. The output counts them.
 
-Anything else that `on_reload` changes makes the start another one, and the ticks after it cannot be compared (`loop.other_start`). That is so for a take from the middle of `games/ragball`, whose `on_reload` turns two cameras back. The pass that was just written starts with what `on_reload` leaves, so it is the recording to keep: `sausage loop run TAKE --out tests/takes/jump`, and from then on `sausage loop run tests/takes/jump`.
+Anything else that `on_reload` changes makes the start another one, and the ticks after it cannot be compared (`loop.other_start`). ~~That is so for a take from the middle of `games/ragball`, whose `on_reload` turns two cameras back.~~ The pass that was just written starts with what `on_reload` leaves, so it is the recording to keep: `sausage loop run TAKE --out tests/takes/jump`, and from then on `sausage loop run tests/takes/jump`.
+
+**Bodies made anew are another start too, and there the kept pass does not help** (found 2026-12-26). `games/ragball` removed its arena and added it again in each `on_reload`. The state showed only new ids, but physics solves contacts in the order of the ids, and new bodies lack the pushes of the last step. The replay parted from the recording in its first tick, and a replay of that pass parted again. So:
+
+- `on_reload` keeps the bodies whose description is the same, as `ScenePhysics.take` does. `games/ragball` now does so, leaves its cameras where they are, and its takes play as recorded without a pass in between.
+- The runner compares the physics world that `on_reload` left with that of the take, to the byte. When they differ and a tick does too, that is `loop.other_start`, with this cause. When all ticks are the same, a note says it.
 
 ### 5. `sausage test --max-allocs N [--take TAKE] [--warmup TICKS]`
 

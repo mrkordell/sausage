@@ -134,6 +134,8 @@ pub struct GameState {
     pub posts: Vec<u32> = []
     /// The sensors: inside each goal, by who scores there, and then before each.
     pub nets: Vec<u32> = []
+    /// A hash of what `arena` and `nets` were made of. Bodies that would be the same again stay.
+    pub built: u64 = 0u64
     pub inside: time.OverlapTracker = time.OverlapTracker.with_capacity(32)
     /// Who came, stays and went there in this tick.
     pub crossed: Vec<time.OverlapEvent> = Vec.with_capacity<time.OverlapEvent>(64)
