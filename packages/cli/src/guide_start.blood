@@ -107,6 +107,7 @@ priv const SHIP: str = """
   build/NAME --no-mods             Without the mods of the player; `sausage guide mods`
   sausage run --release -- --smoke 200    Both at once
 
+- On x86-64 it needs a processor with AVX2 (x86-64-v3: Intel from 2013, AMD from 2015). BLOOD_CPU does not change that for `sausage build` and `run`.
 - Before others play it, change ORG and ID in app/src/main.blood: they name the folder with the player's files, so they stay as they are after that.
 - Two copies of a game share its saves, and the last to save wins. So a second one tells its player that, in a small window, and goes on after OK. sdl3.SaveDisk.open does it, after the Session is open; the words for another language are its sdl3.SecondCopy { words }. platform.SaveStore.second_copy() tells the game. A copy with a --save-dir of its own shares no saves and is not warned. `sausage dev` opens no saves, so start as many as you like.
 - `sausage run -- --allow-second-copy` hands it on. An argument of your own goes into `run` in app/src/main.blood: sdl3.StartArgs.read takes out the three above and leaves the rest.

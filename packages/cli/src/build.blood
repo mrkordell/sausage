@@ -227,14 +227,14 @@ priv const OWN_BUILD: str = "${STAGED}/assets/src/own_build.blood"
 /// that is built in another way claims to be nothing.
 priv fn compile_as(p: Project, own: assets.OwnBuild, shipped: [Shipped], move args: Vec<str>) -> CommandReport needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { core.Diagnostic } {
     // A game that reads no assets has nothing to know.
-    if !shipped.any({ x => x.name == "assets" }) { return run_blood("build", move args)? }
+    if !shipped.any({ x => x.name == "assets" }) { return report_of("build", ship_command(move args))? }
     let file = join_path(p.dir, OWN_BUILD)
     let wrong = core.Diagnostic { code: "build.no_own_build", path: file.clone(), message: "the engine's packages changed while the game was built", expected: "the file that `sausage build` wrote", actual: "another one, or none", fix: "run it again, and nothing else of `sausage` in this folder at the same time" }
     let usual = std.sys.Fs.read(file) ?? fail wrong
     let mine = std.bytes.of_str(own_build_code(own))
     std.sys.Fs.write(file, mine) ?? fail wrong
     defer { std.sys.Fs.write(file, usual) ?? () }
-    let r = run_blood("build", move args)?
+    let r = report_of("build", ship_command(move args))?
     // A sync of another command puts the usual one back, and then this program would know nothing.
     if r.ok && (std.sys.Fs.read(file) ?? []) != mine { fail wrong }
     r
