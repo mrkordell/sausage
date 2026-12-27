@@ -40,7 +40,7 @@ Parse one argument as `PATH OP JSON`, allowing spaces around the operator to be 
 
 `--timeout` on `until` takes 1 through 86,400 whole seconds, default 10. Use one monotonic deadline from before the first read, even if ticks stop or go backwards. After a false sample wait the longer of 100 ms and twice the time that read and comparison took. Keep only the last result and one request in flight.
 
-[`await_answer`](../../packages/cli/src/loop.blood) currently takes whole seconds and checks the file before the timeout. Factor out a deadline-aware wait for these reads. Cap sleeps at the remaining time, check again after file I/O and comparison, and never succeed on a late result. Keep the existing withdrawal and request ID diagnostics for an unanswered read. Consume and remove returned files as [`states_of`](../../packages/cli/src/state.blood) does. A taken request can still leave a late answer on disk. Do not retry it. `expect` keeps the ordinary state read timeout.
+[`await_answer`](../../packages/cli/src/loop.blood) currently takes whole seconds and checks the file before the timeout. Factor out a deadline-aware wait for these reads. Cap sleeps at the remaining time, check again after file I/O and comparison, and never succeed on a late result. Keep the existing withdrawal and request ID diagnostics for an unanswered read. Read the state files named in the reply as [`states_of`](../../packages/cli/src/state.blood) does. Schedule their removal as soon as a valid reply names them, including on a failed read or late reply. A taken request can still leave a late answer on disk. Do not retry it. `expect` keeps the ordinary state read timeout.
 
 ### What the caller learns
 
@@ -50,13 +50,20 @@ Print one line with the comparison, actual value, tick and number of samples, or
 {"ok":true,"path":"actors[3].mode","op":"==","expected":"idle","actual":"idle","tick":412,"samples":1}
 ```
 
-Keep scalar JSON types and digits. On failure include `ok: false` and a `core.Diagnostic` with code, path, expected, actual, did_you_mean and fix. Include the last completed comparison when available, clearly identified as such. Preserve upstream codes and suggestions. Exit 0 on a match, 1 on `state.mismatch` for a false `expect` or a refusal such as `state.no_field` or `state.type`, 2 for bad arguments, 4 for `state.deadline` or a transport timeout or withdrawal. A timeout means no match was observed in time.
+Keep scalar JSON types and digits. On failure include `ok: false` and a `core.Diagnostic` with code, path, expected, actual, did_you_mean and fix. Include the last completed comparison when available, clearly identified as such. Preserve upstream codes and suggestions. Use the existing DVR exit codes.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | The comparison matched. |
+| 1 | A false `expect` (`state.mismatch`) or a refusal such as `state.no_field`, `state.type` or `loop.nobody_plays`. The latter covers both failure to publish the request and withdrawal after ten seconds of silence. |
+| 2 | Invalid arguments. |
+| 4 | No match observed before the deadline (`state.deadline`) or a read timed out (`state.waiting` if taken, `state.withdrawn` if withdrawn at timeout). |
 
 **Placement.** Ring 1, Dev/CLI only (`packages/cli`). Reload tier outside the ladder, as the command runs in its own process. No change to the game, shipped dependencies, runner protocol, state format, hot path or replay. A later sample can come from a new build or a different point in a loop. Success describes that sample alone.
 
 ## Acceptance proof
 
-One change adds both commands and examples to `sausage guide dvr`. CLI tests use scripted replies and a clock under test control to cover first and later matches, a stalled tick, late answers, withdrawal, cleanup, all exit codes and a single JSON object. Check escapes, null, missing paths, type errors, exponent limits and neighboring integers at the top of `u64`.
+One change adds both commands and examples to `sausage guide dvr`. CLI tests use scripted replies and a clock under test control to cover first and later matches, a stalled tick, late answers, failure to publish, silence and deadline withdrawals, cleanup after unreadable files, all exit codes and a single JSON object. Check escapes, null, missing paths, type errors, exponent limits and neighboring integers at the top of `u64`.
 
 Extend [`dev_proof --state`](../../examples/dev_proof/src/state.blood) to wait for a future tick, check `actors.599.pos.x` at that kept tick against its known value, then fail a comparison there. Verify a typo fails at once, a false wait on a held tick expires without moving it and the loop still repeats.
 
