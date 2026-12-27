@@ -30,7 +30,7 @@ Decided by the user on the same day, after the reviews:
 | The card of `ask` | [ask.blood](../../packages/runner/src/ask.blood) | Covers the lower middle of the game |
 | The strip, F8 | `timeline_hud.blood`, gone since slice 2a | Covers the lower part of the very picture one stopped to look at |
 | The perf HUD, F9 | `perf_hud.blood`, gone since slice 2a | A second view of the same ticks |
-| The state tree, F10 | [state_panel.blood](../../packages/runner/src/state_panel.blood) | Covers the right side |
+| The state tree, F10 | `state_panel.blood`, gone since slice 2b | Covers the right side |
 
 Nothing in the window names F8, F9 or F10, so whoever has not read `sausage guide dvr` does not find them. An agent can ask for a recording and nothing else: it cannot say one sentence to the person who plays, or point at a place. A person can only answer by playing. There is no console.
 
@@ -271,7 +271,7 @@ Each slice is complete and leaves `sausage dev` usable. A slice takes out what i
 | --- | --- | --- | --- | --- |
 | 1 | `packages/deck` with bar, slashes and collapsing; draw lists as overlays in `render`; the inset; clicks on the deck; fonts; `look --window`; removes banner, dot and loop line; Ragball and `sausage new` follow the inset | — | Runner tests: a press that begins on one side and ends on the other, the wheel, the inset with the deck open, collapsed and off, and with the preset of a console; `view_h`, window and picture are the same in all three; each state has its word and colour. A tape made with the deck open repeats tick for tick without it. Allocation budget. `dev_proof --deck`, and Ragball looked at with the bar and without | built |
 | 2a | Tape with events, frame cost, clocks, decisions and `This frame`; removes the F8 strip and the F9 HUD | 1 | What `hud_tests.blood` and `dev_proof` say of F8 and F9 holds of the tape, row for row of the table in section 5. 30 s with 32 events a tick are all there; with 96 the tape says how many were lost. The cost is no more than the strip and the HUD now, measured before and after | built |
-| 2b | Watched values from looks and checkpoints; the state tree as a part; removes the F10 panel | 2a | Each dot is the value in `states.jsonl` of the same ticks. What `dev_proof --state` says of F10 holds of the part | planned |
+| 2b | Watched values from looks and checkpoints; the state tree as a part; removes the F10 panel | 2a | Each dot is the value in `states.jsonl` of the same ticks. What `dev_proof --state` says of F10 holds of the part | built |
 | 2c | Filling in, trail | 2b, takes repeat | A gap for each refusal of `state_after`. State, physics, mixer, loads and checkpoints are the same after filling in as before. A tick that traps on the way leaves a game that plays. A key stops it within one stretch. The trail lies on the watched thing in each viewport | planned |
 | 3a | `say` with words, F3, `Reply` in a line of its own, marks, `--wait` | 1 | A test for each refusal; two agents that wait at once each get their own reply; a late reply; a pin whose past was played over; control characters and 400 letters; `dev_proof --deck`: `Show me`, and the mark lies on the same thing of the picture with the deck collapsed and open; the editor's card in the row | planned |
 | 3b | `ask` as a row, and the last 10 s | 1, takes repeat | The checks of ADR 0011 on the row; the last 10 s end in a take that loops, with pictures; each failure before the loop leaves the question open; at the upper edge; pads, also in a game that seats its own | planned |
@@ -354,6 +354,33 @@ So the slowest frames cost what they did, but **preparing a usual one takes abou
 **Checked:** `hud_tests.blood` is now `tape_part_tests.blood` and `tape_tests.blood`, and has a test for each row of the table in section 5 that is of F8 or F9. 1800 ticks with 32 events each are all on the tape, and with 96 it says that 115200 were lost. A test drags, steps, runs again and repeats a part with a mouse and keys in a running game. The parts `--deck`, `--state`, `--edit`, `--code`, `--show`, `--loads`, `--keeper`, `--spine` and `--session` of `dev_proof` pass on Linux. A real window with a hand on the mouse, a density above 1 on a real display, Windows and macOS were not checked.
 
 ### Slice 2b
+
+2026-12-26. The state is a part of the deck, and watched values are lanes of the tape. As planned but for this:
+
+- **The state lies under the tape, over the whole width, in columns.** The panel of before was as high as the window and 62 letters wide. This one is a quarter of the window high (176 to 360 units), and when a column is full the tree goes on in the next, so that at 1280 by 720 there are 32 rows in sight. While the game is held, `Changed` stands at the left of it.
+- **It needs no tape.** F10 while the game plays with the bar alone brings the bar and the state, 208 units.
+- **`This frame` and the state share one place,** and opening one closes the other. Both at once would leave less than 240 units of the picture at 720.
+- **When there is no room** the lanes go first, then the state gets lower, down to 82 units, and then the tape gives way to it, as somebody asked for the state.
+- **A click on a value watches it,** as there is nothing to unfold. The star is a yellow diamond, which a row shows while the mouse is over it. A row of `Changed` does the same.
+- **Up to six lanes.** What else is watched is counted beside the ruler. Numbers have the least and the most in sight as their foot and top, false and true are 0 and 1, and all else is a box with its words for as long as each look found the same.
+- **The value at the right is bright when it was read at the shown tick,** and dim when it is one of before. The bar says of the tick under the mouse what was read there, or that nothing was, and when it was read last.
+- **Values are read also while the tape is closed,** so that they are there when the game is held. With `--deck off` and in the editor they are not. All of it together, with the checkpoints, takes a twentieth of the time at most while the game plays.
+- **What another build played stays,** as it was so when it was played. A tick that somebody goes to has its dot made anew. What came after a tick goes when the game goes another way from there.
+- **`deck.json` keeps the watched paths** and whether the state was open.
+- **For agents and tests:** `deck.watched` in `state.json` has for each path how many dots there are, and the last one with its tick. The runner's command `watch` adds a lane or takes it away. The console of slice 5 will have it as `watch` and `unwatch`.
+
+**Measured** in Ragball at 1280 by 720, without a window, 300 frames each, with a state of 29 KB. `ui_overlay` in µs of processor time:
+
+| | mean | half are under | 95 % are under | longest |
+| --- | --- | --- | --- | --- |
+| The tape alone | 96 | 86 | 174 | 293 |
+| With three watched values | 175 | 129 | 480 | 588 |
+| With the state | 148 | 113 | 386 | 505 |
+| With both | 195 | 119 | 659 | 760 |
+
+The slow frames are those with a look, ten a second. No tick used the heap. Other work ran on the machine. The time on the GPU was not measured.
+
+**Checked:** a runner test plays 90 ticks with a value watched and compares each dot with the state of its tick, run again as an export does for `states.jsonl`. It does the same after going back, after a request that changed a held tick, and for a path that is not there. The tests of the panel are now `state_part_tests.blood` here and in `packages/deck`: folding, finding, scrolling, picking a tick to compare with, what is typed, windows from 300 to 3840 pixels wide, and no memory taken by a frame in which nothing of it is new. `dev_proof --state` has a check for a lane. It was changed for this and not run, as it runs apart from merges. A real window with a hand on the mouse, a density above 1 on a real display, Windows and macOS were not checked.
 
 ### Slice 2c
 

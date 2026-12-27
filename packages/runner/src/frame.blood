@@ -107,6 +107,8 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
                 p.save(window, view, world, mixer)?
                 emit("dvr", ",\"dvr\":${std.json.encode(p.dvr_view())}")?
             },
+            // A lane for a value of the state, or no longer.
+            "watch" => if !c.message.trim().is_empty() { p.watch(c.message.trim()) },
             "timeline" => p.show_tape(c.message != "hide"),
             "perf" => {
                 try { switch_perf(mut p, c)? } catch { d => emit_refusal("perf", d)? }
@@ -208,7 +210,7 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
             },
             "quit" => { f.why = if x.ended { "input ended" } else { "quit" } },
             _ => emit_diagnostic("diagnostic", core.Diagnostic {
-                code: "runner.bad_command", message: "a line on stdin is not a command", expected: "a JSON object with cmd: reload, assets, error, record, play, stop, ask, unask, look, key, export, dvr, timeline, perf, audio, request, edit, editor, doc, edited, input, pad, host, state, records or quit",
+                code: "runner.bad_command", message: "a line on stdin is not a command", expected: "a JSON object with cmd: reload, assets, error, record, play, stop, ask, unask, look, key, export, dvr, timeline, watch, perf, audio, request, edit, editor, doc, edited, input, pad, host, state, records or quit",
                 actual: if c.cmd.is_empty() { c.message.clone() } else { c.cmd.clone() }, fix: "see docs/decisions/0008-build-run-dev.md",
             })?,
         }
@@ -232,7 +234,7 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
     if pressed & F1 != 0u32 { p.deck.fold(p.deck_facts()) }
     pressed |= p.press_deck(mouse)
     p.deck.pass(x.dt)
-    p.panel.take_keys(mut polled)
+    p.state.take_keys(mut polled)
     // What was pressed for the game is not for the editor, nor the other way about.
     let for_editor = if was_editing { polled.without_keys(platform.KEY_F1, platform.KEY_F12) } else { polled.after_tick() }
     let edits = p.editing.on || was_editing
@@ -349,7 +351,7 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
     p.take_looks()?
     p.look_for_fights()
     // While the mouse turns the editor's camera, the window keeps it.
-    let hold = !p.turns_with_mouse() && (p.editing.on || p.ask.is_open() || p.game.is_halted() || p.scrub.on || p.deck.frees && p.deck.bar.has_tape || p.panel.shown || p.deck.bar.pointer is .Some(_))
+    let hold = !p.turns_with_mouse() && (p.editing.on || p.ask.is_open() || p.game.is_halted() || p.scrub.on || p.deck.frees && (p.deck.bar.has_tape || p.deck.bar.has_state) || p.deck.bar.pointer is .Some(_))
     if hold != f.held { window.hold_cursor(hold); f.held = hold }
     p.report_refusals(view, world, mixer)?
     ran

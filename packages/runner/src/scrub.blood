@@ -108,7 +108,7 @@ priv fn scrub_to(mut p: Play, tick: u64) needs { Raw, sdl3.Raw, host.Raw, host.O
     p.scrub.said = ""
     if to == p.scrub.at && !p.game.is_halted() { return }
     let near = p.dvr.nearest(to) ?? 0u64
-    p.panel.wants = to - std.num.min(to, 1u64)
+    p.state.wants = to - std.num.min(to, 1u64)
     // One tick on is one tick, not a second of them.
     if !p.game.is_halted() && p.scrub.at < to && p.dvr.keys[near].at.tick <= p.scrub.at {
         p.glance()

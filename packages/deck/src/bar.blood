@@ -47,7 +47,6 @@ pub struct Facts {
     /// Of a game that is held: whether its past runs again, and whether the marked part of it does so over and over.
     pub replaying: bool = false
     pub around: bool = false
-    pub state_shown: bool = false
     /// Of the recording: where in it the game is, and how long it is.
     pub tape_at: u64 = 0u64
     pub tape_ticks: u64 = 0u64
@@ -107,10 +106,20 @@ pub enum Action {
     Channel(u16)
     Level
     Letters
+    /// Takes the lane of a watched value away.
+    Unwatch(u64)
+    /// Of the state: folds a row or unfolds it, and adds a lane for that row or change, or takes it away.
+    Fold(u64)
+    WatchRow(u64)
+    WatchChange(u64)
+    /// Types into the search.
+    Find
+    /// Compares with the shown tick from here on, or with the one before again.
+    Compare
 }
 
 @derive(Copy, Eq)
-priv struct DrawnFor { edition: u64 = 0xFFFF_FFFF_FFFF_FFFFu64, at: core.Rect = core.Rect {}, by: f32 = 0.0f32, over: Option<Action> = .None }
+priv struct DrawnFor { state: bool = false, edition: u64 = 0xFFFF_FFFF_FFFF_FFFFu64, at: core.Rect = core.Rect {}, by: f32 = 0.0f32, over: Option<Action> = .None }
 
 /// Where the deck was drawn last, and what it is told of between frames.
 pub struct Deck {
@@ -118,6 +127,8 @@ pub struct Deck {
     pub size: Size = .Off
     /// Whether `This frame` is under the tape when that is open.
     pub with_frame: bool = false
+    /// Whether the state is, or under the bar when there is no tape. One of the two has that place at a time.
+    pub with_state: bool = false
     /// Whether somebody closed the tape that holding the game had opened.
     pub folded: bool = false
     /// All of it, and the bar, in pixels.
@@ -128,9 +139,11 @@ pub struct Deck {
     /// What there was room for, of `shown`.
     pub has_tape: bool = false
     pub has_frame: bool = false
+    pub has_state: bool = false
     pub tape: Tape = Tape {}
     priv frame: FramePart = FramePart {}
-    /// `This frame` as it was drawn last with its buttons, and what for: it has the most letters, and changes the least often.
+    priv state: StatePart = StatePart {}
+    /// `This frame` or the state as it was drawn last with its buttons, and what for: these have the most letters, and change the least often.
     priv drawn: ui.DrawList = ui.DrawList.new()
     priv drawn_hits: Vec<(core.Rect, Action)> = []
     priv drawn_for: DrawnFor = DrawnFor {}
@@ -141,9 +154,9 @@ pub struct Deck {
     pub pens: Pens = Pens {}
     priv hits: Vec<(core.Rect, Action)> = []
     priv mini_at: core.Rect = core.Rect {}
-    /// Where an error is written, and `This frame`.
+    /// Where an error is written, and `This frame` or the state.
     priv words_at: core.Rect = core.Rect {}
-    priv frame_at: core.Rect = core.Rect {}
+    priv below_at: core.Rect = core.Rect {}
     priv units: Units = Units {}
     /// The size before it was collapsed.
     priv before: Size = .Bar
@@ -178,7 +191,21 @@ pub fn Deck.toggle_tape(mut d: Deck, f: Facts) {
     d.folded = !opens
 }
 
-/// Finds the place of each part in a window of that size. What the picture has to keep free goes first, then `This frame`, then the tape.
+/// Opens `This frame` or closes it.
+pub fn Deck.set_frame(mut d: Deck, on: bool) { d.with_frame = on; if on { d.with_state = false } }
+/// Whether the state has a place in this size, when there is room for it.
+pub fn Deck.wants_state(d: Deck, f: Facts) -> bool { d.with_state && !f.editing && d.shown(f) is .Bar | .Open }
+/// Opens the state, or closes it. A deck that is collapsed or off comes with it.
+pub fn Deck.toggle_state(mut d: Deck, f: Facts) {
+    if d.wants_state(f) { d.with_state = false; return }
+    d.with_state = true
+    d.with_frame = false
+    let now = d.shown(f)
+    if now is .Line | .Off { d.size = if now == .Off { .Bar } else { d.before }; d.folded = false }
+}
+
+/// Finds the place of each part in a window of that size. What the picture has to keep free goes first. Then `This frame` and the
+/// lanes of watched values give way, then the state gets lower, and then the tape gives way to it.
 pub fn Deck.layout(mut d: Deck, f: Facts, w: f32, h: f32, density: f32) -> Size {
     let u = Units.of(density)
     d.units = u
@@ -190,19 +217,30 @@ pub fn Deck.layout(mut d: Deck, f: Facts, w: f32, h: f32, density: f32) -> Size 
     let bar = u.px(BAR_TALL)
     if size is .Bar | .Open && room < bar { size = .Line }
     let words = if size == .Open && f.crashed && !f.held && room >= bar + u.px(WORDS_TALL) { u.px(WORDS_TALL) } else { 0.0f32 }
+    d.tape.watch_rows = 0u64
     let tape = d.tape.tall(u)
-    d.has_tape = size == .Open && room >= bar + words + tape
+    let state = if d.wants_state(f) && size is .Bar | .Open { state_tall(h, u) } else { 0.0f32 }
+    let least = std.num.min(state, u.px(STATE_LEAST))
+    d.has_tape = size == .Open && room >= bar + words + tape + least
+    // Somebody asked for the state, and the tape is there again when it is closed.
+    state = std.num.min(state, room - bar - words - if d.has_tape { tape } else { 0.0f32 })
+    d.has_state = state > 0.0f32 && state >= least
+    if !d.has_state { state = 0.0f32 }
     if size == .Open && !d.has_tape && words == 0.0f32 { size = .Bar }
     if !d.has_tape { tape = 0.0f32 }
-    d.has_frame = d.has_tape && d.with_frame && room >= bar + words + tape + u.px(FRAME_TALL)
-    let frame = if d.has_frame { u.px(FRAME_TALL) } else { 0.0f32 }
+    d.has_frame = d.has_tape && !d.has_state && d.with_frame && room >= bar + words + tape + u.px(FRAME_TALL)
+    let below = if d.has_frame { u.px(FRAME_TALL) } else { state }
+    if d.has_tape {
+        d.tape.watch_rows = std.num.min(std.num.min(d.tape.watched.len(), MOST_WATCHED), std.num.max(0.0f32, (room - bar - words - tape - below) / lane_tall(u)).to_u64())
+        tape += lanes_tall(d.tape, u)
+    }
     let first = match size { .Off => 0.0f32, .Line => u.px(LINE_TALL), _ => bar }
-    let (wide, tall) = (std.f32.round(w), first + words + tape + frame)
+    let (wide, tall) = (std.f32.round(w), first + words + tape + below)
     let top = std.f32.round(h) - tall
     d.area = if size == .Off { core.Rect {} } else { core.Rect.new(0.0f32, top, wide, tall) }
     d.row = core.Rect.new(0.0f32, top, wide, first)
     d.words_at = core.Rect.new(0.0f32, top + first, wide, words)
-    d.frame_at = core.Rect.new(0.0f32, top + first + words + tape, wide, frame)
+    d.below_at = core.Rect.new(0.0f32, top + first + words + tape, wide, below)
     d.covers = if size is .Bar | .Open { tall } else { 0.0f32 }
     if d.has_tape { d.tape.place(core.Rect.new(0.0f32, top + first + words, wide, tape), u) } else { d.tape.close() }
     size
@@ -214,6 +252,7 @@ pub fn Deck.tell_frame(mut d: Deck, move part: FramePart) { d.frame = move part;
 /// What a click there means, or none when nothing is there.
 pub fn Deck.press(d: Deck, x: f32, y: f32) -> Option<Action> {
     for h in d.hits { if inside(h.0, x, y) { return .Some(h.1) } }
+    if d.has_tape { if d.tape.on_cross(x, y, d.units) is .Some(i) { return .Some(.Unwatch(i)) } }
     if d.has_tape && d.tape.on_cost(x, y, d.units) { return .Some(.Frame) }
     if d.has_tape && d.tape.has_tick(x, y) { if d.tape.newest == 0u64 { return .None }; let tick = d.tape.tick_at(x) ?? return .None; return .Some(.Drag(tick)) }
     if !inside(d.mini_at, x, y) { return .None }

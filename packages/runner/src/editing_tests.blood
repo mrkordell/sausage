@@ -144,7 +144,7 @@ priv fn play_held(mut p: Play, builds: str, said: u64, window: sdl3.Session, vie
     let _ = s.go(mut p, [Command { cmd: "doc", path: "dev/doc-1.json", message: "r1" }], wide(1u64), window, view, world, mixer)?
 
     // What would let the game go on waits, and says so, whether by key or by command.
-    for key in ["F5", "F6", "F8", "F10"] { let _ = s.go(mut p, [cmd("key", key)], wide(1u64), window, view, world, mixer)?; assert p.tape.mode == .Off && !p.scrub.on && !p.panel.shown && p.editing.on && !p.editing.notice.is_empty() }
+    for key in ["F5", "F6", "F8", "F10"] { let _ = s.go(mut p, [cmd("key", key)], wide(1u64), window, view, world, mixer)?; assert p.tape.mode == .Off && !p.scrub.on && !p.deck.bar.with_state && p.editing.on && !p.editing.notice.is_empty() }
     for name in ["record", "play", "stop", "ask", "export"] { let out = s.go(mut p, [cmd(name, "x")], wide(1u64), window, view, world, mixer)?; assert out.contains("\"of\":\"${name}\"") && out.contains("edit.is_open") }
     assert s.go(mut p, [cmd("dvr", "pause")], wide(1u64), window, view, world, mixer)?.contains("edit.is_open") && s.go(mut p, [cmd("dvr", "")], wide(1u64), window, view, world, mixer)?.contains("\"event\":\"dvr\"")
     let answered = s.go(mut p, [Command { cmd: "request", request: "q", message: "{\"set\":1}", step: 2u64 }], wide(1u64), window, view, world, mixer)?

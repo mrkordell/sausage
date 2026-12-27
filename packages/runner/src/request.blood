@@ -17,8 +17,8 @@ pub fn Play.request(mut p: Play, c: Command) -> Replying needs { Raw, host.Raw, 
         std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
         d => .Err(d),
     }
-    // An open state panel shows what the request did in the very next frame, also when the game is held.
-    p.panel.due = 0u64
+    // The state in the deck, when it is open, shows what the request did in the very next frame, also when the game is held.
+    p.state.due = 0u64
     let head = ",\"request\":${std.json.encode(c.request)},\"edited\":${edited},\"undone\":${undone}"
     match done {
         .Ok(text) => Replying { id: c.request.clone(), fields: "${head},\"ok\":true,\"reply\":${text}", picture: c.path.clone() },

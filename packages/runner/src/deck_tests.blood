@@ -83,10 +83,17 @@ test "the deck begins as it was left, and a word on the command line goes first"
         // With the tape, and what a frame is made of.
         again.toggle_tape(deck.Facts {})
         again.bar.with_frame = true
+        for path in ["ball.speed", "players[0].boost"] { again.bar.tape.watch(path) }
         again.keep()
         let third = DeckPart {}
         third.begin("", false, "dev")?
         assert third.bar.size == .Open && third.bar.with_frame && third.frees == false && again.frees
+        assert [w.path.clone() for w in third.bar.tape.watched] == ["ball.speed", "players[0].boost"].to_vec()
+        // The state takes the place of what the frame is made of.
+        third.toggle_state(deck.Facts {})
+        let fourth = DeckPart {}
+        fourth.begin("", false, "dev")?
+        assert third.frees && fourth.bar.with_state && !fourth.bar.with_frame && fourth.bar.tape.watched.len() == 2u64
         let asked = DeckPart {}
         asked.begin("off", false, "dev")?
         assert asked.bar.size == .Off

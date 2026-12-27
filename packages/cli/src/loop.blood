@@ -403,7 +403,7 @@ pub fn Dev.on_request(mut d: Dev, r: Request) -> str needs { std.sys.Fs } {
         "request" => { command = d.request_command(r) },
         // Not at once: it is to show the newest files. See edit_look.blood.
         "edit" => { d.looks.push(HeldLook { id: r.id.clone(), message: r.message.clone(), scene: r.scene.clone(), picture: r.look }); return "" },
-        "key" => { command = "{\"cmd\":\"key\",\"message\":${std.json.encode(r.message)}}\n"; now = success("{}") },
+        "key" | "watch" => { command = "{\"cmd\":\"${r.cmd}\",\"message\":${std.json.encode(r.message)}}\n"; now = success("{}") },
         "pad" => { command = "{\"cmd\":\"pad\",\"message\":${std.json.encode(r.message)},\"id\":${r.pad},\"family\":${std.json.encode(r.family)},\"buttons\":${std.json.encode(r.buttons)},\"request\":${std.json.encode(r.id)}}\n" },
         "host" => { command = "{\"cmd\":\"host\",\"message\":${std.json.encode(r.message)},\"request\":${std.json.encode(r.id)}}\n" },
         "state" => { command = "{\"cmd\":\"state\",\"message\":${std.json.encode(r.message)}${tick_field("from", r.from)}${tick_field("to", r.to)}${tick_field("last", r.last)},\"path\":${std.json.encode(join_path(d.dir, "${ANSWERS}/${r.id}"))},\"request\":${std.json.encode(r.id)}}\n" },

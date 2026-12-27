@@ -23,7 +23,11 @@ priv fn is_choice_of(c: [Chosen], tick: u64) -> bool {
 @derive(std.Json)
 priv struct PanelSeen { shown: bool = false, tick: u64 = 0u64, bytes: u64 = 0u64, rows: u64 = 0u64, compared: Option<u64> = .None, changes: u64 = 0u64, looks: u64 = 0u64, look_us: u64 = 0u64, longest_us: u64 = 0u64, wait_ms: u64 = 0u64 }
 @derive(std.Json)
-priv struct Watched { tick: u64 = 0u64, state_panel: PanelSeen = PanelSeen {} }
+priv struct Watched { tick: u64 = 0u64, state_panel: PanelSeen = PanelSeen {}, deck: LanesSeen = LanesSeen {} }
+@derive(std.Json)
+priv struct LanesSeen { open: Vec<str> = [], watched: Vec<LaneSeen> = [] }
+@derive(std.Json)
+priv struct LaneSeen { path: str = "", dots: u64 = 0u64, tick: u64 = 0u64, value: str = "" }
 @derive(std.Json)
 priv struct Read { ok: bool = false, tick: u64 = 0u64, path: str = "", value: f64 = 0.0 }
 @derive(std.Json)
@@ -188,6 +192,11 @@ priv fn Proof.inspect_game(mut p: Proof, mut d: Dev) needs { std.sys.Fs, std.sys
     p.check("all that the panel does takes a twentieth of the time at most, drawing too", open_cost.panels <= 0.05, told)
     // In a window the rest has the wait for the screen in it.
     if p.headless { p.check("and what it draws holds up the rest of a frame by less than a twentieth", open_cost.rest_ms - shut_cost.rest_ms <= 50.0f32 / 60.0f32, told) }
+    // A watched value has a lane, with what there was before as far as the checkpoints have it.
+    request("proof-watch", "watch", "actors[17].pos.x")?
+    let lanes = panel_when({ w => w.deck.watched.len() == 1u64 && w.deck.watched[0].dots >= 12u64 })?.deck
+    p.check("a watched value has a lane, and the last of it is what that tick had", lanes.open == ["state"] && lanes.watched.len() == 1u64 && lanes.watched[0].dots >= 12u64
+        && (std.num.parse_f64(lanes.watched[0].value) ?? 0.0) == lanes.watched[0].tick.to_f64() * 4.5, std.json.encode(lanes))
     // The game stands still: what the last tick did.
     request("proof-key", "key", "F8")?
     let still = panel_when({ w => w.state_panel.compared == .Some(w.state_panel.tick - 1u64) })?
@@ -221,6 +230,7 @@ priv fn Proof.inspect_game(mut p: Proof, mut d: Dev) needs { std.sys.Fs, std.sys
     p.check("a loop ends where the recording did, with the panel open and its past being read", passes == [.Some(true), .Some(true), .Some(true)] && reads == 6u64, "${passes.len()} passes, ${reads} of 6 reads ${refused}")
     let _ = tool(["loop", "stop"])?
 
+    request("proof-watch", "watch", "actors[17].pos.x")?
     request("proof-key", "key", "F10")?
     let shut = panel_when({ w => !w.state_panel.shown })?.state_panel
     sleep_ms(400i64)

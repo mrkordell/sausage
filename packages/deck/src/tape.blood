@@ -73,6 +73,9 @@ pub struct Tape {
     pub whole: core.Rect = core.Rect {}
     /// All that happened in sight, in lanes.
     pub lanes: observe.TimelineView = observe.TimelineView {}
+    /// Values that somebody watches, and how many of them have a lane.
+    pub watched: Vec<Watch> = []
+    priv watch_rows: u64 = 0u64
     /// What a tick usually costs, in microseconds.
     pub usual: u32 = 0u32
     /// The most in sight.
@@ -223,7 +226,7 @@ pub fn Tape.close(mut t: Tape) { t.rows = 1u64; t.clock_rows = 1u64; t.has_event
 
 pub fn Tape.events_tall(t: Tape, u: Units) -> f32 { std.num.max(u.px(EVENTS_TALL), u.px(FLAGS_TALL) + (t.rows - 1u64).to_f32() * u.px(ROW_TALL)) }
 pub fn Tape.tall(t: Tape, u: Units) -> f32 {
-    u.px(RULER) + t.events_tall(u) + u.px(COST_TALL) + t.clock_rows.to_f32() * (u.px(CLOCK_TALL) + u.px(1.0f32)) + 2.0f32 * u.px(1.0f32) + u.px(BELOW)
+    u.px(RULER) + t.events_tall(u) + u.px(COST_TALL) + t.clock_rows.to_f32() * (u.px(CLOCK_TALL) + u.px(1.0f32)) + 2.0f32 * u.px(1.0f32) + u.px(BELOW) + lanes_tall(t, u)
 }
 /// Lays the lanes out in `r` and finds the ticks in sight: up to the newest, or moved so that the shown one is among them.
 pub fn Tape.place(mut t: Tape, r: core.Rect, u: Units) {
@@ -317,6 +320,7 @@ pub fn Tape.paint(mut t: Tape, mut pens: Pens, mut digits: Vec<u8>, pointer: Opt
         y += tall
     }
 
+    lanes(t, mut pens, mut digits, now, pointer, u, mut out)
     pens.let_go(mut out)
 
     // Where the mouse is, and then where the game is.

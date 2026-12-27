@@ -42,9 +42,8 @@ pub struct Editing {
     pub instance: u64 = 0u64
     /// The game before the editor's code ran, for when that traps.
     pub back: Option<Keyframe> = .None
-    /// The volume and the cursor that the game had, and whether its state panel was open.
+    /// The volume and the cursor that the game had, of before.
     pub gain: f32 = 1.0f32
-    pub panel: bool = false
     /// Those of `TAKEN` that the game's keys had when that was told last.
     pub keys_told: str = ""
     pub cursor: Option<sdl3.RawCursorMode> = .None
@@ -123,8 +122,6 @@ pub fn Play.switch_editing(mut p: Play, on: bool) needs { Raw, host.Raw, host.Ou
     // The file with the scene may be an old one by now.
     p.editing.doc = ""
     p.editing.doc_rev = ""
-    p.editing.panel = p.panel.shown
-    p.panel.shown = false
     p.scrub.replays = false
     if !p.scrub.on { p.editing.gain = p.hush_editing() }
 }
@@ -134,7 +131,6 @@ priv fn Play.close_editing(mut p: Play) needs { Raw, audio.Raw, sdl3.Raw, std.sy
     p.free_cursor()
     if p.editing.typing { sdl3.Raw.text_input(window_of(p), 0u32, []); p.editing.typing = false }
     p.unhush_editing()
-    p.panel.shown = p.editing.panel
     p.editing.hand = .None
     p.editing.typed = []
     p.editing.view = ""
@@ -178,7 +174,7 @@ pub fn Play.hold_back(mut p: Play, c: Command) needs { std.sys.Stdio } fails { s
 priv fn held_back(cmd: str) -> core.Diagnostic {
     core.Diagnostic { code: "edit.is_open", field: "cmd", message: "the editor is open, and the game stands still for it: '${cmd}' has to wait", expected: "a game that plays", actual: "the editor", fix: "press F4 in the game's window to leave the editor first" }
 }
-/// The function keys that are left. Those of recordings, the timeline and the state panel do nothing while the editor is open.
+/// The function keys that are left. Those of recordings, the timeline and the state do nothing while the editor is open.
 pub fn Play.hold_keys(mut p: Play, pressed: u32) -> u32 {
     if !p.editing.on || pressed & (F5 | F6 | F7 | F8 | F9 | F10) == 0u32 { return pressed }
     p.notice(["F5 to F10 are for a game that plays. F4 leaves the editor."])

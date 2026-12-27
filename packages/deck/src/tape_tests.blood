@@ -170,7 +170,7 @@ test "what a frame was made of stays in its place, and every channel has a switc
         assert d.has_frame && stays_in(l, d.area)
         for a in [Action.Channel(0u16), .Channel(5u16), .Channel(8u16), .Level, .Letters] {
             let r = [h.0 for h in d.hits if h.1 == a]
-            assert r.len() == 1u64 && d.press(r[0].x + 2.0f32, r[0].y + 2.0f32) == .Some(a) && r[0].x + r[0].w <= w * density && r[0].y >= d.frame_at.y
+            assert r.len() == 1u64 && d.press(r[0].x + 2.0f32, r[0].y + 2.0f32) == .Some(a) && r[0].x + r[0].w <= w * density && r[0].y >= d.below_at.y
         }
         // Nothing is lost by drawing it.
         assert d.frame.spans.len() == 8u64 && d.frame.switches.len() == 9u64
