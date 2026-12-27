@@ -98,6 +98,8 @@ export function packageRelease(root: string, out: string, dirty: boolean): Packe
   const built = mkdtempSync(join(tmpdir(), "sausage-package-"));
   try {
     const cli = join(built, program("sausage"));
+    // Nothing is fetched where that has happened before.
+    run(["blood", "pkg", "fetch"], { cwd: root });
     run(["blood", "build", "packages/cli", "--release", "-o", cli], { cwd: root });
     const same = ["package.lock", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md", ...tracked];
     const entries: Entry[] = [

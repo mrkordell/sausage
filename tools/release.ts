@@ -5,6 +5,7 @@
  *     bun tools/release.ts check            whether they agree, and whether this version is still free
  *     bun tools/release.ts bump 0.0.2       write a new version into all of them
  *     bun tools/release.ts package          the archive of this version for this system, in build/release or --out DIR
+ *                                           --container builds and verifies it in Debian 11, as for a real release on Linux
  *     bun tools/release.ts verify ARCHIVE   install it into an empty folder, and make, test, build and play games with it
  *
  * VERSION is the source. Right after the tag vX.Y.Z, main gets the next version, so that no checkout passes for a release.
@@ -13,6 +14,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { inContainer } from "./lib/container";
 import { packageRelease } from "./lib/package";
 import { ROOT, capture, fail } from "./lib/run";
 import { verifyRelease } from "./lib/verify";
@@ -22,6 +24,8 @@ const CLI = "packages/cli/src/version.blood";
 const WORKSPACE = "workspace.blood";
 const LOCK = "package.lock";
 const LICENSE = "packages/core/licenses/blood.txt";
+
+const DOCKERFILE = "tools/release/Dockerfile";
 
 const PLAIN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const ENGINE_LINE = /^(pub const ENGINE_VERSION: str = ")([^"]*)(")/m;
@@ -66,6 +70,9 @@ export function check(root: string): string[] {
     if (told !== blood) errors.push(`${LICENSE}: it is of Blood ${told ?? "(no version)"}, not ${blood}. Write it again (docs/ARCHITECTURE.md, 3.1)`);
   }
 
+  const image = read(DOCKERFILE).match(/^ARG BLOOD=(.*)$/m)?.[1];
+  if (blood && image !== undefined && image !== blood) errors.push(`${DOCKERFILE}: it has Blood ${image}, not ${blood}. Change the version and its SHA-256`);
+
   const tagged = capture(["git", "rev-parse", "--verify", "--quiet", `refs/tags/v${version}^{commit}`], root);
   if (tagged && tagged !== capture(["git", "rev-parse", "HEAD"], root)) errors.push(`${VERSION}: v${version} is released already, from ${tagged.slice(0, 12)}. Run \`bun tools/release.ts bump\` with the next version`);
   return errors;
@@ -92,7 +99,7 @@ export function bump(root: string, version: string): string[] {
 }
 
 const USAGE = `usage: bun tools/release.ts check | bump X.Y.Z
-       bun tools/release.ts package [--out DIR] [--dirty]
+       bun tools/release.ts package [--out DIR] [--dirty] [--container]
        bun tools/release.ts verify ARCHIVE [--any-glibc] [--keep]`;
 
 function versions(): void {
@@ -124,9 +131,11 @@ async function main(verb: string | undefined, args: string[]): Promise<void> {
       return main("check", []);
     }
     case "package": {
-      const { values } = wordsOf(args, { out: { type: "string" }, dirty: { type: "boolean" } }, 0);
+      const { values } = wordsOf(args, { out: { type: "string" }, dirty: { type: "boolean" }, container: { type: "boolean" } }, 0);
       versions();
-      const made = packageRelease(ROOT, resolve(String(values.out ?? join(ROOT, "build/release"))), values.dirty === true);
+      const out = resolve(String(values.out ?? join(ROOT, "build/release")));
+      if (values.container) return inContainer(ROOT, out);
+      const made = packageRelease(ROOT, out, values.dirty === true);
       return console.log(`${made.path}\n${made.files} files, ${(made.size / 1e6).toFixed(1)} MB, sha256 ${made.sha256}`);
     }
     case "verify": {
