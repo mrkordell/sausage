@@ -1,13 +1,14 @@
 # ADR 0108: Present Vulkan frames from a private screen texture
 
 - **Date:** 2026-12-26
-- **Status:** Proposed
+- **Status:** Accepted
+- **Accepted:** 2026-12-26, by the user
 - **Built:** yes
 - **Builds on:** [ADR 0007](0007-gpu-and-render-as-built.md), [ADR 0029](0029-window-and-cursor.md)
 
-## Open questions
+## Answered on 2026-12-26
 
-1. Should every Vulkan window pay for one texture and one transfer per frame? I recommend yes. The failure is visible only on the display and there is no reliable way to detect an affected driver or compositor.
+1. Should every Vulkan window pay for one texture and one transfer per frame? Yes. The failure is visible only on the display and there is no reliable way to detect an affected driver or compositor.
 
 ## Context
 
