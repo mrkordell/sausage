@@ -13,7 +13,8 @@ priv const VIEW_PAUSE: f32 = 0.25f32
 priv const UNDO_LAST: [str; 5] = ["edit", "undo", "--tx", "last", "--json"]
 
 /// The runner's keys by where they are, and what each does.
-priv const TAKEN: [(u16, str, str); 7] = [
+priv const TAKEN: [(u16, str, str); 8] = [
+    (58u16, "F1", "collapses the deck"),
     (61u16, "F4", "opens the game's editor"), (62u16, "F5", "records and repeats"), (63u16, "F6", "answers `sausage ask`"), (64u16, "F7", "answers `sausage ask`"), (65u16, "F8", "shows the timeline"), (66u16, "F9", "shows what the game costs"),
     (67u16, "F10", "shows the state"),
 ]
@@ -199,7 +200,7 @@ pub fn Play.warn_of_keys(mut p: Play, mut out: Vec<core.Diagnostic>) needs { sdl
     p.editing.keys_told = all.clone()
     if names.is_empty() { return }
     out.push(core.Diagnostic {
-        code: "dev.key_taken", severity: "warning", field: "bind_keys", message: "the game has buttons on keys that `sausage dev` takes too, and there each press does both: ${std.text.join(does, ", ")}", expected: "keys other than F4 to F10", actual: all,
+        code: "dev.key_taken", severity: "warning", field: "bind_keys", message: "the game has buttons on keys that `sausage dev` takes too, and there each press does both: ${std.text.join(does, ", ")}", expected: "keys other than F1 and F4 to F10", actual: all,
         fix: "give those buttons other keys, or leave it so: the game that ships has these keys for itself",
     })
 }
@@ -269,7 +270,6 @@ pub fn Play.edit_frame(mut p: Play, input: platform.InputFrame, dt: f32, density
                 let _ = p.enter(.Back(key))?
                 // The checkpoint is of a game that was silent already.
                 p.unhush_editing()
-                p.mark()
             }
         },
     }

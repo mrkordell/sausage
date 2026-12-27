@@ -98,5 +98,11 @@ pub fn set_title(ctx: u64, title: [u8]) { provide { sdl3.Raw } { sdl3.Raw.set_ti
 pub fn set_icon(ctx: u64, rgba: [u8], width: u32, height: u32) -> u32 { provide { sdl3.Raw } { sdl3.Raw.set_icon(handles(ctx).window, rgba, width, height) } }
 
 /// The machine as it is now, or the preset of `sausage host`: also while a moment repeats, so that a loop shows each in turn.
+/// The deck covers some of the lower edge, which is one more reason to stay away from it (ADR 0107).
 @export("sausage_runner_host_facts")
-pub fn host_facts(ctx: u64, mut out: [platform.HostFacts]) { provide { sdl3.Raw } { if !out.is_empty() { out[0] = sdl3.host_facts_of(handles(ctx).window) } } }
+pub fn host_facts(ctx: u64, mut out: [platform.HostFacts]) {
+    if out.is_empty() { return }
+    let covered = std.hot.with_box<Kept, f32>(ctx) { k => k.covered }
+    provide { sdl3.Raw } { out[0] = sdl3.host_facts_of(handles(ctx).window) }
+    out[0].safe_insets.bottom = std.num.max(out[0].safe_insets.bottom, covered)
+}

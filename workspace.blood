@@ -70,6 +70,7 @@ Workspace {
         "packages/scene",
         "packages/scene_physics",
         "packages/edit",
+        "packages/deck",
     ]
     toolchain: "0.0.24"
 }

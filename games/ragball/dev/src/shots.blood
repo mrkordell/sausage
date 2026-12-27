@@ -30,7 +30,7 @@ priv fn shoot(folder: str, art: bool, cooked: str) needs { sdl3.Raw, jolt.Raw, s
         defer view.close()
         provide {
             render.Live(view.handle), jolt.Live(world.handle), assets.Live(files.handle), sdl3.AssetLoader(loader.handle), platform.AudioProbe(ears), platform.HapticsNull, platform.TelemetryNoop,
-            platform.WindowProbe(window), platform.NullOptionStore, platform.NullSaveStore,
+            platform.WindowProbe(window), platform.StaticHost(platform.HostFacts {}), platform.NullOptionStore, platform.NullSaveStore,
         } {
             for venue in 0u32..sim.VENUES.len().to_u32() {
                 let key = sim.VENUES[venue.to_u64()].key

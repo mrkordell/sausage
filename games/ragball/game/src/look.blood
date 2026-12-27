@@ -52,10 +52,11 @@ priv fn seen(s: sim.GameState, show: Show, c: platform.Camera) -> look.Look {
 }
 
 /// Runs once for each frame on the screen. `view` is the window, in pixels.
-pub fn draw(s: sim.GameState, mut show: Show, view: core.Rect) needs { platform.Render } { draw_with(s, mut show, view, [], "") }
+pub fn draw(s: sim.GameState, mut show: Show, view: core.Rect) needs { platform.Render, platform.Host } { draw_with(s, mut show, view, [], "") }
 
 /// With `over`, such as a menu, on top of it all, and `title` above it. The words of the game then make room for them.
-pub fn draw_with(s: sim.GameState, mut show: Show, view: core.Rect, over: [platform.UiQuad], title: str) needs { platform.Render } {
+pub fn draw_with(s: sim.GameState, mut show: Show, view: core.Rect, over: [platform.UiQuad], title: str) needs { platform.Render, platform.Host } {
+    show.safe = platform.Host.facts().safe_insets
     draw_scene(s, mut show, view, s.eyes.sample(1.0f32), [], over, title, false)
 }
 
@@ -75,7 +76,7 @@ pub fn draw_scene(s: sim.GameState, mut show: Show, view: core.Rect, camera: pla
     if s.phase != .Goal { meshes.push(blob(s.things.ball, s.things.ball_skin, s.ball_at, sim.BALL_RADIUS, WHITE, 0.0f32)) }
     let eye = core.V3.new(camera.eye_x, camera.eye_y, camera.eye_z)
     show.stage.vfx.emit(eye, mut show.batch)
-    if editing { show.words.quads.clear() } else { show.words.draw(s, view, camera, hint(s), title) }
+    if editing { show.words.quads.clear() } else { show.words.draw(s, view, show.safe, camera, hint(s), title) }
     let quads = if !editing && title.is_empty() { hud(s, show, view, camera) } else { [] }
     for q in over { quads.push(q) }
     let b = show.batch

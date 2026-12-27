@@ -87,6 +87,11 @@ pub fn add_overlay(handle: u64, quads: [platform.UiQuad], glyphs: [platform.Glyp
     std.hot.with_box_mut<Renderer, ()>(handle) { mut r => r.overlay.add(quads, glyphs) }
 }
 
+/// The same for an ordered list, which may turn, slant and clip what it draws. It lies over all layers of `add_overlay`.
+pub fn add_overlay_list(handle: u64, cmds: [platform.UiCmd], quads: [platform.UiQuad2], verts: [platform.UiVert2], indices: [u32], glyphs: [platform.GlyphQuad]) {
+    std.hot.with_box_mut<Renderer, ()>(handle) { mut r => r.overlay.add_list(cmds, quads, verts, indices, glyphs) }
+}
+
 /// Shows another PNG under the id of a loaded one, wherever it is used, and frees the old one. On failure the old one
 /// stays, and `last_error` says why.
 pub fn Session.replace_png(s: Session, id: platform.TextureId, png: [u8], srgb: bool, mipmaps: bool) -> bool needs { platform.Gpu } {

@@ -49,6 +49,8 @@ pub struct Show {
     pub stage: fx.Stage = fx.Stage.new(7u64)
     pub player: fx.Player = fx.Player.new()
     pub comfort: Comfort = Comfort {}
+    /// How much of each edge of the picture something else covers: a television's frame, or the bar of `sausage dev`.
+    pub safe: platform.SafeInsets = platform.SafeInsets {}
     /// What was wrong with a file, in the order it was found.
     pub problems: Vec<core.Diagnostic> = []
     pub effects: Vec<fx.EffectId> = []

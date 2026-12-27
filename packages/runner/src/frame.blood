@@ -70,7 +70,7 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
                 // The same seconds again from their start, for the new code to show what it changed.
                 if report.ok && p.tape.mode == .Looping { wanted = .Some(.Looping) }
             },
-            "error" => { p.stale_code = true; p.mark() },
+            "error" => { p.stale_code = true },
             "assets" => {
                 p.deliver()?
                 let swap = swap_assets(ctx, view, mixer, assets)
@@ -80,7 +80,6 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
                 let (forgotten, was): (Option<core.Diagnostic>, TapeMode) = (.None, p.tape.mode)
                 let trap = try { forgotten = p.follow_packs()?; if swap.on_reload { p.start_again()? }; Option<core.Diagnostic>.None } catch { d => .Some(d) }
                 settle(ctx)
-                p.mark()
                 p.edit_stopped_it(trap)
                 p.save(window, view, world, mixer)?
                 emit("assets", ",\"swap\":${std.json.encode(swap)}")?
@@ -138,12 +137,12 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
             "look" => {
                 try {
                     let marked = c.message == "fights"
-                    let found = picture(ctx, c.path, 16384u32, marked)?
+                    let found = picture(ctx, c.path, 16384u32, marked, c.message == "window")?
                     p.tell_fights(found)
-                    emit(if marked { "fights" } else { "looked" }, ",\"pictures\":${std.json.encode(c.path)}${fights_field(found)}")?
+                    emit(if c.message is "fights" | "window" { c.message } else { "looked" }, ",\"pictures\":${std.json.encode(c.path)},\"covered\":${std.hot.with_box<Kept, f32>(ctx) { k => k.covered }}${fights_field(found)}")?
                 } catch {
                     std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
-                    d => emit_refusal(if c.message == "fights" { "fights" } else { "look" }, d)?,
+                    d => emit_refusal(if c.message is "fights" | "window" { c.message } else { "look" }, d)?,
                 }
             },
             "audio" => {
@@ -152,7 +151,7 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
             },
             // The last of this frame's commands: it waits for what the others change.
             "request" => { asked = .Some(c.clone()) },
-            "key" => { pressed |= match c.message { "F4" => F4, "F5" => F5, "F6" => F6, "F7" => F7, "F8" => F8, "F9" => F9, "F10" => F10, _ => 0u32 } },
+            "key" => { pressed |= match c.message { "F1" => F1, "F4" => F4, "F5" => F5, "F6" => F6, "F7" => F7, "F8" => F8, "F9" => F9, "F10" => F10, _ => 0u32 } },
             // A picture through the game's own editor, once this frame is drawn.
             "edit" => p.looks.push(c.clone()),
             // Opens or closes the game's editor in the window, or changes that, as F4 does.
@@ -227,7 +226,11 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
     pressed = p.hold_keys(pressed)
     let key = p.ask.key(pressed, mut polled)
     // The function keys are the runner's. A tick has to see the others, but only one.
+    p.deck.no_pointer = window.window_state().effective_cursor == .LockedRelative
     let mouse = p.take_mouse(mut polled, window.unclicked_seat())
+    if pressed & F1 != 0u32 { p.deck.fold() }
+    pressed |= p.press_deck(mouse)?
+    p.deck.pass(x.dt)
     p.panel.take_keys(mut polled)
     // What was pressed for the game is not for the editor, nor the other way about.
     let for_editor = if was_editing { polled.without_keys(platform.KEY_F1, platform.KEY_F12) } else { polled.after_tick() }
@@ -312,8 +315,8 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
                 } }
                 if lost is .Some(w) { emit_diagnostic("diagnostic", w)? }
             }
+            if p.game.is_halted() && !was_halted { p.deck.wrong = d.message.clone() }
             p.show(f.input, window.window_state().content_scale)
-            p.mark()
             p.save(window, view, world, mixer)?
             let more = if crash.is_empty() { "" } else { ",\"crash\":${std.json.encode(crash)}" }
             if p.game.is_halted() && p.tape.mode == .Looping {
@@ -344,7 +347,7 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
     p.take_looks()?
     p.look_for_fights()
     // While the mouse turns the editor's camera, the window keeps it.
-    let hold = !p.turns_with_mouse() && (p.editing.on || p.ask.is_open() || p.game.is_halted() || p.scrub.on || p.hud.mode == .Expanded || p.panel.shown)
+    let hold = !p.turns_with_mouse() && (p.editing.on || p.ask.is_open() || p.game.is_halted() || p.scrub.on || p.hud.mode == .Expanded || p.panel.shown || p.deck.bar.pointer is .Some(_))
     if hold != f.held { window.hold_cursor(hold); f.held = hold }
     p.report_refusals(view, world, mixer)?
     ran

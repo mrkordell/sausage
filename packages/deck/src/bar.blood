@@ -1,0 +1,143 @@
+/// The bar: what the game is doing in a word and in the colour of the slashes, and buttons for what the keys do.
+///
+/// `Deck.draw` lays it out for one frame and remembers where the buttons are. `Deck.press` says what a click there means. The
+/// runner does it, by the same way that the key goes.
+namespace deck
+
+/// Heights at an ordinary density, and how much of the picture stays free whatever the deck would like.
+pub const LINE_TALL: f32 = 6.0f32
+pub const BAR_TALL: f32 = 32.0f32
+pub const LEAVES_FREE: f32 = 240.0f32
+
+@derive(Copy, Eq, std.Json)
+pub enum Size { Off, Line, Bar }
+
+/// "off", "line" or "bar". There is nothing to open under the bar yet, so "open" is the bar.
+pub fn read_size(given: str) -> Size fails { core.Diagnostic } {
+    match given.trim().ascii_lower_str() {
+        "off" | "none" => .Off,
+        "line" | "collapsed" => .Line,
+        "bar" | "open" => .Bar,
+        word => fail core.Diagnostic {
+            code: "deck.bad_size", field: "deck", message: "the deck has no such size", expected: "line, bar, open or off", actual: given.clone(),
+            did_you_mean: core.suggest_closest(word, ["line", "bar", "open", "off"]) ?? "", fix: "write bar, or line to begin with it collapsed",
+        },
+    }
+}
+pub fn Size.name(s: Size) -> str { match s { .Off => "off", .Line => "line", .Bar => "bar" } }
+
+/// The size that a window `h` pixels high has room for.
+pub fn Size.within(s: Size, h: f32, u: Units) -> Size {
+    if !(h > u.px(60.0f32)) { return .Off }
+    if s == .Bar && h < u.px(LEAVES_FREE + BAR_TALL) { .Line } else { s }
+}
+pub fn Size.tall(s: Size, u: Units) -> f32 { match s { .Off => 0.0f32, .Line => u.px(LINE_TALL), .Bar => u.px(BAR_TALL) } }
+/// What a game is told to keep clear of. The collapsed line is too small to move anything for.
+pub fn Size.covers(s: Size, u: Units) -> f32 { if s == .Bar { s.tall(u) } else { 0.0f32 } }
+
+/// What the bar is about, for one frame.
+@derive(Copy)
+pub struct Facts {
+    pub crashed: bool = false
+    /// The newest code or files were refused, and those before go on.
+    pub refused: bool = false
+    pub editing: bool = false
+    pub held: bool = false
+    pub looping: bool = false
+    pub recording: bool = false
+    /// An agent waits for somebody to show it something, and has F5 to F7 for that.
+    pub asked: bool = false
+    /// Whether there are ticks to go back to.
+    pub has_past: bool = false
+    pub perf_shown: bool = false
+    pub state_shown: bool = false
+    /// Of the recording: where in it the game is, and how long it is.
+    pub tape_at: u64 = 0u64
+    pub tape_ticks: u64 = 0u64
+    /// The tick that is shown, and the newest.
+    pub tick: u64 = 0u64
+    pub newest: u64 = 0u64
+    pub fps: f32 = 0.0f32
+    /// A clock for what moves.
+    pub seconds: f32 = 0.0f32
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum State { Playing, Recording, Held, Looping, Editing, BuildFailed, Crashed }
+
+/// The first that holds.
+pub fn Facts.state(f: Facts) -> State {
+    if f.crashed { .Crashed } else if f.refused { .BuildFailed } else if f.editing { .Editing } else if f.held { .Held } else if f.looping { .Looping } else if f.recording { .Recording } else { .Playing }
+}
+pub fn State.word(s: State) -> str {
+    match s { .Playing => "Playing", .Recording => "Recording", .Held => "Held", .Looping => "Looping", .Editing => "Editing", .BuildFailed => "Build failed", .Crashed => "Crashed" }
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum Slashes { Grey, Yellow, Blue, Red }
+/// An agent that asks never hides what the game is doing.
+pub fn Facts.slashes(f: Facts) -> Slashes {
+    match f.state() { .Crashed | .BuildFailed => .Red, .Held | .Looping => .Yellow, .Editing | .Recording => .Grey, .Playing => if f.asked { .Blue } else { .Grey } }
+}
+pub fn Slashes.color(s: Slashes) -> core.Color { match s { .Grey => CONCRETE, .Yellow => YELLOW, .Blue => BLUE, .Red => RED } }
+
+/// What a click asks for.
+@derive(Copy, Eq)
+pub enum Action {
+    Collapse
+    Hold
+    Editor
+    /// One tick, to the older or the newer.
+    Back
+    Forward
+    Record
+    Save
+    Perf
+    State
+    /// To that tick, and hold there.
+    Seek(u64)
+}
+
+/// Where the bar was drawn last, and what it is told of between frames.
+pub struct Deck {
+    pub size: Size = .Off
+    /// All of it, in pixels.
+    pub area: core.Rect = core.Rect {}
+    /// Where the pointer is, when it is the deck's.
+    pub pointer: Option<(f32, f32)> = .None
+    pub mini: Mini = Mini {}
+    pub pens: Pens = Pens {}
+    priv hits: Vec<(core.Rect, Action)> = []
+    priv mini_at: core.Rect = core.Rect {}
+    /// Numbers are written here, so that a frame in which only they change takes no memory.
+    priv digits: Vec<u8> = []
+}
+
+pub fn Deck.new() -> Deck { Deck {} }
+
+priv fn inside(r: core.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+pub fn Deck.has(d: Deck, x: f32, y: f32) -> bool { inside(d.area, x, y) }
+
+/// What a click there means, or none when nothing is there.
+pub fn Deck.press(d: Deck, x: f32, y: f32) -> Option<Action> {
+    for h in d.hits { if inside(h.0, x, y) { return .Some(h.1) } }
+    if !inside(d.mini_at, x, y) { return .None }
+    let tick = d.mini.tick_at((x - d.mini_at.x) / d.mini_at.w) ?? return .None
+    .Some(.Seek(tick))
+}
+
+/// What is left out in a narrow window, one after the other.
+priv const NO_KEYS: u32 = 1u32
+priv const NO_MINI: u32 = 2u32
+priv const NO_NUMBERS: u32 = 3u32
+priv const NO_TOOLS: u32 = 4u32
+
+priv const PAD: f32 = 11.0f32
+priv const GAP: f32 = 7.0f32
+priv const LABEL_PX: f32 = 14.0f32
+priv const WORD_PX: f32 = 15.0f32
+priv const KEY_PX: f32 = 12.0f32
+priv const CODE_PX: f32 = 12.5f32
+priv const MINI_WIDE: f32 = 176.0f32
+/// Room that a message has before anything else gives way.
+priv const MESSAGE: f32 = 220.0f32
