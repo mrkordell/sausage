@@ -103,9 +103,14 @@ Lessons from the early prototypes (Blood `0.0.19`) that govern Sausage's design:
 To raise it, keep the old version number for `--from`. If the installed Blood is the target version, `BLOOD_TOOLCHAIN=local` lets it run in a workspace that still pins the old one.
 
 1. In the root, run `blood toolchain install X.Y.Z`, `blood toolchain use X.Y.Z` and `blood pkg update`, as `package.lock` pins Blood's own packages to the same version. Preview the bundled migrations with `blood rewrite --to X.Y.Z --from OLD`. Review the diff and repeat with `--apply --allow-dirty`. Then run `blood check` and `blood build packages/cli -o build/sausage`.
+   `bun tools/release.ts bump X.Y.Z`, with the version that `VERSION` has already, then writes the new pin into the CLI.
 2. In `games/ragball`, `examples/fireflies`, `examples/sandbox_nav` and `examples/sandbox_scene`, run `blood toolchain use X.Y.Z`, `../../build/sausage sync` and `blood pkg update`. Repeat both rewrite commands with one `--in DIR` per game source directory to exclude generated files under `.sausage`. In `examples/dev_proof/fixture` only change the pin. Check its migrations in a synced copy.
 3. Write `packages/core/licenses/blood.txt` again, out of the licences in `~/.blood/toolchains/vX.Y.Z`.
 4. Run all of the checks in [AGENTS.md](../AGENTS.md). The tests of `packages/cli` name a game or a licence that was forgotten.
+
+### 3.2 The version of the engine
+
+`VERSION` holds it, as three numbers. `bun tools/release.ts bump X.Y.Z` writes it there, into each `packages/*/package.blood` and into `packages/cli/src/version.blood`, and `bun tools/release.ts check` says where they differ. Right after the tag `vX.Y.Z`, `main` gets the next version, as the check refuses one that is released from another commit. `sausage --version` tells it, with `-dev` for a program built in a checkout ([ADR 0104](decisions/0104-releases-versioning-and-installation.md)).
 
 ---
 
