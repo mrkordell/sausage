@@ -1,16 +1,21 @@
 #!/usr/bin/env bun
 /**
- * Keep the version of the engine the same in all files that name it.
+ * The releases of the engine: keep its version the same in all files that name it, and pack it.
  *
  *     bun tools/release.ts check            whether they agree, and whether this version is still free
  *     bun tools/release.ts bump 0.0.2       write a new version into all of them
+ *     bun tools/release.ts package          the archive of this version for this system, in build/release or --out DIR
+ *     bun tools/release.ts verify ARCHIVE   install it into an empty folder, and make, test, build and play games with it
  *
  * VERSION is the source. Right after the tag vX.Y.Z, main gets the next version, so that no checkout passes for a release.
  * See docs/decisions/0104-releases-versioning-and-installation.md.
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { packageRelease } from "./lib/package";
 import { ROOT, capture, fail } from "./lib/run";
+import { verifyRelease } from "./lib/verify";
 
 const VERSION = "VERSION";
 const CLI = "packages/cli/src/version.blood";
@@ -86,20 +91,56 @@ export function bump(root: string, version: string): string[] {
   return changed.map(([path]) => path);
 }
 
-if (import.meta.main) {
-  const [verb, given, ...more] = process.argv.slice(2);
-  const usage = "usage: bun tools/release.ts check | bump X.Y.Z";
-  if (more.length || !(verb === "check" && !given) && !(verb === "bump" && given)) fail(usage, 2);
-  if (verb === "bump") {
-    try {
-      const changed = bump(ROOT, given.replace(/^v/, ""));
-      console.log(`${changed.length} files changed`);
-    } catch (e) {
-      fail(`error: ${(e as Error).message}`, 2);
-    }
-  }
+const USAGE = `usage: bun tools/release.ts check | bump X.Y.Z
+       bun tools/release.ts package [--out DIR] [--dirty]
+       bun tools/release.ts verify ARCHIVE [--any-glibc] [--keep]`;
+
+function versions(): void {
   const errors = check(ROOT);
   for (const e of errors) console.error(`error: ${e}`);
   if (errors.length) fail(`${errors.length} error${errors.length > 1 ? "s" : ""} in the versions`);
-  console.log(`all files say ${readFileSync(join(ROOT, VERSION), "utf8").trim()}`);
+}
+
+/** The words after the verb. Exits when there are others than `allowed`, or more than `most` without a name. */
+function wordsOf(args: string[], allowed: Record<string, { type: "string" | "boolean" }>, most: number) {
+  try {
+    const { values, positionals } = parseArgs({ args, options: allowed, allowPositionals: true });
+    if (positionals.length === most) return { values: values as Record<string, string | boolean | undefined>, given: positionals };
+  } catch (e) {
+    console.error(`error: ${(e as Error).message}`);
+  }
+  return fail(USAGE, 2);
+}
+
+async function main(verb: string | undefined, args: string[]): Promise<void> {
+  switch (verb) {
+    case "check":
+      wordsOf(args, {}, 0);
+      versions();
+      return console.log(`all files say ${readFileSync(join(ROOT, VERSION), "utf8").trim()}`);
+    case "bump": {
+      const { given } = wordsOf(args, {}, 1);
+      console.log(`${bump(ROOT, given[0].replace(/^v/, "")).length} files changed`);
+      return main("check", []);
+    }
+    case "package": {
+      const { values } = wordsOf(args, { out: { type: "string" }, dirty: { type: "boolean" } }, 0);
+      versions();
+      const made = packageRelease(ROOT, resolve(String(values.out ?? join(ROOT, "build/release"))), values.dirty === true);
+      return console.log(`${made.path}\n${made.files} files, ${(made.size / 1e6).toFixed(1)} MB, sha256 ${made.sha256}`);
+    }
+    case "verify": {
+      const { values, given } = wordsOf(args, { "any-glibc": { type: "boolean" }, keep: { type: "boolean" } }, 1);
+      const failed = await verifyRelease(resolve(given[0]), { anyGlibc: values["any-glibc"] === true, keep: values.keep === true });
+      if (failed.length) fail(`${failed.length} of the checks failed`);
+      return console.log("the archive is good");
+    }
+    default:
+      fail(USAGE, 2);
+  }
+}
+
+if (import.meta.main) {
+  const [verb, ...args] = process.argv.slice(2);
+  await main(verb, args).catch((e) => fail(`error: ${(e as Error).message}`, 2));
 }
