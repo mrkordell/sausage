@@ -136,7 +136,7 @@ pub enum VerbClass {
 /// What this program has to know of a command line to hand it over. It is the only part that it reads of one that may be for
 /// a later release.
 @derive(Eq)
-pub struct Glance { pub kind: VerbClass = .Loose, pub engine: str = "", pub json: bool = false, pub dir: str = "", pub stop: bool = false }
+pub struct Glance { pub kind: VerbClass = .Loose, pub engine: str = "", pub json: bool = false, pub dir: str = "", pub stop: bool = false, pub offline: bool = false }
 
 pub fn glance(args: [str]) -> Glance {
     let g = Glance {}
@@ -147,7 +147,7 @@ pub fn glance(args: [str]) -> Glance {
         let a = args[i]
         // What follows is for the game, or for its own tool.
         if a == "--" || words.len() == 2 && words[0] == "x" { break }
-        if a == "--json" { g.json = true } else if (a is "--engine" | "-k") && i + 1u64 < args.len() { i += 1u64; if a == "--engine" { g.engine = args[i].clone() } } else if is_help(a) { help = true } else if a == "--stop" { stop = true } else if is_version(a) && words.is_empty() { words.push(a.clone()) } else if !a.starts_with("-") { words.push(a.clone()) }
+        if a == "--json" { g.json = true } else if a == "--offline" { g.offline = true } else if (a is "--engine" | "-k") && i + 1u64 < args.len() { i += 1u64; if a == "--engine" { g.engine = args[i].clone() } } else if is_help(a) { help = true } else if a == "--stop" { stop = true } else if is_version(a) && words.is_empty() { words.push(a.clone()) } else if !a.starts_with("-") { words.push(a.clone()) }
         i += 1u64
     }
     let verb = if words.is_empty() { "help" } else { words[0].clone() }
@@ -170,7 +170,21 @@ pub fn glance(args: [str]) -> Glance {
 
 /// What comes of a command line: `exe` is to run it, or this program itself where that is empty.
 @derive(Eq)
-pub struct Route { pub exe: str = "", pub note: str = "" }
+pub struct Route {
+    pub exe: str = ""
+    pub note: str = ""
+    /// The version that is to run it and is not installed, and the file that asks for it, or "" where that is SAUSAGE_TOOLCHAIN.
+    pub missing: str = ""
+    pub file: str = ""
+}
+
+/// What to say of a release that is not there. `may_auto`: it could have been installed without a question.
+pub fn not_installed(r: Route, at: Place, may_auto: bool) -> core.Diagnostic {
+    core.Diagnostic {
+        code: NOT_INSTALLED, path: r.file.clone(), field: if r.file.is_empty() { "SAUSAGE_TOOLCHAIN" } else { "engine.version" }, message: "Sausage ${r.missing} is not installed", expected: at.toolchain(r.missing), actual: "this is sausage ${ENGINE_VERSION}",
+        fix: "run `sausage toolchain install ${r.missing}`${if may_auto { ", or set SAUSAGE_TOOLCHAIN_AUTO=1" } else { "" }}",
+    }
+}
 
 pub fn route(g: Glance, pin: Option<EnginePin>, w: Wish, at: Place) -> Route needs { std.sys.Fs } fails { core.Diagnostic } {
     if g.kind == .Own || !w.engine.is_empty() || !w.home.is_empty() || w.toolchain == "local" { return Route {} }
@@ -194,28 +208,31 @@ pub fn route(g: Glance, pin: Option<EnginePin>, w: Wish, at: Place) -> Route nee
     let exe = "${home}/${program_name("sausage")}"
     if file_exists("${home}/${RELEASE_MARK}") && file_exists(exe) { return if slashes(std.sys.Fs.resolve(exe) ?? exe) == at.exe { Route {} } else { Route { exe } } }
     if g.kind == .Loose { return Route { note: "sausage: this is of ${ENGINE_VERSION}, as ${version}, which ${if forced { "SAUSAGE_TOOLCHAIN" } else { file }} asks for, is not installed" } }
-    fail core.Diagnostic {
-        code: "toolchain.not_installed", path: file, field: if forced { "SAUSAGE_TOOLCHAIN" } else { "engine.version" }, message: "Sausage ${version} is not installed", expected: home, actual: "this is sausage ${ENGINE_VERSION}",
-        fix: "unpack that release there, or work with a checkout of the engine: path = \"../sausage\" under [engine]",
-    }
+    Route { missing: version, file }
 }
 
 /// Hands the command line over to the release that is to run it, and returns its exit code. None: this program goes on.
-pub fn hand_over(args: [str]) -> Option<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+pub fn hand_over(args: [str]) -> Option<u8> needs { Web, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Signals, std.sys.Stdio } {
     let g = glance(args)
     if g.kind == .Own { return .None }
     let at = own_place()
     let r = try {
         // `sync DIR` is about that folder alone, and not about one around it.
         let pin = if g.dir.is_empty() { peek_engine_pin(slashes(std.sys.Fs.resolve(".") ?? ".")) } else { let file = join_path(g.dir, "sausage.toml"); read_engine_pin(std.sys.Fs.read_text(file) ?? "", file) }
-        route(g, pin, read_wish(g.engine), at)?
+        let found = route(g, pin, read_wish(g.engine), at)?
+        if !found.missing.is_empty() {
+            bring_missing(at, found, g)?
+            found = route(g, pin, read_wish(g.engine), at)?
+            if !found.missing.is_empty() { fail not_installed(found, at, false) }
+        }
+        found
     } catch { d => { emit_diag(d, g.json); return .Some(3u8) } }
     if !r.note.is_empty() { std.sys.Stdio.eprintln(r.note) }
     if r.exe.is_empty() { return .None }
     let cmd = std.sys.command(r.exe)
     cmd.args = args.to_vec()
     .Some(try { run_tool(cmd)? } catch { d => {
-        emit_diag(core.Diagnostic { code: "toolchain.no_start", fix: "that release is damaged: unpack it again", ..d }, g.json)
+        emit_diag(core.Diagnostic { code: "toolchain.no_start", fix: mend_release(std.path.parent(r.exe) ?? ""), ..d }, g.json)
         3u8
     } })
 }
