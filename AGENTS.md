@@ -28,7 +28,7 @@ For code changes, run `bun tools/build_deps.ts` once per clone and after changin
 **Ordinary changes and merges**, including solo work and merges into `main`, use targeted checks.
 
 - Run `blood check`, `blood lint` and `bun tools/test_changed.ts` for the affected packages ([ADR 0056](docs/decisions/0056-testing-what-changed.md)). After a merge, use `bun tools/test_changed.ts --base COMMIT` with the commit immediately before the merge. When a delegated branch reaches more than about 10 packages, the branch author may test just the edited packages with `blood test` and tell the merger which checks remain.
-- Run only the [dev_proof scenarios](examples/dev_proof/src/main.blood) that exercise the changed behavior. Skip this step if none apply. Run one scenario per invocation, for example `blood run examples/dev_proof -- --code` for code reload. Reuse passing results when the merge leaves the tested code and its dependencies unchanged.
+- **Do not run [dev_proof](examples/dev_proof/src/main.blood)** while you build, merge or push, not even one scenario: it takes far longer than all other checks together. It runs separately, in the background, and what it finds is fixed on `main` afterwards. To look into something that it found, run that one scenario, for example `blood run examples/dev_proof -- --code`.
 - **Full suite** runs belong in nightly checks, before releases, and for changes that cross enough systems that targeted checks cannot cover the risk. Merging into `main` or reaching a batch size alone never triggers the full suite. For a full run, include the following checks and rerun only failures when investigating.
 
 ```sh
