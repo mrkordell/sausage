@@ -5,11 +5,11 @@
 - **Builds on:** [ADR 0008](0008-build-run-dev.md), [ADR 0010](0010-record-and-loop.md), [ADR 0013](0013-pictures-of-play.md), [ADR 0029](0029-window-and-cursor.md), [ADR 0037](0037-typography-precision-font-cooking-and-studio-harness.md), [ADR 0042](0042-game-dev-commands-and-domain-tape-records.md), [ADR 0057](0057-dev-request-and-reply.md), [ADR 0074](0074-core-and-optional-modules.md), [ADR 0087](0087-decision-trace.md), [ADR 0093](0093-visual-editor.md)
 - **Would amend, once accepted:** [ADR 0011](0011-ask-the-player.md) (the card), [ADR 0020](0020-live-timeline-and-rolling-dvr.md) (the F8 strip), [ADR 0030](0030-dev-perf-hud-and-flight-recorder.md) (the F9 HUD), [ADR 0085](0085-state-inspector.md) (the F10 panel)
 
-## Open questions
+## Open questions (all three answered by the user on 2026-12-26, as recommended)
 
-1. **What happens to the state tree of F10?** It lies over the right side of the game. It could stay there, or become a third part of the open deck beside the tape and the console. *(Recommended: a part of the deck. Otherwise one panel still covers the game.)*
-2. **May the collapsed line cover the game in fullscreen?** In a window the deck gets pixels of its own. In fullscreen there are none to add, so either the game loses 6 pixels of height, or the line lies over its lowest 6. *(Recommended: over them, only while collapsed and only when the window cannot grow. The game then has its true fullscreen size, which is what one collapses the deck to see.)*
-3. **May the deck take the key left of 1 (`` ` `` or `~`) from the game?** F1 to F12 are the runner's already. This is the first ordinary key. *(Recommended: yes, except while the game takes text. F2 opens the console too, for a game that needs the key and says `console_key = false`.)*
+1. **What happens to the state tree of F10?** It lies over the right side of the game. It could stay there, or become a third part of the open deck beside the tape and the console. **Answered: a part of the deck.** Otherwise one panel still covers the game.
+2. **May the collapsed line cover the game in fullscreen?** In a window the deck gets pixels of its own. In fullscreen there are none to add, so either the game loses 6 pixels of height, or the line lies over its lowest 6. **Answered: over them,** only while collapsed and only when the window cannot grow. The game then has its true fullscreen size, which is what one collapses the deck to see.
+3. **May the deck take the key left of 1 (`` ` `` or `~`) from the game?** F1 to F12 are the runner's already. This is the first ordinary key. **Answered: yes,** except while the game takes text. F2 opens the console too, for a game that needs the key and says `console_key = false`.
 
 ## Context
 
