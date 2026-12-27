@@ -399,9 +399,9 @@ priv fn Dev.build(mut d: Dev) -> str needs { std.sys.Fs, std.sys.Process, std.sy
     let problem = try {
         // First, as a later engine may have keys that this one does not know.
         let pin = pin_now(d.dir)
-        if pin is .Some(_) { check_pin(d.pin.clone(), pin.clone())? }
+        if pin is .Some(_) { check_pin(d.pin, pin)? }
         let p = load_project(d.dir)?
-        check_pin(d.pin.clone(), pin)?
+        check_pin(d.pin, pin)?
         check_staged(d.dir, d.id)?
         // The edit may name a package of the engine that the game did not use until now.
         let _ = sync_project(d.dir, d.engine, true)?

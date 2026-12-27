@@ -67,9 +67,9 @@ test "toolchain: a sausage dev goes on with the pin that it began with, and says
         put("/game/sausage.toml", "[engine]\npath = \"../a\"\n")?
         let was = pin_now("/game")
         put("/game/sausage.toml", "[project]\nname = \"x\"\n[engine]\npath = \"../a\"\nlater = 1\n")?
-        check_pin(was.clone(), pin_now("/game"))?
+        check_pin(was, pin_now("/game"))?
         put("/game/sausage.toml", "[engine]\nversion = \"9.8.7\"\n[later]\n")?
-        let d = try { check_pin(was.clone(), pin_now("/game"))?; core.Diagnostic {} } catch { d => d }
+        let d = try { check_pin(was, pin_now("/game"))?; core.Diagnostic {} } catch { d => d }
         assert d.code == "dev.other_engine" && d.expected == "path = \"../a\"" && d.actual == "version = \"9.8.7\"" && d.fix.contains("restart")
         put("/game/sausage.toml", "[engine")?
         assert pin_now("/game") is .None

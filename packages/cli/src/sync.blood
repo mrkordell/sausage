@@ -161,7 +161,7 @@ pub fn sync_project(project_dir: str, engine_root: str, only_new: bool = false) 
     defer free_requests(held)
     let id = engine_id(root)
     let same = staged_engine(project_dir) == .Some(id.clone())
-    let only_new = only_new && same
+    let adding = only_new && same
     let staged = join_path(project_dir, STAGED)
     let before = staged_before(project_dir)
     let needed = needed_packages(project_dir, root, all, before)?
@@ -176,7 +176,7 @@ pub fn sync_project(project_dir: str, engine_root: str, only_new: bool = false) 
     let ours = before.clone()
     for name in needed.packages { if !ours.contains(name) { ours.push(name.clone()) } }
     write_staged(project_dir, ours)?
-    if !only_new {
+    if !adding {
         for old in before {
             let folder = "${staged}/${old}"
             // A link is nothing that a sync makes.
@@ -187,7 +187,7 @@ pub fn sync_project(project_dir: str, engine_root: str, only_new: bool = false) 
         write_staged(project_dir, needed.packages)?
     }
     for name in needed.packages {
-        if only_new && file_exists("${staged}/${name}/package.blood") { continue }
+        if adding && file_exists("${staged}/${name}/package.blood") { continue }
         stage_dir("${root}/packages/${name}", "${staged}/${name}", mut r)?
         let mapped: Vec<VendorFile> = if natives.find_index({ p => p.name == name }) is .Some(i) { natives[i].files.clone() } else { [] }
         link_vendor("${root}/packages/${name}", "${staged}/${name}", mapped.view_of(), mut r)?
@@ -197,7 +197,7 @@ pub fn sync_project(project_dir: str, engine_root: str, only_new: bool = false) 
     let text = "# Written by `sausage sync`.\npackages = ${std.json.encode(needed.packages)}\n"
     let _ = write_changed(join_path(project_dir, "sausage.lock"), std.bytes.of_str(text))?
     for name in needed.used { if missing_archive(project_dir, name, "${STAGED}/${name}") is .Some(d) { r.warnings.push(core.Diagnostic { severity: "warning", ..d }) } }
-    if !only_new {
+    if !adding {
         if refresh_generated(project_dir) is .Some(d) { r.warnings.push(d) }
         if other_toolchain(project_dir, root) is .Some(d) { r.warnings.push(d) }
     }

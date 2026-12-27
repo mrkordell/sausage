@@ -7,7 +7,7 @@ priv const STAGED: str = "build/dev_proof/game/.sausage/staged-engine.json"
 /// The same packages in another place, which makes it another engine. A copy, as Windows makes no links for everybody.
 priv const SECOND_ENGINE: str = "build/dev_proof/engine"
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct Stopped { ok: bool = false, stopped: bool = false, pid: u64 = 0u64, next: u64 = 0u64 }
 
 /// What a command says when it is refused, and its exit code; in a folder of the game.
