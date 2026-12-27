@@ -25,6 +25,7 @@
  * or ran twice, adds 500 to x, so x is that of a.so only when all is well. After a tick 680 wide it traps. Its on_reload asks for three
  * files, and the function takes one in each of the first three ticks. Any other answer, or none, adds 500 as well.
  * A tick 720 to 735 wide binds E to button 1 << (width - 720), and then traps.
+ * Built with REBUILD its on_reload removes its body and adds the same one again, under another id.
  * Built with TABLE it takes a table of that version only, as packages/guest did when the version was that.
  */
 #include <stdlib.h>
@@ -152,6 +153,10 @@ EXPORT uint32_t sausage_game_start(uint64_t inst) {
 #ifdef FRAME
     g_first = g_api->load_ask(g_api->ctx, (const uint8_t *)"one", 3), g_answers = 0;
     g_api->load_ask(g_api->ctx, (const uint8_t *)"two", 3), g_api->load_ask(g_api->ctx, (const uint8_t *)"three", 5);
+#endif
+#ifdef REBUILD
+    uint32_t body = (uint32_t)g_state.body;
+    if (body) g_api->remove_bodies(g_api->ctx, &body, 1), g_state.body = 0;
 #endif
     if (!g_state.body) g_state.body = g_api->add_dynamic_box(g_api->ctx, 0, 0, 0, 0.5f, 0.5f, 0.5f, 1, 0.5f, 0);
 #if defined(SEATS) && !defined(WINDOW_SEATS)

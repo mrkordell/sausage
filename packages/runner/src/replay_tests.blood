@@ -56,7 +56,7 @@ test "a take plays the same in a runner without a GPU, and the first tick that d
         provide { std.sys.MemFs, Said(said) } {
             let widths: Vec<u32> = [100u32 + (i * 7u32) % 90u32 for i in 0u32..50u32]
             let r = with_replay(lib, widths, Options { replay: true, tape: WAS, out: "again" })?
-            assert r.trap is .None && r.played == r.ticks && r.ticks >= 49u64 && r.refused.is_empty()
+            assert r.trap is .None && r.played == r.ticks && r.ticks >= 49u64 && r.refused.is_empty() && !r.other_bodies
             let (was, again) = (states_of(WAS)?, states_of("again")?)
             // Every tick was looked at, in the recording too, and the trace is as thin as it always was.
             assert was.game == "small" && was.states.len() == r.ticks && again.states.len() == r.ticks
@@ -68,6 +68,9 @@ test "a take plays the same in a runner without a GPU, and the first tick that d
             assert live.requests.len() == 1 && live.states.len() == 50
             let _ = with_replay("${dir.path()}/c.so", [], Options { replay: true, tape: "live", out: "live_again" })?
             assert observe.diff_takes(live, states_of("live_again")?, true)?.same
+
+            // An `on_reload` that makes its body anew starts with another physics world, which the state does not tell.
+            assert with_replay("${dir.path()}/rebuild.so", [], Options { replay: true, tape: WAS, out: "rebuilt" })?.other_bodies
 
             // Another input in tick 30 of the take is another game from there on.
             let file: TakeFile = std.json.decode(std.sys.Fs.read_text("${WAS}/take.json")?)?

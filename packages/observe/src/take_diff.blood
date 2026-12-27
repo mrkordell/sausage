@@ -283,4 +283,7 @@ pub struct ReplayReport {
     /// The first tick for which the take lacks the bytes that the game asked for, or has others than the game kept again.
     pub bytes: Option<core.Diagnostic> = .None
     pub bytes_tick: u64 = 0u64
+    /// `on_reload` left another physics world than the take starts with. Physics solves contacts in the order of the bodies'
+    /// ids and starts from the last step's, so also the same bodies made anew move otherwise.
+    pub other_bodies: bool = false
 }

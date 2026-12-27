@@ -36,7 +36,18 @@ test "a pass is ok, or names the first field that went another way" {
         // It did not begin as it did.
         put_states("now", 99u64, "{\\\"x\\\":3,\\\"mesh\\\":9}")?
         let start = judged(played(10u64))?
-        assert start.exit_code == 1u8 && code_of(start) == "loop.other_start"
+        assert start.exit_code == 1u8 && code_of(start) == "loop.other_start" && start.format().contains("copy now over was")
+
+        // Bodies made anew are another start as well, though the state has only their ids. To keep that pass would not help.
+        put_states("now", 4u64)?
+        let anew = judged(observe.ReplayReport { other_bodies: true, ..played(10u64) })?
+        let .Some(why) = anew.diagnostic else { assert false; return }
+        assert anew.exit_code == 1u8 && why.code == "loop.other_start" && why.field == "x" && why.message.contains("physics world") && why.message.contains("from tick 24 on")
+        assert why.fix.contains("keep the bodies") && !why.fix.contains("copy")
+        // When all went as recorded, it is said and no more.
+        put_states("now", 99u64)?
+        let lucky = judged(observe.ReplayReport { other_bodies: true, ..played(10u64) })?
+        assert lucky.ok && lucky.format().contains("note: `on_reload` left another physics world")
     }
 }
 

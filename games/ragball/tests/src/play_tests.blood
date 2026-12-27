@@ -126,6 +126,41 @@ test "the same match twice is the same match" {
     }
 }
 
+/// A match between bots, and the same from its middle after `on_reload`, as a replay of a take does it. Every tick is compared.
+test "a reload in the middle of a match changes nothing of what comes" {
+    provide { std.sys.Host, jolt.Raw } {
+        let b = Bench.open()?
+        provide { gpu.Probe(b.probe), platform.AudioProbe(b.ears), jolt.Live(b.world.handle), assets.Live(b.files.handle), assets.SyncLoader(b.queue.handle), render.Live(b.view.handle), platform.HapticsNull, platform.TelemetryNoop } {
+            let s = sim.GameState {}
+            let show = game.Show {}
+            game.on_reload(mut s, mut show)
+            for _ in 0..240 { game.tick(mut s, mut show, platform.InputFrame {}) }
+            let (state, bodies) = (std.json.encode(s), b.world.save())
+            // Only `draw` reads the ids of meshes and materials, and each load hands out others.
+            s.things = sim.Things {}
+            let went: Vec<str> = []
+            for _ in 0..200 { game.tick(mut s, mut show, platform.InputFrame {}); went.push(std.json.encode(s)) }
+
+            let again: sim.GameState = std.json.decode(state) ?? sim.GameState {}
+            assert again.tick == s.tick - 200u64
+            let back = try { b.world.restore(bodies.view_of())?; true } catch { core.Diagnostic { .. } => false }
+            assert back
+            game.on_reload(mut again, mut show)
+            assert !again.arena.is_empty() && again.built != 0u64
+            assert b.world.save() == bodies
+            again.things = sim.Things {}
+            for k in 0..went.len() { game.tick(mut again, mut show, platform.InputFrame {}); assert std.json.encode(again) == went[k] }
+
+            // Another arena still takes the place of the old one.
+            let old = again.arena[0]
+            again.venue = (again.venue + 1u32) % sim.VENUES.len().to_u32()
+            game.on_reload(mut again, mut show)
+            assert !again.arena.contains(old) && again.posts.all({ id => again.arena.contains(id) })
+        }
+        b.close()?
+    }
+}
+
 test "a ball in the net is a goal, with all that belongs to it, and the show finds nothing missing" {
     provide { std.sys.Host, jolt.Raw } {
         let b = Bench.open()?

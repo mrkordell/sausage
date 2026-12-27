@@ -262,6 +262,12 @@ pub fn Tape.began(mut t: Tape, move from: Keyframe) {
     t.stale = false
 }
 
+/// Whether the physics world that this build's `on_reload` left is another than that of the recording's start, to the byte.
+pub fn Tape.starts_with_other_bodies(t: Tape) -> bool needs { host.Outside } fails { core.Diagnostic } {
+    let was = host.Outside.whole(t.start.outside.view_of())?
+    let now = host.Outside.whole(t.from.at.outside.view_of())?
+    was[0..split(was.view_of()).0] != now[0..split(now.view_of()).0]
+}
 
 /// Takes the cues of the tick that just ended, for the next look.
 pub fn Tape.hear(mut t: Tape, cues: [platform.HeardCue]) {

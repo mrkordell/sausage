@@ -15,19 +15,26 @@ priv fn v(x: f32, y: f32, z: f32) -> core.V3 { core.V3.new(x, y, z) }
 priv fn flat(p: core.V3) -> core.V3 { v(p.x, 0.0f32, p.z) }
 priv fn at_most(p: core.V3, most: f32) -> core.V3 { let n = p.len(); if n > most { p.scale(most / n) } else { p } }
 
+/// Makes the arena of `s.venue`. Bodies that would be the same again stay the same ones: physics solves contacts in the order
+/// of the ids, and starts from the pushes of the last step, so with new ones the match would go another way after each reload
+/// and in each replay of a take.
 pub fn build_arena(mut s: sim.GameState) needs { platform.Physics } {
-    let _ = platform.Physics.remove_bodies(s.arena.view_of())
-    let _ = platform.Physics.remove_bodies(s.nets.view_of())
     let venue = sim.VENUES[s.venue.to_u64() % sim.VENUES.len()]
     let all = [platform.BodyDesc { motion: .Fixed, shape: platform.Shape.box(b.half), pos: b.pos, rot: b.rot, friction: venue.friction, restitution: venue.bounce } for b in sim.slabs()]
-    s.arena = [0u32 for _ in all]
-    let _ = platform.Physics.add_bodies(all.view_of(), [], mut s.arena.slice_mut(0u64, all.len()))
+    let zones = [platform.BodyDesc { motion: .Fixed, shape: platform.Shape.box(z.half), pos: z.pos, is_sensor: 1u32 } for z in sim.zones()]
+    let print = std.hash.wyhash(std.bytes.of_str("${std.json.encode(all)}${std.json.encode(zones)}"), 0u64)
+    if s.arena.is_empty() || s.built != print {
+        let _ = platform.Physics.remove_bodies(s.arena.view_of())
+        let _ = platform.Physics.remove_bodies(s.nets.view_of())
+        s.arena = [0u32 for _ in all]
+        let _ = platform.Physics.add_bodies(all.view_of(), [], mut s.arena.slice_mut(0u64, all.len()))
+        s.nets = [0u32 for _ in zones]
+        let _ = platform.Physics.add_bodies(zones.view_of(), [], mut s.nets.slice_mut(0u64, zones.len()))
+        s.built = print
+    }
     s.posts.clear()
     let slabs = sim.slabs()
     for k in 0..slabs.len() { if slabs[k].frame { s.posts.push(s.arena[k]) } }
-    let zones = [platform.BodyDesc { motion: .Fixed, shape: platform.Shape.box(z.half), pos: z.pos, is_sensor: 1u32 } for z in sim.zones()]
-    s.nets = [0u32 for _ in zones]
-    let _ = platform.Physics.add_bodies(zones.view_of(), [], mut s.nets.slice_mut(0u64, zones.len()))
 }
 
 /// What the timeline calls the players.

@@ -1,7 +1,7 @@
 namespace game
 
-/// Runs at the start and after every reload or edit of a file in assets/. What is in the world stays; the arena is built
-/// anew, so an edit of sim/src/arena.blood shows at once, and so is all that is seen and heard.
+/// Runs at the start and after every reload or edit of a file in assets/. What is in the world stays, and so does
+/// the arena unless sim/src/arena.blood was edited, which shows at once. All that is seen and heard is made anew.
 pub fn on_reload(mut s: sim.GameState, mut show: Show) needs { platform.Render, platform.Assets, platform.Audio, platform.Physics } {
     load(mut s)
     // Whoever started these is gone.
@@ -35,7 +35,12 @@ pub fn on_reload(mut s: sim.GameState, mut show: Show) needs { platform.Render, 
 priv fn view_from(mut s: sim.GameState, old: world.Handle<camera.VirtualCamera>, file: str, mut show: Show) -> world.Handle<camera.VirtualCamera> needs { platform.Assets } {
     try {
         let v = camera.VirtualCamera.from_toml(read_text(file), file, HZ)?
-        if s.eyes.vcams.contains(old) { s.eyes.set(old, v)?; return old }
+        if s.eyes.vcams.get(old) is .Some(was) {
+            // `film` turns those that go around somebody, so where they are is not the file's to say.
+            if was.follow is .Orbit { .. } && v.follow is .Orbit { .. } { v.follow = was.follow }
+            s.eyes.set(old, v)?
+            return old
+        }
         s.eyes.add(v)?
     } catch { d => { show.problems.push(d.clone()); old } }
 }
