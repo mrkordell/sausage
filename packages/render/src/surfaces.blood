@@ -25,6 +25,8 @@ priv struct Surface {
     uniforms: u8 = 0u8
     // Record demand even with the default vertex shader, so a live swap can prepare all passes.
     needed: u8 = 0u8
+    /// True when the fragment shader can discard pixels (alpha-cutout, etc.).
+    discards: bool = false
     passes: [platform.PipelineId; 7] = [platform.PipelineId {}; 7]
     coats: [platform.PipelineId; 6] = [platform.PipelineId {}; 6]
 }
@@ -104,12 +106,12 @@ priv fn prepare_passes(mut d: gpu.Device, mut s: Surface, samples: u32) needs { 
 priv fn build_surface(mut d: gpu.Device, cooked: [u8], samples: u32, old: Surface = Surface {}) -> Surface needs { platform.Gpu } fails { core.Diagnostic } {
     let shader = d.shader_as(SURFACE, cooked)?
     errdefer d.release_shader(shader)
-    build_coats(mut d, shader, samples, old)?
+    build_coats(mut d, shader, samples, Surface { discards: gpu.shader_discards(cooked), ..old })?
 }
 
 /// The pipelines that `old` has, from another shader. The shader stays the caller's.
 priv fn build_coats(mut d: gpu.Device, shader: platform.ShaderId, samples: u32, old: Surface) -> Surface needs { platform.Gpu } fails { core.Diagnostic } {
-    let made = Surface { id: old.id, shader, vertex: old.vertex, uniforms: old.uniforms, samplers: old.samplers, needed: old.needed }
+    let made = Surface { id: old.id, shader, vertex: old.vertex, uniforms: old.uniforms, samplers: old.samplers, needed: old.needed, discards: old.discards }
     errdefer drop_coats(mut d, made)
     for i in 0..COATS { if i == SOLID || old.coats[i].valid() { made.coats[i] = build_coat(mut d, old.id, shader, old.vertex, i, samples)? } }
     prepare_passes(mut d, mut made, samples)?

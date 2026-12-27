@@ -280,11 +280,12 @@ priv fn Renderer.bind_vfx(mut r: Renderer, depth: platform.TextureId, tex: u32, 
     r.graph.bind([platform.TextureBind { texture: depth, sampler: r.nearest }, platform.TextureBind { texture: r.texture_or_white(tex), sampler: smooth }])
 }
 
-pub fn Renderer.draw_decals(mut r: Renderer, pane: Pane, depth: platform.TextureId) {
+pub fn Renderer.draw_decals(mut r: Renderer, pane: Pane, depth: platform.TextureId, no_depth: bool = false) {
+    let pipeline = if no_depth { r.pipelines.decal_flat } else { r.pipelines.decal }
     for i in 0..r.vfx.decals.len() {
         let b = r.vfx.decals[i]
         r.graph.draw(platform.DrawCall {
-            pipeline: r.pipelines.decal, vertices: [r.streams[DECALS].buffer, platform.BufferId {}, platform.BufferId {}], vertex_data: [pane.lens, platform.Words {}, platform.Words {}],
+            pipeline, vertices: [r.streams[DECALS].buffer, platform.BufferId {}, platform.BufferId {}], vertex_data: [pane.lens, platform.Words {}, platform.Words {}],
             fragment_data: [pane.lens, platform.Words {}], first_bind: r.bind_vfx(depth, b.tex, r.linear), bind_count: 2u32,
             count: 36u32, instances: b.count, first_instance: b.first,
         })
@@ -292,8 +293,9 @@ pub fn Renderer.draw_decals(mut r: Renderer, pane: Pane, depth: platform.Texture
 }
 
 /// Draws the ribbons from `from` on that go between the same two meshes, and returns the first one after them.
-pub fn Renderer.draw_ribbons(mut r: Renderer, pane: u64, from: u64, depth: platform.TextureId) -> u64 {
+pub fn Renderer.draw_ribbons(mut r: Renderer, pane: u64, from: u64, depth: platform.TextureId, no_depth: bool = false) -> u64 {
     let lens = r.panes[pane].lens
+    let pipeline = if no_depth { r.pipelines.ribbon_flat } else { r.pipelines.ribbon }
     let i = from
     while i < r.glass.strips.len() && r.glass.strips[i].pane == pane && r.glass.strips[i].after == r.glass.strips[from].after {
         let b = r.vfx.ribbons[r.glass.strips[i].at.to_u64()]
@@ -309,7 +311,7 @@ pub fn Renderer.draw_ribbons(mut r: Renderer, pane: u64, from: u64, depth: platf
         for x in [b.how[0], b.how[1], 0u32, 0u32] { r.graph.data.push(x) }
         // Their pictures repeat along them.
         r.graph.draw(platform.DrawCall {
-            pipeline: r.pipelines.ribbon, vertices: [r.streams[RIBBONS].buffer, platform.BufferId {}, platform.BufferId {}], indices: r.streams[RIBBON_INDICES].buffer,
+            pipeline, vertices: [r.streams[RIBBONS].buffer, platform.BufferId {}, platform.BufferId {}], indices: r.streams[RIBBON_INDICES].buffer,
             vertex_data: [lens, r.graph.since(at), platform.Words {}], fragment_data: [r.panes[pane].camera, platform.Words {}], first_bind: r.bind_vfx(depth, b.tex, r.repeat), bind_count: 2u32,
             count: b.count, first: b.first,
         })
@@ -318,13 +320,14 @@ pub fn Renderer.draw_ribbons(mut r: Renderer, pane: u64, from: u64, depth: platf
 }
 
 /// The same for particles.
-pub fn Renderer.draw_particles(mut r: Renderer, pane: u64, from: u64, depth: platform.TextureId) -> u64 {
+pub fn Renderer.draw_particles(mut r: Renderer, pane: u64, from: u64, depth: platform.TextureId, no_depth: bool = false) -> u64 {
     let lens = r.panes[pane].lens
+    let pipeline = if no_depth { r.pipelines.particle_flat } else { r.pipelines.particle }
     let i = from
     while i < r.vfx.particles.len() && r.vfx.particles[i].pane == pane && r.vfx.particles[i].after == r.vfx.particles[from].after {
         let b = r.vfx.particles[i]
         r.graph.draw(platform.DrawCall {
-            pipeline: r.pipelines.particle, vertices: [r.streams[PARTICLES].buffer, platform.BufferId {}, platform.BufferId {}], vertex_data: [lens, platform.Words {}, platform.Words {}],
+            pipeline, vertices: [r.streams[PARTICLES].buffer, platform.BufferId {}, platform.BufferId {}], vertex_data: [lens, platform.Words {}, platform.Words {}],
             fragment_data: [r.panes[pane].camera, platform.Words {}], first_bind: r.bind_vfx(depth, b.tex, r.linear), bind_count: 2u32,
             count: 6u32, instances: b.count, first_instance: b.first,
         })

@@ -168,3 +168,64 @@ test "fifty new versions of a texture, a mesh and a surface leave as much on the
         }
     }
 }
+
+test "at one sample the scene pass reuses the depth prepass and splits overlays that sample it" {
+    assert gpu.shader_discards(FOG_FLAT_FRAG) && gpu.shader_discards(DECAL_FRAG) && !gpu.shader_discards(LIT_FRAG)
+    let probe = std.hot.box_new<gpu.ProbeState>(gpu.ProbeState {})
+    defer std.hot.box_drop<gpu.ProbeState>(probe)
+    provide { gpu.Probe(probe) } {
+        let s = Session.open(Look {})?
+        defer s.close()
+        provide { Live(s.handle) } {
+            let mesh = platform.Render.load_mesh(triangle().view_of()).raw
+            let solid = platform.Render.add_material(platform.MaterialDesc {}).raw
+            let glass = platform.Render.add_material(platform.MaterialDesc { flags: platform.MAT_TRANSPARENT }).raw
+            let world = platform.Environment {
+                fog: platform.Fog { mode: .Distance, amount: 0.5f32 },
+                outlines: platform.Outlines { width_px: 1.5f32, crease: 0.4f32 },
+            }
+            let view = [platform.Viewport { rect: core.Rect.new(0.0f32, 0.0f32, 640.0f32, 360.0f32) }]
+            let meshes = [platform.DrawMesh { mesh, material: solid }, platform.DrawMesh { mesh, material: glass, pos_z: -2.0f32 }]
+            let particles = [platform.DrawParticle { pos_z: -1.0f32, size: 1.0f32, flags: platform.PARTICLE_SOFT_DEPTH }]
+            let decals = [platform.DrawDecal {}]
+            let lines = [platform.DebugLine {}]
+
+            // MSAA (4x): separate depth buffer, scene clears its own depth.
+            platform.Render.set_frame_look(world, [])
+            platform.Render.set_frame_extras(particles, [], [], decals, [])
+            assert platform.Render.render_frame(view, [platform.DrawBox {}], meshes, [], lines, [])
+            let msaa = s.describe()
+            let (m_depth, m_scene) = (0u32, 0u32)
+            for p in msaa.passes {
+                if p.name == "depth" { m_depth = p.depth }
+                if p.name == "scene" { m_scene = p.depth; assert p.depth_load == .Clear }
+            }
+            assert m_depth != 0u32 && m_scene != 0u32 && m_depth != m_scene
+
+            // 1x sample: scene reuses `flat` with Load, overlays sample `flat` without a depth attachment.
+            assert platform.Render.set_quality(platform.RenderQuality { anti_aliasing: .Off })
+            platform.Render.set_frame_look(world, [])
+            platform.Render.set_frame_extras(particles, [], [], decals, [])
+            assert platform.Render.render_frame(view, [platform.DrawBox {}], meshes, [], lines, [])
+            let flat_view = s.describe()
+            let (flat_id, scenes, overlays) = (0u32, 0u32, 0u32)
+            for p in flat_view.passes {
+                if p.name == "depth" {
+                    flat_id = p.depth
+                    assert p.keeps_depth
+                }
+                if p.name == "scene" {
+                    scenes += 1u32
+                    assert p.depth == flat_id && p.depth_load == .Load
+                }
+                if p.name == "scene overlay" {
+                    overlays += 1u32
+                    assert p.depth == 0u32 && p.samples.contains(flat_id)
+                }
+            }
+            assert flat_id != 0u32 && scenes >= 1u32 && overlays >= 1u32
+            let scene_depths = [t for t in flat_view.transients if t.format == DEPTH && t.width == 640u32 && t.height == 360u32]
+            assert scene_depths.len() == 1
+        }
+    }
+}

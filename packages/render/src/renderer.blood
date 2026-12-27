@@ -415,6 +415,7 @@ pub fn Renderer.draw_run(mut r: Renderer, what: MeshPass, run: Run, from: Source
     let custom = surface.vertex.valid()
     if what is .Shadow && m.flags & platform.MAT_NO_SHADOW != 0u32 { return }
     if what is .Ink && m.flags & platform.MAT_NO_OUTLINE != 0u32 { return }
+    if what is .Depth(skip_discards) && skip_discards && surface.discards { return }
     let material = platform.Words {}
     if what is .Surface || surface.uniforms == 3u8 {
         let at = r.graph.data.len()
@@ -431,7 +432,7 @@ pub fn Renderer.draw_run(mut r: Renderer, what: MeshPass, run: Run, from: Source
             let src = draw.vertex_data[1]
             let at = r.graph.data.len()
             for j in 0..DRAW_WORDS {
-                let word = if j == DRAW_PASS_WORD { match what { .Depth => 1u32, .Shadow => 2u32, .Batch(_) | .Fight(_, _, _) => 3u32, .Ink => 4u32, .Surface => 0u32 } } else { r.graph.data[src.at.to_u64() + j] }
+                let word = if j == DRAW_PASS_WORD { match what { .Depth(_) => 1u32, .Shadow => 2u32, .Batch(_) | .Fight(_, _, _) => 3u32, .Ink => 4u32, .Surface => 0u32 } } else { r.graph.data[src.at.to_u64() + j] }
                 r.graph.data.push(word)
             }
             draw.vertex_data[1] = r.graph.since(at)
@@ -449,7 +450,7 @@ pub fn Renderer.draw_run(mut r: Renderer, what: MeshPass, run: Run, from: Source
         .Shadow => {
             draw.pipeline = if custom { surface.passes[SHADOW_PASS + both] } else { r.pipelines.mesh_shadow[both] }
         }
-        .Depth => {
+        .Depth(_) => {
             draw.pipeline = if custom { surface.passes[DEPTH_PASS + both] } else { r.pipelines.mesh_depth[both] }
             draw.count = mesh.index_count
         }
@@ -520,7 +521,8 @@ priv enum MeshPass {
     Shadow
     Surface
     Ink
-    Depth
+    /// `true` skips surfaces whose fragment shader can discard, so the prepass depth can be reused by the scene pass.
+    Depth(bool)
     /// In one color, which is four floats.
     Batch(platform.Words)
     /// With its number, for the maps of fights.blood: the place of the depth among the binds, and whether it is the first pass.
@@ -727,9 +729,21 @@ priv fn Renderer.needs_flat_depth(r: Renderer) -> bool {
 
 pub fn Renderer.boxes_call(r: Renderer) -> platform.DrawCall { platform.DrawCall { vertices: [r.streams[BOXES].buffer, platform.BufferId {}, platform.BufferId {}], count: 36u32, instances: r.stats.boxes } }
 
+/// Whether two panes share pixels; if so, a single depth prepass cannot be reused directly per pane.
+priv fn panes_overlap(panes: [Pane]) -> bool {
+    for i in 0..panes.len() {
+        let a = panes[i].view
+        for j in i + 1..panes.len() {
+            let b = panes[j].view
+            if a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3] { return true }
+        }
+    }
+    false
+}
+
 /// Every pane's solid things as depth alone, one sample per pixel, for shaders to read: a multisampled one cannot be resolved.
 /// It comes before the scene, which is lit by what is found in it.
-priv fn Renderer.draw_flat_depth(mut r: Renderer, w: u32, h: u32, skinned: [platform.Words; 2]) -> platform.TextureId {
+priv fn Renderer.draw_flat_depth(mut r: Renderer, w: u32, h: u32, skinned: [platform.Words; 2], skip_discards: bool) -> platform.TextureId {
     let flat = r.graph.transient(platform.TextureDesc { width: w, height: h, format: DEPTH })
     for i in 0..r.panes.len() {
         let pane = r.panes[i]
@@ -737,8 +751,8 @@ priv fn Renderer.draw_flat_depth(mut r: Renderer, w: u32, h: u32, skinned: [plat
         if i > 0 { r.graph.draw(platform.DrawCall { pipeline: r.pipelines.far_depth, count: 3u32 }) }
         if r.stats.boxes > 0u32 { r.graph.draw(platform.DrawCall { pipeline: r.pipelines.box_depth, vertex_data: [pane.camera, platform.Words {}, platform.Words {}], ..r.boxes_call() }) }
         let none = Maps { shadow: r.no_shadow, occlusion: r.white, sky: r.white, lamps: r.no_shadow }
-        r.draw_meshes(.Depth, pane.camera, none, skinned)
-        r.draw_kept(.Depth, i, .InView, pane.camera, none)
+        r.draw_meshes(.Depth(skip_discards), pane.camera, none, skinned)
+        r.draw_kept(.Depth(skip_discards), i, .InView, pane.camera, none)
     }
     flat
 }
@@ -766,14 +780,16 @@ priv fn background(r: Renderer) -> [f32; 4] {
 /// Everything in 3D, down to the picture that the UI is drawn on.
 priv fn Renderer.draw_scene(mut r: Renderer, image: platform.TextureId, kind: u64, s: Sizes, joints: [platform.JointMatrix], skinned: [platform.Words; 2]) needs { platform.Gpu } fails { core.Diagnostic } {
     let sky = r.sky_light()?
-    let flat = if r.needs_flat_depth() { r.draw_flat_depth(s.scene_w, s.scene_h, skinned) } else { r.white }
+    let samples = r.samples
+    let has_flat = r.needs_flat_depth()
+    let reuse = samples == 1u32 && has_flat && !panes_overlap(r.panes.view_of())
+    let flat = if has_flat { r.draw_flat_depth(s.scene_w, s.scene_h, skinned, reuse) } else { r.white }
     let occlusion = r.draw_occlusion(flat, s.scene_w, s.scene_h)
     r.draw_fights(s, skinned)?
-    let samples = r.samples
     let c = r.panes[0].cascades
     let shadow = if c.count > 0u32 { r.graph.transient(platform.TextureDesc { width: c.width(), height: c.height(), format: DEPTH }) } else { r.no_shadow }
     let maps = Maps { shadow, occlusion, sky, lamps: r.draw_lamp_maps(joints, skinned) }
-    let depth = r.graph.transient(platform.TextureDesc { width: s.scene_w, height: s.scene_h, format: DEPTH, samples })
+    let depth = if reuse { flat } else { r.graph.transient(platform.TextureDesc { width: s.scene_w, height: s.scene_h, format: DEPTH, samples }) }
     let hdr = r.graph.transient(platform.TextureDesc { width: s.scene_w, height: s.scene_h, format: HDR })
     // Panes share one target: the first pass clears it, the last resolves it.
     let color = if samples > 1u32 { r.graph.transient(platform.TextureDesc { width: s.scene_w, height: s.scene_h, format: HDR, samples }) } else { hdr }
@@ -781,7 +797,8 @@ priv fn Renderer.draw_scene(mut r: Renderer, image: platform.TextureId, kind: u6
         let pane = r.panes[i]
         r.draw_shadows(i, shadow, skinned)
         r.graph.pass(gpu.Pass {
-            name: "scene", color, depth, clear_color: background(r), view: pane.view, clear_depth: 0.0f32, color_load: if i == 0 { .Clear } else { .Load },
+            name: "scene", color, depth, clear_color: background(r), view: pane.view, clear_depth: 0.0f32,
+            color_load: if i == 0 { .Clear } else { .Load }, depth_load: if reuse { .Load } else { .Clear },
             resolve: if samples > 1u32 && i + 1 == r.panes.len() { hdr } else { platform.TextureId {} },
         })
         if r.stats.boxes > 0u32 {
@@ -794,21 +811,57 @@ priv fn Renderer.draw_scene(mut r: Renderer, image: platform.TextureId, kind: u6
             r.draw_meshes(.Surface, pane.camera, maps, skinned)
             r.draw_kept(.Surface, i, .InView, pane.camera, maps)
         }
-        r.draw_creases(pane, flat)
-        if r.world().outlines.width_px > 0.0f32 {
-            r.draw_meshes(.Ink, pane.camera, maps, skinned)
-            r.draw_kept(.Ink, i, .InView, pane.camera, maps)
+        let with_depth = true
+        if !reuse {
+            r.draw_creases(pane, flat)
+            if r.world().outlines.width_px > 0.0f32 {
+                r.draw_meshes(.Ink, pane.camera, maps, skinned)
+                r.draw_kept(.Ink, i, .InView, pane.camera, maps)
+            }
+            if r.stats.decals > 0u32 { r.draw_decals(pane, flat) }
+            // Fog would make far batches look alike.
+            if !batches { r.draw_fog(pane, flat) }
+            // Last, as it takes back what those three did to samples of the sky at the edges of things.
+            if r.world().sky.kind != .Transparent { r.draw_sky(pane) }
+            r.draw_transparent(i, maps, color, flat, skinned, false, mut with_depth)
+        } else {
+            // Reusing `flat` as the depth attachment: draws that sample `flat` run in a color-only pass.
+            if r.world().outlines.crease > 0.0f32 {
+                r.graph.pass(gpu.Pass { name: "scene overlay", color, view: pane.view, color_load: .Load })
+                with_depth = false
+                r.draw_creases(pane, flat, true)
+            }
+            if r.world().outlines.width_px > 0.0f32 {
+                if !with_depth {
+                    r.graph.pass(gpu.Pass { name: "scene", color, depth: flat, view: pane.view, color_load: .Load, depth_load: .Load })
+                    with_depth = true
+                }
+                r.draw_meshes(.Ink, pane.camera, maps, skinned)
+                r.draw_kept(.Ink, i, .InView, pane.camera, maps)
+            }
+            // At 1x sample, `decal` and `fog_flat` discard sky pixels, so sky can run while `flat` is bound.
+            if r.world().sky.kind != .Transparent {
+                if !with_depth {
+                    r.graph.pass(gpu.Pass { name: "scene", color, depth: flat, view: pane.view, color_load: .Load, depth_load: .Load })
+                    with_depth = true
+                }
+                r.draw_sky(pane)
+            }
+            let do_fog = !batches && wants_fog(r.world())
+            if r.stats.decals > 0u32 || do_fog {
+                if with_depth {
+                    r.graph.pass(gpu.Pass { name: "scene overlay", color, view: pane.view, color_load: .Load })
+                    with_depth = false
+                }
+                if r.stats.decals > 0u32 { r.draw_decals(pane, flat, true) }
+                if do_fog { r.draw_fog(pane, flat, true) }
+            }
+            r.draw_transparent(i, maps, color, flat, skinned, true, mut with_depth)
         }
-        if r.stats.decals > 0u32 { r.draw_decals(pane, flat) }
-        // Fog would make far batches look alike.
-        if !batches { r.draw_fog(pane, flat) }
-        // Last, as it takes back what those three did to samples of the sky at the edges of things.
-        if r.world().sky.kind != .Transparent { r.draw_sky(pane) }
-        r.draw_transparent(i, maps, flat, skinned)
         // They have to come after everything else in the scene.
         if r.stats.lines > 0u32 {
             r.graph.draw(platform.DrawCall {
-                pipeline: r.pipelines.line, vertices: [r.streams[LINES].buffer, platform.BufferId {}, platform.BufferId {}], vertex_data: [pane.camera, platform.Words {}, platform.Words {}],
+                pipeline: if with_depth { r.pipelines.line } else { r.pipelines.line_flat }, vertices: [r.streams[LINES].buffer, platform.BufferId {}, platform.BufferId {}], vertex_data: [pane.camera, platform.Words {}, platform.Words {}],
                 count: 2u32, instances: r.stats.lines,
             })
         }

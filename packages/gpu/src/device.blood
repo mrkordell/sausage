@@ -35,6 +35,28 @@ pub fn shader_desc(cooked: [u8]) -> platform.ShaderDesc fails { core.Diagnostic 
     }
 }
 
+/// Whether the SPIR-V of a cooked fragment shader can discard pixels (`OpKill`, `OpDemoteToHelperInvocation`, or
+/// `OpTerminateInvocation`). Surfaces that discard cannot safely populate a depth prepass reused by the scene pass.
+pub fn shader_discards(cooked: [u8]) -> bool {
+    let codes = shader_codes(cooked)
+    for (format, from, len) in codes {
+        if format != .Spirv || len < 20 { continue }
+        if std.bytes.load_u32_le(cooked, from) != 0x0723_0203u32 { return false }
+        let at = from + 20
+        let end = from + len
+        while at < end {
+            let word = std.bytes.load_u32_le(cooked, at)
+            let count = (word >> 16u32).to_u64()
+            let op = word & 0xffffu32
+            if count == 0 || at + count * 4 > end { return false }
+            if op == 252u32 || op == 238u32 || op == 4416u32 { return true }
+            at += count * 4
+        }
+        return false
+    }
+    false
+}
+
 /// Each code of a cooked shader: its format, where it starts and how long it is. Empty, and so no cooked shader, unless every
 /// code has bytes, starts at a multiple of 4 after the table, ends in the file, overlaps no other and is of a format there
 /// is, no format is there twice, and SPIR-V is one of them, in whole words. "SGS1" is all SPIR-V, as before.

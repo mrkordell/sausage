@@ -126,13 +126,15 @@ pub fn Renderer.place_ribbons(mut r: Renderer) {
     }
 }
 
-/// `depth` is that of the opaque things, for what is soft.
-pub fn Renderer.draw_transparent(mut r: Renderer, pane: u64, maps: Maps, depth: platform.TextureId, skinned: [platform.Words; 2]) {
+/// `depth` is that of the opaque things, for what is soft. When `reuse` is true, `depth` is also the scene's depth
+/// attachment, so glass meshes run with `depth` attached while ribbons and particles (which sample `depth`) run color-only.
+pub fn Renderer.draw_transparent(mut r: Renderer, pane: u64, maps: Maps, color: platform.TextureId, depth: platform.TextureId, skinned: [platform.Words; 2], reuse: bool, mut with_depth: bool) {
     let n = r.glass.draws.len()
     let (strip, batch) = (0u64, 0u64)
     while strip < r.glass.strips.len() && r.glass.strips[strip].pane < pane { strip += 1 }
     while batch < r.vfx.particles.len() && r.vfx.particles[batch].pane < pane { batch += 1 }
     let run = Run {}
+    let view = r.panes[pane].view
     for k in 0..n + 1 {
         let ribbon_next = strip < r.glass.strips.len() && r.glass.strips[strip].pane == pane && r.glass.strips[strip].after.to_u64() == k
         let batch_next = batch < r.vfx.particles.len() && r.vfx.particles[batch].pane == pane && r.vfx.particles[batch].after.to_u64() == k
@@ -146,12 +148,22 @@ pub fn Renderer.draw_transparent(mut r: Renderer, pane: u64, maps: Maps, depth: 
             }
         }
         if run.count > 0u32 {
+            if reuse && !with_depth {
+                r.graph.pass(gpu.Pass { name: "scene", color, depth, view, color_load: .Load, depth_load: .Load })
+                with_depth = true
+            }
             r.draw_run(.Surface, run, r.this_frame(SORTED, skinned), r.panes[pane].camera, maps)
             let inside = has_inside((r.materials[run.material] ?? platform.MaterialDesc {}).flags)
             r.stats.transparent_draws += if inside { run.count * 2u32 } else { 1u32 }
         }
         run = next
-        if ribbon_next { strip = r.draw_ribbons(pane, strip, depth) }
-        if batch_next { batch = r.draw_particles(pane, batch, depth) }
+        if ribbon_next || batch_next {
+            if reuse && with_depth {
+                r.graph.pass(gpu.Pass { name: "scene overlay", color, view, color_load: .Load })
+                with_depth = false
+            }
+            if ribbon_next { strip = r.draw_ribbons(pane, strip, depth, reuse) }
+            if batch_next { batch = r.draw_particles(pane, batch, depth, reuse) }
+        }
     }
 }
