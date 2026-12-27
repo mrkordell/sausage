@@ -35,6 +35,8 @@ pub struct Options {
     pub text: ui.TextSize = .Normal
     /// The size that the deck begins with: line, bar, open or off. Empty is as it was left.
     pub deck: str = ""
+    /// Whether the row of `sausage ask` is along the upper edge.
+    pub ask_top: bool = false
     /// Headless tape-to-video export: replay `tape` once at full speed and stream to `video`.
     pub tape: str = ""
     pub video: str = ""
@@ -101,6 +103,7 @@ priv fn value_of(mut o: Options, name: str, value: str) fails { core.Diagnostic 
             "--engine" => { o.engine = value.clone() },
             "--font" => { o.font = value.clone() },
             "--deck" => { let _ = deck.read_size(value)?; o.deck = value.clone() },
+            "--ask" => { o.ask_top = match value { "top" => true, "bottom" => false, _ => fail bad(name, value, "top or bottom") } },
             "--text" => { o.text = ui.read_text_size(value)? },
             "--dvr" => { o.dvr_seconds = whole(name, value, 0u64, 600u64)? },
             "--keyframe" => { o.keyframe = whole(name, value, 1u64, 3600u64)? },
@@ -110,7 +113,7 @@ priv fn value_of(mut o: Options, name: str, value: str) fails { core.Diagnostic 
             "--out" => { o.out = value.clone() },
             "--fps" => { o.fps = whole(name, value, 1u64, 60u64)?.to_u32() },
             "--crf" => { o.crf = whole(name, value, 0u64, 51u64)?.to_u32() },
-            _ => fail core.unknown_field("runner", name, ["--lib", "--blood", "--engine-id", "--title", "--width", "--height", "--headless", "--fixed-window", "--state-file", "--assets", "--mods", "--mod-sdk", "--away", "--perf", "--timeline", "--edit", "--sausage", "--engine", "--dvr", "--keyframe", "--font", "--text", "--deck", "--tape", "--video", "--fps", "--crf", "--silent", "--replay", "--ticks", "--out"]),
+            _ => fail core.unknown_field("runner", name, ["--lib", "--blood", "--engine-id", "--title", "--width", "--height", "--headless", "--fixed-window", "--state-file", "--assets", "--mods", "--mod-sdk", "--away", "--perf", "--timeline", "--edit", "--sausage", "--engine", "--dvr", "--keyframe", "--font", "--text", "--deck", "--ask", "--tape", "--video", "--fps", "--crf", "--silent", "--replay", "--ticks", "--out"]),
         }
 }
 

@@ -7,47 +7,156 @@ priv fn pad(buttons: u32) -> platform.InputFrame {
     f
 }
 
+priv fn sees(mut a: Ask, buttons: u32) -> (Option<AskKey>, u32) { let f = pad(buttons); a.take_seats(mut f); (a.key(0u32), f.seats[1].buttons) }
+
 test "a gamepad answers an ask without the game seeing it" {
     let a = Ask { message: "Jump" }
-    let jump = pad(platform.BTN_SOUTH)
-    assert a.key(0u32, mut jump) is .None && jump.seats[1].buttons == platform.BTN_SOUTH
-    let hold = pad(platform.BTN_SELECT)
-    assert a.key(0u32, mut hold) is .None && hold.seats[1].buttons == 0u32
-    let chord = pad(platform.BTN_SELECT | platform.BTN_SOUTH)
-    assert a.key(0u32, mut chord) == .Some(.Next)
+    assert sees(mut a, platform.BTN_SOUTH) == (.None, platform.BTN_SOUTH)
+    assert sees(mut a, platform.BTN_SELECT) == (.None, 0u32)
+    assert sees(mut a, platform.BTN_SELECT | platform.BTN_SOUTH) == (.Some(.Next), 0u32)
     // Held on: once is enough. SELECT comes up first: that is no jump.
-    let still = pad(platform.BTN_SELECT | platform.BTN_SOUTH)
-    assert a.key(0u32, mut still) is .None
+    assert sees(mut a, platform.BTN_SELECT | platform.BTN_SOUTH) == (.None, 0u32)
     a.message = ""
-    let late = pad(platform.BTN_SOUTH)
-    assert a.key(0u32, mut late) is .None && late.seats[1].buttons == 0u32
-    let up = pad(0u32)
-    assert a.key(0u32, mut up) is .None
+    assert sees(mut a, platform.BTN_SOUTH) == (.None, 0u32)
+    assert sees(mut a, 0u32) == (.None, 0u32)
     // With nothing asked, SELECT is the game's.
-    let own = pad(platform.BTN_SELECT | platform.BTN_SOUTH)
-    assert a.key(F5, mut own) is .None && own.seats[1].buttons == platform.BTN_SELECT | platform.BTN_SOUTH
+    let own = platform.BTN_SELECT | platform.BTN_SOUTH
+    assert sees(mut a, own) == (.None, own) && a.key(F5) is .None
+}
+
+test "so do the pads of a game that seats them itself, and the row names what was used last" {
+    let a = Ask { message: "Jump" }
+    let pads = [platform.RawPadState {}; 8]
+    for (buttons, want) in [(platform.BTN_SELECT, Option<AskKey>.None), (platform.BTN_SELECT | platform.BTN_EAST, .Some(.Again)), (platform.BTN_SELECT | platform.BTN_NORTH, .Some(.Refuse)), (platform.BTN_NORTH, .None)] {
+        pads[6].buttons = buttons
+        pads[6].ui_buttons = buttons
+        pads[2].buttons = platform.BTN_WEST
+        a.take_pads(mut pads)
+        assert a.key(0u32) == want && pads[6].buttons == 0u32 && pads[6].ui_buttons == 0u32 && pads[2].buttons == platform.BTN_WEST && a.on_pad
+    }
+    assert a.key(0u32, true) is .None && !a.on_pad
 }
 
 test "function keys answer an ask" {
     let a = Ask { message: "Jump" }
-    for (k, want) in [(F5, AskKey.Next), (F6, AskKey.Again), (F7, AskKey.Refuse)] {
-        let f = pad(0u32)
-        assert a.key(k, mut f) == .Some(want)
-    }
+    for (k, want) in [(F5, AskKey.Next), (F6, AskKey.Again), (F7, AskKey.Refuse)] { assert a.key(k) == .Some(want) }
 }
 
-test "a card shows any message in any window" {
-    let all = provide { std.sys.SystemFs } { pens()? }
+test "the panels write any text" {
     assert wrap("one two three", 7) == ["one two", "three"] && wrap("abcdefgh", 3) == ["abc", "def", "gh"] && wrap("", 5).is_empty() && wrap("éééé", 3) == ["é", "é", "é", "é"] && wrap("é", 1) == ["é"]
     assert plain("it\u{2019}s \u{2014} \u{00E9}\n\u{1F600}") == "it's - ? ?"
-    for (w, h) in [(1280.0f32, 720.0f32), (200.0f32, 100.0f32), (1.0f32, 1.0f32)] {
-        for ink in mut all {
-            let l = Layer {}
-            ink.fit(w, 1.0f32, .Normal)
-            Ask { message: "Do \u{1F600} averyveryveryveryveryveryverylongword" }.card(TapeView {}, w, h, ink, mut l)
-            assert l.quads.len() + l.glyphs.len() > 1
-        }
-    }
+    assert as_sentence("the game stopped") == "The game stopped." && as_sentence("") == "." && as_sentence("é") == "é."
+}
+
+/// The row by its keys, its clicks and a pad: asked, recorded, started over, repeated and sent, and what was just played.
+priv fn use_ask(mut p: Play, mut s: Stage, window: sdl3.Session, view: render.Session, world: jolt.World, mixer: audio.Mixer) needs { Raw, host.Raw, host.Outside, sdl3.Raw, jolt.Raw, audio.Raw, platform.Render, platform.Gpu, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { core.Diagnostic, std.sys.IoError } {
+    // This window draws nothing, so there are no pictures. `dev_proof` has them.
+    let state_file = std.mem.take(mut p.state_file)
+    p.pictures = ""
+    p.recorded = ""
+    p.deck.bar.size = .Bar
+    for _ in 0..12 { let _ = s.go(mut p, [], in_window(), window, view, world, mixer)? }
+    let ask = Command { cmd: "ask", message: "Run at the crate", path: "dev/takes/1" }
+    // What is kept is of a build that is over, or too short: then there is no such button.
+    p.dvr.start(p.game.tick_count())
+    p.game.checkpoint()?
+    p.dvr.keep(p.game.last_checkpoint(), loads_of(p.ctx))
+    let _ = s.go(mut p, [ask.clone()], in_window(), window, view, world, mixer)?
+    assert p.deck_view().ask.now == .Asked
+    assert p.deck_view().ask.sends == 0u64
+    assert p.deck.bar.ask.sends.is_empty()
+    assert p.deck_facts().slashes() == .Blue
+    let row = p.deck.bar.ask_row.at
+    assert row.h == 34.0f32 && row.x == 0.0f32 && row.y + row.h == p.deck.bar.area.y && row.w < 640.0f32 && std.hot.with_box<Kept, f32>(p.ctx) { k => k.covered } == 32.0f32
+    let refused = s.go(mut p, [cmd("key", "F6")], in_window(), window, view, world, mixer)?
+    assert refused.contains("dvr.too_short")
+    assert p.ask.is_open()
+    assert p.tape.mode == .Off
+    assert p.deck.bar.ask.bad
+    assert p.deck_view().ask.said.contains("F5 records")
+    // It says so for some seconds, and then the words are back.
+    p.ask.pass(9.0f32)
+    for _ in 0..50 { let _ = s.go(mut p, [], in_window(), window, view, world, mixer)? }
+    assert !p.deck.bar.ask.bad
+    assert p.deck.bar.ask.words == "Run at the crate"
+    assert p.deck.bar.ask.sends.starts_with("Send last ")
+
+    // A click is the button's, and the game does not see it.
+    let at = p.deck.bar.ask_row.at
+    let _ = s.go(mut p, [], mouse_at(at.x + 60.0f32, at.y + 17.0f32, true), window, view, world, mixer)?
+    assert p.deck.mouse == .Runner
+    assert s.f.input.seats[0].mouse_buttons == 0u32
+    assert p.tape.mode == .Off
+    let _ = s.go(mut p, [], in_window(), window, view, world, mixer)?
+    // Recorded, started over, recorded, repeated, once more, and skipped: ADR 0011.
+    let _ = s.go(mut p, [cmd("key", "F5")], in_window(), window, view, world, mixer)?
+    assert p.tape.mode == .Recording
+    assert p.deck_view().ask.now == .Recording
+    let began = p.game.tick_count()
+    let _ = s.go(mut p, [], in_window(), window, view, world, mixer)?
+    let _ = s.go(mut p, [cmd("key", "F6")], in_window(), window, view, world, mixer)?
+    assert p.tape.mode == .Off
+    assert p.game.tick_count() <= began
+    assert p.ask.is_open()
+    for want in [TapeMode.Recording, .Looping] { let _ = s.go(mut p, [cmd("key", "F5")], in_window(), window, view, world, mixer)?; assert p.tape.mode == want }
+    assert p.deck_view().ask.now == .Repeating
+    assert s.go(mut p, [cmd("key", "F7")], in_window(), window, view, world, mixer)?.contains("\"answer\":\"refused\"")
+    assert !p.ask.is_open()
+    assert p.deck.bar.ask_row.at.h == 0.0f32
+    let _ = s.go(mut p, [cmd("stop", "")], in_window(), window, view, world, mixer)?
+
+    // What was just played. A folder that cannot be written leaves the game and the question as they were, also while it is held.
+    for _ in 0..30 { let _ = s.go(mut p, [], in_window(), window, view, world, mixer)? }
+    std.sys.write_text("dev/file", "x")?
+    let _ = s.go(mut p, [cmd("key", "F8"), Command { path: "dev/file/1", ..ask.clone() }], in_window(), window, view, world, mixer)?
+    let _ = s.go(mut p, [], stroke(platform.KEY_LEFT), window, view, world, mixer)?
+    assert p.scrub.on
+    let (stood, state, ticks) = (p.scrub.at, as_it_is(p)?, p.tape.view().ticks)
+    let lost = s.go(mut p, [cmd("key", "F6")], in_window(), window, view, world, mixer)?
+    assert lost.contains("dvr.io_error")
+    assert p.scrub.on
+    assert p.scrub.at == stood
+    assert as_it_is(p)? == state
+    assert p.ask.is_open()
+    assert p.tape.mode == .Off
+    assert p.tape.view().ticks == ticks
+    assert !p.sending
+    // Up to the tick that is shown, with SELECT + B.
+    let _ = s.go(mut p, [cmd("unask", ""), ask.clone()], in_window(), window, view, world, mixer)?
+    let (first, last) = p.past_to_send()?
+    assert last == stood
+    assert last - first >= LEAST_PAST
+    let end = as_it_is(p)?
+    let chord = in_window()
+    chord.seats[1] = platform.SeatInput { active: 1u32, family: .Xbox, buttons: platform.BTN_SELECT | platform.BTN_EAST }
+    let sent = s.go(mut p, [], chord, window, view, world, mixer)?
+    assert !sent.contains("diagnostic")
+    assert p.tape.mode == .Looping
+    assert p.tape.view().ticks == last - first
+    assert !p.scrub.on
+    assert !p.ask.is_open()
+    assert p.deck.bar.ask.now == .Nothing
+    assert p.sending
+    assert is_there_file("dev/takes/1/take.json")
+    assert !sent.contains("\"asked\"")
+    assert p.talk.told.starts_with("Sent")
+    // The first pass makes the pictures, ends where the game was, and then the answer goes out.
+    let said = ""
+    for _ in 0..(last - first) / 3u64 + 2u64 { said.push(s.go(mut p, [], in_window(), window, view, world, mixer)?) }
+    assert said.contains("\"event\":\"asked\",\"answer\":\"sent\",\"take\":\"dev/takes/1\",\"ticks\":${last - first}") && said.contains("\"same\":true") && !p.sending && p.tape.mode == .Looping && !end.is_empty()
+    assert is_there_file("dev/takes/1/trace.jsonl")
+    assert is_there_file("dev/takes/1/timeline.jsonl")
+    let _ = s.go(mut p, [cmd("stop", "")], in_window(), window, view, world, mixer)?
+    // Along the upper edge, and without a deck.
+    p.deck.bar.ask_top = true
+    p.deck.bar.size = .Off
+    let _ = s.go(mut p, [ask.clone()], in_window(), window, view, world, mixer)?
+    assert p.deck.bar.ask_row.at.y == 0.0f32
+    assert p.deck.bar.ask_row.at.h == 34.0f32
+    p.deck.bar.ask_top = false
+    let _ = s.go(mut p, [cmd("unask", "")], in_window(), window, view, world, mixer)?
+    p.deck.bar.size = .Bar
+    p.state_file = state_file
 }
 
 test "a take comes back from its file as it was" {

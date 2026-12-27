@@ -117,6 +117,7 @@ pub fn DevArgs.pass_on(a: DevArgs) -> Vec<str> {
     if a.setup.seconds is .Some(n) { out.push("--dvr"); out.push("${n}") }
     if a.setup.keyframe is .Some(n) { out.push("--keyframe"); out.push("${n}") }
     if !a.setup.text.is_empty() { out.push("--text"); out.push(a.setup.text.clone()) }
+    if !a.setup.ask.is_empty() { out.push("--ask"); out.push(a.setup.ask.clone()) }
     out
 }
 

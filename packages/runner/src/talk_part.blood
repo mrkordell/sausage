@@ -228,10 +228,10 @@ pub fn Play.send_reply(mut p: Play) needs { std.sys.Stdio } fails { std.sys.IoEr
     if words.is_empty() { return }
     p.talk.typing = false
     p.end_message(i, words, false)?
-    p.talk.told = "Sent"
-    p.talk.told_for = TOLD_FOR
-    p.talk.stale = true
+    p.talk.tell("Sent")
 }
+/// Says something in the bar for a moment.
+pub fn Talk.tell(mut t: Talk, words: str) { t.told = words.clone(); t.told_for = TOLD_FOR; t.stale = true }
 pub fn Talk.pass(mut t: Talk, dt: f32) { if t.told_for > 0.0f32 { t.told_for -= dt; if t.told_for <= 0.0f32 { t.told = "" } } }
 
 // -------- the keyboard --------

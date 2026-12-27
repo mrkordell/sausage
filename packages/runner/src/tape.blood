@@ -197,6 +197,11 @@ pub fn Tape.play(mut t: Tape, mut game: host.Session) needs { host.Raw, host.Out
     t.every = 0u64
 }
 
+/// The recording is over and ends where the game is now, which the first pass is compared with.
+pub fn Tape.end_here(mut t: Tape, mut game: host.Session) needs { host.Raw, host.Outside, audio.Raw } fails { core.Diagnostic } { t.end = .Some(fingerprint(mut game)?) }
+/// Starts to repeat a tape that is whole. `rewind` comes next.
+pub fn Tape.play_again(mut t: Tape) { t.mode = .Looping; t.passes = 0u64; t.every = 0u64 }
+
 /// Ends a pass. Whether it ended where the one before did; None when there is nothing to compare it with.
 pub fn Tape.finish_pass(mut t: Tape, mut game: host.Session) -> Option<bool> needs { host.Raw, host.Outside, audio.Raw } fails { core.Diagnostic } {
     let now = fingerprint(mut game)?

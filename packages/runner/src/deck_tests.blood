@@ -112,6 +112,7 @@ test "the deck begins as it was left, and a word on the command line goes first"
         shown.begin("bar", true, "dev")?
         assert quiet.bar.size == .Off && shown.bar.size == .Bar && quiet.file.is_empty()
     }
+    assert parse_options(["--lib", "g", "--ask", "top"])?.ask_top && !parse_options(["--lib", "g", "--ask=bottom"])?.ask_top && (try { let _ = parse_options(["--lib", "g", "--ask", "left"])?; "" } catch { d => d.field }) == "--ask"
     let o = parse_options(["--lib", "g", "--deck", "line"])?
     assert o.deck == "line"
     let d = try { let _ = parse_options(["--lib", "g", "--deck=lien"])?; core.Diagnostic {} } catch { d => d }

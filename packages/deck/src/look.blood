@@ -122,6 +122,15 @@ pub fn Pens.say_within(mut p: Pens, face: Face, words: str, x: f32, mid: f32, px
     let _ = p.say(face, dots, end, mid, px, c, mut out)
 }
 
+/// A line that goes on, up to where the room ends, with an ellipsis after it.
+pub fn Pens.write_cut(mut p: Pens, face: Face, line: [u8], x: f32, mid: f32, px: f32, room: f32, c: core.Color, mut out: ui.DrawList) {
+    // `measure` and `say` have the buffer that `line` may be in, so the dots are written as bytes.
+    let dots = [46u8, 46u8, 46u8]
+    let cut = p.fits(face, line, px, room - p.width(face, dots, px))
+    let end = p.write(face, line[0u64..cut], x, mid, px, c, mut out)
+    let _ = p.write(face, dots, end, mid, px, c, mut out)
+}
+
 // -------- shapes --------
 
 pub fn fill(mut out: ui.DrawList, r: core.Rect, c: core.Color) { if r.w > 0.0f32 && r.h > 0.0f32 { out.add_quad(platform.UiQuad2 { rect: r, fill: c }) } }

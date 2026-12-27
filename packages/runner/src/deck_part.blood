@@ -54,6 +54,8 @@ pub struct DeckView {
     pub messages: Vec<MessageView> = []
     pub showing: str = ""
     pub typing: bool = false
+    /// What an agent asks to be shown.
+    pub ask: AskView = AskView {}
 }
 /// A watched value: how often it was read in what is kept, and the last of it.
 @derive(std.Json)
@@ -135,6 +137,7 @@ pub fn Play.show_deck(mut p: Play, mut k: Kept, w: f32, h: f32, density: f32) ->
     let f = p.deck_facts()
     p.fill_tape(k.told, f, w, h, density)
     p.fill_state()
+    p.fill_ask()
     if !p.deck.bar.has_tape && p.deck.bar.covers > 0.0f32 && !f.held { p.note_costs(k.told) }
     let words = p.deck_words(f, k.told)
     p.deck.bar.draw(f, words, w, h, density, mut k.deck)
@@ -169,7 +172,7 @@ pub fn Play.deck_view(p: Play) -> DeckView {
     if d.has_frame { open.push("frame") }
     if d.has_state { open.push("state") }
     let (from, to) = if d.has_tape { (d.tape.from, d.tape.to) } else { (0u64, 0u64) }
-    DeckView { size: d.shown(f).name(), open, from, to, watched: [watched_view(w) for w in d.tape.watched], messages: p.talk.view(), showing: p.talk.shown_id(), typing: p.talk.typing || p.state.typing, state: f.state().word(), slashes: f.slashes(), height: d.area.h, inset, mouse: p.deck.mouse, us: p.deck.us }
+    DeckView { size: d.shown(f).name(), open, from, to, watched: [watched_view(w) for w in d.tape.watched], messages: p.talk.view(), showing: p.talk.shown_id(), typing: p.talk.typing || p.state.typing, ask: p.ask_view(), state: f.state().word(), slashes: f.slashes(), height: d.area.h, inset, mouse: p.deck.mouse, us: p.deck.us }
 }
 
 /// Whether the mouse is the runner's in this frame, for what lies at (x, y).
@@ -190,6 +193,9 @@ pub fn Play.press_deck(mut p: Play, mouse: Option<ui.SeatNav>) -> u32 needs { st
         .Record => F5,
         .Tape => F9,
         .State => F10,
+        .AskNext => F5,
+        .AskAgain => F6,
+        .AskSkip => F7,
         other => { p.deck.asked = .Some(other); 0u32 },
     }
 }
