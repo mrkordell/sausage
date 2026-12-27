@@ -321,7 +321,7 @@ Each slice is complete and leaves `sausage dev` usable. A slice takes out what i
 
 **Measured** in Ragball at 1280 by 720, without a window, 300 frames each, once with the bar and once without: laying the bar out took 9 us in the frame we looked at, `ui_overlay` is under 0.05 ms in both, `gpu_submit` 0.6 and 0.5 ms and the frame 1.2 ms in both at the median. No tick used the heap. The time on the GPU was not measured.
 
-**Checked:** `dev_proof --deck`, `--code`, `--edit`, `--state` and `--spine` on Linux, and pictures of Ragball in each state. A real window, a mouse in a hand, a display with a density above 1, Windows and macOS were not: `dev-proof-deck` in `compat/checks.toml` says what to look at.
+**Checked:** `dev_proof --deck`, `--code`, `--edit`, `--state` and `--spine` on Linux, and pictures of Ragball in each state. A real window, a mouse in a hand, a display with a density above 1, Windows and macOS were not: `deck-by-hand` in `compat/checks.toml` says what to look at.
 
 ### Slice 2a
 
