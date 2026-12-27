@@ -2,6 +2,7 @@
 
 - **Date:** 2026-12-23
 - **Status:** Accepted *(Blood-source staging is explicitly transitional; native static-lib caching is permanent)*
+- **Amended by:** [ADR 0104](0104-releases-versioning-and-installation.md) (`[engine] version = "X.Y.Z"` release pinning replaces Git-URL/commit pinning in `sausage.lock`)
 
 ## Context
 Console targets (Switch, PS5, Xbox) and iOS/tvOS require **100% static linking** for shipping builds—no runtime `dlopen` of engine or game code. At the same time, consumer game repositories (`my-game` and future games) need to depend on Sausage's Ring 0, Ring 1, and Ring 2 packages without breaking Three-Ring `allow_ffi` isolation or slowing down local co-development.
@@ -15,7 +16,7 @@ Empirical testing against **Blood `0.0.19`** (`#5e13f0cd`) established three har
 1. **100% Static Ship Builds (`app/`):** Production builds (`sausage build --release`) compile and statically link all Sausage Blood packages, game Blood packages, and target native static archives (`.a` / `.lib`) into one self-contained executable. Dynamic `cdylib` hot-reload is strictly a desktop `sausage dev` concern.
 2. **Declare engine source in `sausage.toml` + `sausage.lock`:**
    - Local co-development: `path = "../sausage"` (or `$SAUSAGE_HOME` override / auto-discovery next to the `sausage` binary).
-   - Pinned team/CI builds: `git` URL + 40-hex commit rev in `sausage.lock`.
+   - ~~Pinned team/CI builds: `git` URL + 40-hex commit rev in `sausage.lock`.~~ *(Replaced by pinned release toolchains `[engine] version = "X.Y.Z"` in `sausage.toml`; see [ADR 0104](0104-releases-versioning-and-installation.md).)*
 3. **Implement `sausage sync` to stage gitignored `.sausage/`:**
    - Incrementally copies Sausage's Blood packages (since [ADR 0074](0074-core-and-optional-modules.md) only those that the game's manifests reach) into `.sausage/packages/` as real workspace directories, skipping byte-identical files so Blood's incremental compiler cache stays warm (<10 ms when unchanged).
    - Populates `.sausage/vendor/<target>/` from a **machine-wide static-library cache** (`~/.cache/sausage/native/<dep-hash>/<target>/`) so SDL3, JoltPhysics, ENet, and console-target archives build once per machine/target rather than per game or agent worktree.
