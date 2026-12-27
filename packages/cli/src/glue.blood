@@ -279,8 +279,8 @@ pub fn write_glue(p: Project) needs { std.sys.Fs } fails { core.Diagnostic, std.
     let modules = modules_of(p)
     let _ = write_changed("${dir}/package.blood", std.bytes.of_str(glue_manifest(p, modules)))?
     let _ = write_changed("${dir}/src/glue.blood", std.bytes.of_str(glue_source(p, modules)))?
-    // `sausage check` looks at the glue too, also before the first build.
-    if !file_exists("${dir}/${BUILT_BY_FILE}") { let _ = write_changed("${dir}/${BUILT_BY_FILE}", std.bytes.of_str(built_by("", "")))? }
+    // `sausage check` looks at the glue too, also before the first build. One that an older engine wrote lacks what the glue asks of it.
+    if !(std.sys.Fs.read_text("${dir}/${BUILT_BY_FILE}") ?? "").contains("const BUILT_WITH: ") { let _ = write_changed("${dir}/${BUILT_BY_FILE}", std.bytes.of_str(built_by("", "")))? }
     write_host(p, modules)?
 }
 
@@ -363,5 +363,9 @@ test "the glue is written once" {
         std.sys.write_text(by, built_by("0.0.23 (#304e45c1)", "0.0.1 checkout /e"))?
         write_glue(Project {})?
         assert std.sys.Fs.read_text(by)?.contains("namespace sausage_glue\n\npriv const BUILT_BY: str = \"0.0.23 (#304e45c1)\"\npriv const BUILT_WITH: str = \"0.0.1 checkout /e\"\n")
+        // An engine before ADR 0104 did not say with which engine.
+        std.sys.write_text(by, "namespace sausage_glue\n\npriv const BUILT_BY: str = \"0.0.23\"\n")?
+        write_glue(Project {})?
+        assert std.sys.Fs.read_text(by)? == built_by("", "")
     }
 }

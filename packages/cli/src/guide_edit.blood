@@ -67,7 +67,7 @@ Only the game knows how it draws. It says so in a package of its own, editor/, w
 
 ## In the window: F4 and the handles
 
-`sausage editor` is `sausage dev` with the editor open, and F4 in the game's window opens and shuts it. It is about the scene that the game shows. While it is open the game stands still: it has no ticks, F5 to F8 do nothing, `sausage request` and `sausage loop` are refused with edit.is_open, and no key that you press is for the game. While the game is online it does not open (edit.online_unsupported). It is for a mouse and a keyboard.
+`sausage editor` is `sausage dev` with the editor open, and F4 in the game's window opens and shuts it. It is about the scene that the game shows. While it is open the game stands still: it has no ticks, F5 to F10 do nothing, `sausage request` and `sausage loop` are refused with edit.is_open, and no key that you press is for the game. While the game is online it does not open (edit.online_unsupported). It is for a mouse and a keyboard.
 
 - A click takes what is under the mouse: the whole thing first, then the part that was hit, and then what is behind. With Ctrl or Shift it takes one more, or lets one go. A marker, a light, a figure with bones and all else without a mesh is taken by its dot.
 - Pull an arrow to go along one axis, a square for two, and a ring to turn around one. Outlines show where it will be, and nothing moves before the button is up. Then it is one change, made as `sausage edit` makes it, with an undo of its own. Escape drops it, and so does a change that somebody else makes meanwhile.

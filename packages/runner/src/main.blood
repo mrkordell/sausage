@@ -96,8 +96,6 @@ pub struct Play {
     pub dvr: Dvr = Dvr {}
     pub ticks_since_audio_gc: u64 = 0u64
     pub scrub: Scrub = Scrub {}
-    pub strip: Strip = Strip {}
-    pub hud: PerfHud = PerfHud.new()
     pub panel: StatePanel = StatePanel {}
     pub ink: Ink = Ink {}
     pub text: ui.TextSize = .Normal
@@ -499,7 +497,8 @@ pub fn Play.save(p: Play, window: sdl3.Session, view: render.Session, world: jol
     let state = p.game.inspect()?
     if state.is_empty() { state = "null" }
     let at = p.game.tick_count()
-    let (perf, haptics, pads) = std.hot.with_box<Kept, (str, str, str)>(p.ctx) { k => (std.json.encode(k.told.view(at, p.hud.mode)), std.json.encode((if p.scrub.on || p.game.is_halted() { [platform.RumbleState {}; 4] } else { k.rumble }).to_vec()), std.json.encode(pads_view(k, p.injected))) }
+    let hud = p.hud_mode()
+    let (perf, haptics, pads) = std.hot.with_box<Kept, (str, str, str)>(p.ctx) { k => (std.json.encode(k.told.view(at, hud)), std.json.encode((if p.scrub.on || p.game.is_halted() { [platform.RumbleState {}; 4] } else { k.rumble }).to_vec()), std.json.encode(pads_view(k, p.injected))) }
     let text = "{\"tick\":${p.game.tick_count()},\"halted\":${p.game.is_halted()},\"render\":${std.json.encode(view.stats())},\"lamp_shadows\":${std.json.encode(view.lamp_shadows())},\"gpu\":${std.json.encode(window.stats())},\"window\":${std.json.encode(window_view(window))},\"host\":${std.json.encode(told_host(p.ctx))},\"physics\":${std.json.encode(world.stats())},\"audio\":${std.json.encode(mixer.view())},\"stale\":{\"code\":${p.stale_code},\"assets\":${p.stale_assets}},\"assets\":${std.json.encode(std.hot.with_box<Kept, FilesView>(p.ctx) { k => k.files.view() })},\"memory\":${std.json.encode(std.hot.with_box<Kept, MemoryView>(p.ctx) { k => k.memory() })},\"tape\":${std.json.encode(p.tape.view())},\"dvr\":${std.json.encode(p.dvr_view())},\"keeper\":${std.json.encode(p.keeper_view())},\"state_panel\":${std.json.encode(p.panel.view())},\"perf\":${perf},\"haptics\":${haptics},\"pads\":${pads},\"modules\":${modules_view(p.ctx)},\"editor\":${p.editing_view()},\"deck\":${std.json.encode(p.deck_view())},\"state\":${state}}\n"
     // Not `write` or `write_atomic`: those also wait for the disk, 20 ms of it, which would show as a stutter.
     let next = "${p.state_file}.next"
@@ -545,7 +544,6 @@ pub fn Play.report_refusals(mut p: Play, view: render.Session, world: jolt.World
 pub fn Play.show(mut p: Play, input: platform.InputFrame, density: f32) {
     let tape = p.tape.view()
     let (w, h) = (input.view_w.to_f32(), input.view_h.to_f32())
-    let dvr = p.dvr_view()
     let k: Kept = std.hot.box_take(p.ctx)
     k.input = input
     k.tape = tape
@@ -553,11 +551,9 @@ pub fn Play.show(mut p: Play, input: platform.InputFrame, density: f32) {
     h -= p.show_deck(mut k, w, h, density)
     p.ink.fit(w, density, p.text)
     for l in mut k.layers { l.clear() }
-    if p.strip.shown { p.strip.draw(k.told, dvr, p.scrub.said, w, h, p.ink, mut k.layers[0]) }
-    if p.hud.mode != .Off { p.hud.draw(k.told, dvr.at, w, h, p.ink, p.text, mut k.layers[1]) }
-    if p.panel.shown { p.panel.draw(w, if p.strip.shown { p.strip.top(h) } else { h }, p.ink, mut k.layers[2]) }
-    if p.ask.is_open() { p.ask.card(tape, w, h, p.ink, mut k.layers[3]) }
-    if !p.editing.notice.is_empty() { p.editing.card(w, h, p.ink, mut k.layers[3]) }
+    if p.panel.shown { p.panel.draw(w, h, p.ink, mut k.layers[0]) }
+    if p.ask.is_open() { p.ask.card(tape, w, h, p.ink, mut k.layers[1]) }
+    if !p.editing.notice.is_empty() { p.editing.card(w, h, p.ink, mut k.layers[1]) }
     std.hot.box_put(p.ctx, move k)
 }
 
@@ -600,11 +596,10 @@ priv fn play_on(o: Options, ctx: u64, window: sdl3.Session, view: render.Session
     try { view.prepare_fights()? } catch { d => { p.look_after = 0u64; emit_diagnostic("diagnostic", d)? } }
     p.look_later()
     p.packs = pack_set_of(ctx)
-    p.strip.pinned = o.timeline
-    p.strip.shown = o.timeline
     p.text = o.text
     p.editing.asked = o.edit
     p.deck.begin(o.deck, o.headless, if o.state_file.is_empty() { "" } else { dev_folder(p) })?
+    if o.timeline { p.show_tape(true) }
     if !o.font.is_empty() { try { p.deck.bar.pens = load_pens(std.path.parent(o.font) ?? ".")? } catch { d => emit_diagnostic("diagnostic", d)? } }
     if !o.font.is_empty() { try { let (font, face) = load_font(o.font)?; p.ink.font = .Some(move font); p.editing.face = face } catch { d => emit_diagnostic("diagnostic", d)? } }
     let channels = read_channels_of(o)?

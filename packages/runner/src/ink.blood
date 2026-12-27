@@ -14,6 +14,11 @@ pub struct Layer {
 pub fn Layer.clear(mut l: Layer) { l.quads.clear(); l.glyphs.clear() }
 pub fn Layer.fill(mut l: Layer, r: core.Rect, c: ui.Color) { l.quads.push(quad(r.x, r.y, r.w, r.h, c)) }
 
+priv fn quad(x: f32, y: f32, w: f32, h: f32, c: ui.Color) -> platform.UiQuad { platform.UiQuad { x, y, w, h, r: c.r, g: c.g, b: c.b, a: c.a } }
+priv fn inside(r: core.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+/// How many letters fit.
+priv fn letters(px: f32, cell: f32) -> u64 { std.num.max(0.0f32, px / cell).to_u64() }
+
 /// A pen, and the measures that everything in a panel follows from.
 pub struct Ink {
     pub font: Option<ui.Mono> = .None
@@ -63,21 +68,8 @@ pub fn faint() -> ui.Color { ui.Color.rgb(0.50f32, 0.55f32, 0.64f32) }
 pub fn alarm() -> ui.Color { ui.Color.rgb(1.0f32, 0.45f32, 0.40f32) }
 pub fn fine() -> ui.Color { ui.Color.rgb(0.35f32, 0.80f32, 0.45f32) }
 
-// -------- columns --------
+// -------- numbers --------
 
-/// The text in exactly `cells` letters of ASCII, cut or filled up on the right.
-pub fn on_left(text: str, cells: u64) -> str {
-    let out = observe.short(text, cells)
-    while out.len() < cells { out.push(" ") }
-    out
-}
-/// Filled up on the left, for numbers. What is longer stays whole.
-pub fn on_right(text: str, cells: u64) -> str {
-    let out = ""
-    for _ in std.num.min(text.len(), cells)..cells { out.push(" ") }
-    out.push(text)
-    out
-}
 /// One digit after the point, and none when it is a zero in a large number.
 pub fn amount(x: f32) -> str {
     let s = observe.tenths(x)

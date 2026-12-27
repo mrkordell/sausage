@@ -72,7 +72,6 @@ pub struct Before {
     /// A recording, which steps and branches change.
     pub tape: Option<Tape>
     pub scrub: Scrub
-    pub shown: bool
     /// What was told of ticks that a branch forgets; else only the newest tick, after which steps add.
     pub told: Option<Told>
     pub newest: u64
@@ -88,7 +87,7 @@ pub fn Play.before(mut p: Play) -> Before needs { host.Raw, host.Outside, audio.
     let past = p.scrub.on && p.scrub.at < p.dvr.newest()
     Before {
         at: p.newest_key(), dvr: p.dvr.clone(), tape: if p.tape.mode == .Recording { .Some(p.tape.clone()) } else { .None },
-        scrub: p.scrub.clone(), shown: p.strip.shown, told: if past { .Some(std.hot.with_box<Kept, Told>(p.ctx) { k => k.told.clone() }) } else { .None },
+        scrub: p.scrub.clone(), told: if past { .Some(std.hot.with_box<Kept, Told>(p.ctx) { k => k.told.clone() }) } else { .None },
         newest: p.dvr.newest(), gain: master_gain(p), seating: seating_now(p.ctx), keys: live_keys(window_of(p)),
     }
 }
@@ -104,7 +103,7 @@ priv fn master_gain(p: Play) -> f32 needs { audio.Raw } {
 /// back also when that traps, and the game then stays stopped, as after new code that traps.
 pub fn Play.undo(mut p: Play, move b: Before) needs { Raw, host.Raw, host.Outside, audio.Raw, sdl3.Raw, std.Unsafe } fails { core.Diagnostic } {
     let (held, cursor) = (p.scrub.on, p.scrub.cursor)
-    let Before { at, dvr, tape, scrub, shown, told, newest, gain, seating, keys } = b
+    let Before { at, dvr, tape, scrub, told, newest, gain, seating, keys } = b
     let (build, turns) = (p.dvr.build, p.dvr.turns)
     p.dvr = move dvr
     p.dvr.build = std.num.max(build, p.dvr.build)
@@ -116,7 +115,6 @@ pub fn Play.undo(mut p: Play, move b: Before) needs { Raw, host.Raw, host.Outsid
     let failed = try { let _ = p.enter(.Back(at))?; Option<core.Diagnostic>.None } catch { d => .Some(d) }
     let _ = sdl3.Raw.bind_keys(window_of(p), keys.view_of())
     p.scrub = move scrub
-    p.strip.shown = shown
     set_replaying(p, p.scrub.on)
     audio.Raw.set_bus_gain(mixer_of(p), platform.AudioBus.Master.index(), gain)
     put_seating(p.ctx, seating)
@@ -132,7 +130,7 @@ priv fn Play.carry_out(mut p: Play, c: Command, mut edited: bool) -> str needs {
         text
     }
     if c.step > 0u64 { p.step(c.step)? }
-    if c.hold == "resume" { go_on(mut p)?; p.strip.shown = p.strip.pinned }
+    if c.hold == "resume" { go_on(mut p)? }
     reply
 }
 

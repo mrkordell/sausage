@@ -15,6 +15,16 @@ pub struct DeckPart {
     pub mouse: MouseOwner = .Nobody
     /// Whether there is a pointer at all: a game may have it locked.
     pub no_pointer: bool = false
+    pub nav: ui.NavTracker = ui.NavTracker {}
+    /// Whether a button is down that is the runner's.
+    pub pressed: bool = false
+    /// The tape was opened, and until somebody clicks on the game its mouse is free.
+    pub frees: bool = false
+    /// What a click asked for, until the frame carries it out.
+    pub asked: Option<deck.Action> = .None
+    /// From which level on `This frame` shows logs.
+    pub level: platform.LogLevel = .Info
+    priv filled: Filled = Filled {}
     /// What the last trap said.
     pub wrong: str = ""
     /// The size is kept here between runs. Empty keeps nothing.
@@ -30,11 +40,16 @@ pub struct DeckPart {
 
 /// How the deck was left.
 @derive(std.Json)
-priv struct DeckFile { size: str = "" }
+priv struct DeckFile { size: str = "", frame: bool = false }
 
-/// For the state file.
+/// For the state file. `open` has the parts that are drawn.
 @derive(std.Json)
-pub struct DeckView { pub size: str = "", pub state: str = "", pub slashes: deck.Slashes = .Grey, pub height: f32 = 0.0f32, pub inset: f32 = 0.0f32, pub mouse: MouseOwner = .Nobody, pub us: u32 = 0u32 }
+pub struct DeckView {
+    pub size: str = "", pub open: Vec<str> = [], pub state: str = "", pub slashes: deck.Slashes = .Grey, pub height: f32 = 0.0f32, pub inset: f32 = 0.0f32, pub mouse: MouseOwner = .Nobody, pub us: u32 = 0u32
+    /// The ticks of the tape that are in sight, both 0 without it.
+    pub from: u64 = 0u64
+    pub to: u64 = 0u64
+}
 
 /// The size to begin with: the one that was asked for, else the one it was left in, else the bar. Without a window there is no
 /// deck unless somebody asks.
@@ -46,14 +61,17 @@ pub fn DeckPart.begin(mut d: DeckPart, asked: str, headless: bool, folder: str) 
     // One that is damaged, or not there yet, is no reason to begin without the bar.
     let left = try { std.json.decode<DeckFile>(std.sys.Fs.read_text(d.file)?)? } catch { std.sys.IoError { .. } | std.json.Bad { .. } | std.Malformed { .. } => DeckFile {} }
     if !left.size.is_empty() { d.bar.size = deck.read_size(left.size) ?? .Bar }
+    d.bar.with_frame = left.frame
 }
 
-/// F1: to the slashes and back. A deck that is off comes with its bar.
-pub fn DeckPart.fold(mut d: DeckPart) needs { std.sys.Fs } {
-    d.bar.size = if d.bar.size == .Bar { .Line } else { .Bar }
-    // It is a convenience: a folder that cannot be written to is told of by the state file, which is there too.
-    if !d.file.is_empty() { write_now(d.file, "${std.json.encode(DeckFile { size: d.bar.size.name() })}\n") ?? () }
+/// Keeps how it was left. It is a convenience: a folder that cannot be written to is told of by the state file, which is there too.
+pub fn DeckPart.keep(d: DeckPart) needs { std.sys.Fs } {
+    if !d.file.is_empty() { write_now(d.file, "${std.json.encode(DeckFile { size: d.bar.size.name(), frame: d.bar.with_frame })}\n") ?? () }
 }
+/// F1: to the slashes and back.
+pub fn DeckPart.fold(mut d: DeckPart, f: deck.Facts) needs { std.sys.Fs } { d.bar.fold(f); d.keep() }
+/// F9: the tape, there or not. Opening it lets go of a cursor that the game has locked.
+pub fn DeckPart.toggle_tape(mut d: DeckPart, f: deck.Facts) needs { std.sys.Fs } { d.bar.toggle_tape(f); d.frees = d.bar.shown(f) == .Open; d.keep() }
 
 pub fn DeckPart.pass(mut d: DeckPart, dt: f32) {
     d.seconds += dt
@@ -71,17 +89,21 @@ pub fn Play.deck_facts(p: Play) -> deck.Facts {
     let tape = p.tape.view()
     deck.Facts {
         crashed: p.game.is_halted(), refused: p.stale_code || p.stale_assets, editing: p.editing.on, held: p.scrub.on, looping: tape.mode == .Looping, recording: tape.mode == .Recording,
-        asked: p.ask.is_open(), has_past: p.dvr.oldest() is .Some(_), perf_shown: p.hud.mode != .Off, state_shown: p.panel.shown, tape_at: tape.at, tape_ticks: tape.ticks,
+        asked: p.ask.is_open(), has_past: p.dvr.oldest() is .Some(_), replaying: p.scrub.replays, around: p.scrub.around, state_shown: p.panel.shown, tape_at: tape.at, tape_ticks: tape.ticks,
         tick: if p.scrub.on { p.scrub.at } else { p.game.tick_count() }, newest: p.dvr.newest(), fps: p.deck.fps, seconds: p.deck.seconds,
     }
 }
 
-/// What the bar says, and whether it is an error.
-pub fn Play.deck_words(p: Play, f: deck.Facts) -> (str, bool) {
-    if f.crashed { return (p.deck.wrong.replace("\n", " "), true) }
-    if p.stale_code { return ("The newest code did not build. The last good build plays on, and the terminal has the error.", true) }
-    if p.stale_assets { return ("Files were refused. Those of before are still in use, and the terminal has the error.", true) }
-    (if f.held { p.scrub.said.clone() } else { "" }, false)
+/// What the bar says: what is under the mouse, an error, or what there is to a tick that is held.
+priv fn Play.deck_words(mut p: Play, f: deck.Facts, told: Told) -> deck.Words {
+    let over: Option<u64> = if p.deck.bar.has_tape && p.deck.bar.pointer is .Some((x, y)) && p.deck.bar.tape.has_tick(x, y) { p.deck.bar.tape.tick_at(x) } else { .None }
+    if f.crashed && !f.held { return deck.Words { said: p.deck.wrong.replace("\n", " "), bad: true } }
+    if over is .Some(tick) && !p.deck.bar.tape.dragged { return p.words_about(tick, told) }
+    if p.stale_code { return deck.Words { said: "The newest code did not build. The last good build plays on, and the terminal has the error.", bad: true } }
+    if p.stale_assets { return deck.Words { said: "Files were refused. Those of before are still in use, and the terminal has the error.", bad: true } }
+    if !f.held { return deck.Words {} }
+    if !p.scrub.said.is_empty() || !p.deck.bar.has_tape { return deck.Words { said: p.scrub.said.clone() } }
+    p.words_about(p.scrub.at, told)
 }
 
 /// Draws the deck for the next frame and tells the game's side what it covers. Returns its height.
@@ -89,11 +111,11 @@ pub fn Play.show_deck(mut p: Play, mut k: Kept, w: f32, h: f32, density: f32) ->
     let from = std.perf.now_ns()
     k.deck.clear()
     let f = p.deck_facts()
-    if p.deck.bar.size == .Bar && !f.held { p.note_costs(k.told) }
-    let (said, bad) = p.deck_words(f)
-    p.deck.bar.draw(f, said, bad, w, h, density, mut k.deck)
-    let u = deck.Units.of(density)
-    k.covered = p.deck.bar.size.within(h, u).covers(u)
+    p.fill_tape(k.told, f, w, h, density)
+    if !p.deck.bar.has_tape && p.deck.bar.covers > 0.0f32 && !f.held { p.note_costs(k.told) }
+    let words = p.deck_words(f, k.told)
+    p.deck.bar.draw(f, words, w, h, density, mut k.deck)
+    k.covered = p.deck.bar.covers
     p.deck.us = microseconds(from)
     p.deck.bar.area.h
 }
@@ -109,8 +131,7 @@ priv fn Play.note_costs(mut p: Play, told: Told) {
     for group in first..=last {
         let most = 0u32
         for tick in group * deck.MINI_TICKS..std.num.min(newest + 1u64, (group + 1u64) * deck.MINI_TICKS) {
-            let us = told.perf.us(tick, platform.CHAN_SIM, observe.SPAN_GAME_TICK).to_u64() + told.perf.us(tick, platform.CHAN_RENDER, observe.SPAN_GAME_DRAW).to_u64()
-            most = std.num.max(most, std.num.min(us, 0xFFFF_FFFFu64).to_u32())
+            most = std.num.max(most, told.perf.work(tick))
         }
         p.deck.bar.mini.note(group, most)
     }
@@ -119,7 +140,12 @@ priv fn Play.note_costs(mut p: Play, told: Told) {
 pub fn Play.deck_view(p: Play) -> DeckView {
     let f = p.deck_facts()
     let inset = std.hot.with_box<Kept, f32>(p.ctx) { k => k.covered }
-    DeckView { size: p.deck.bar.size.name(), state: f.state().word(), slashes: f.slashes(), height: p.deck.bar.area.h, inset, mouse: p.deck.mouse, us: p.deck.us }
+    let d = p.deck.bar
+    let open: Vec<str> = []
+    if d.has_tape { open.push("tape") }
+    if d.has_frame { open.push("frame") }
+    let (from, to) = if d.has_tape { (d.tape.from, d.tape.to) } else { (0u64, 0u64) }
+    DeckView { size: d.shown(f).name(), open, from, to, state: f.state().word(), slashes: f.slashes(), height: d.area.h, inset, mouse: p.deck.mouse, us: p.deck.us }
 }
 
 /// Whether the mouse is the runner's in this frame, for what lies at (x, y).
@@ -128,20 +154,46 @@ pub fn DeckPart.owns_mouse(mut d: DeckPart, over: bool, buttons: u32) -> bool {
     match d.mouse { .Nobody => over, .Runner => true, .Game => false }
 }
 
-/// A click on the bar does what its key does. Returns the function keys that this is, for the one way that they all go.
-pub fn Play.press_deck(mut p: Play, mouse: Option<ui.SeatNav>) -> u32 needs { Raw, host.Raw, host.Outside, audio.Raw, sdl3.Raw, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { core.Diagnostic, std.sys.IoError } {
+/// A click on the deck does what its key does. Returns the function keys that this is, for the one way that they all go. What
+/// has none is left for `carry_out_click`, where a tick that traps is told of as any other.
+pub fn Play.press_deck(mut p: Play, mouse: Option<ui.SeatNav>) -> u32 needs { std.sys.Fs } {
     let nav = mouse ?? return 0u32
     if !nav.mouse_clicked { return 0u32 }
     match p.deck.bar.press(nav.mouse_x, nav.mouse_y) ?? return 0u32 {
-        .Collapse => { p.deck.fold(); 0u32 },
+        .Collapse => { p.deck.fold(p.deck_facts()); 0u32 },
         .Hold => F8,
-        .Editor => { p.switch_editing(false)?; 0u32 },
         .Record => F5,
-        .Perf => F9,
+        .Tape => F9,
         .State => F10,
-        .Back => { if p.scrub.on { scrub_to(mut p, p.scrub.at - std.num.min(p.scrub.at, 1u64))? }; 0u32 },
-        .Forward => { if p.scrub.on { scrub_to(mut p, p.scrub.at + 1u64)? }; 0u32 },
-        .Save => { if p.scrub.on { p.save_part()? }; 0u32 },
-        .Seek(tick) => { stand_still(mut p)?; p.strip.shown = true; scrub_to(mut p, tick)?; 0u32 },
+        other => { p.deck.asked = .Some(other); 0u32 },
     }
+}
+
+/// What a click asked for that no function key does.
+pub fn Play.carry_out_click(mut p: Play) needs { Raw, host.Raw, host.Outside, audio.Raw, sdl3.Raw, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { core.Diagnostic, std.sys.IoError } {
+    let does = p.deck.asked.take() ?? return
+    match does {
+        .Editor => p.switch_editing(false)?,
+        .Frame => { p.deck.bar.with_frame = !p.deck.bar.with_frame; p.deck.keep() },
+        .Channel(c) => std.hot.with_box_mut<Kept, ()>(p.ctx) { mut k => k.told.channels.set(c, !k.told.channels.is_on(c)) },
+        .Level => { p.deck.level = next_level(p.deck.level) },
+        .Letters => { p.text = if p.text == .Compact { .Normal } else { .Compact } },
+        .Seek(tick) => p.look_at_tick(tick)?,
+        .Drag(tick) => { p.look_at_tick(tick)?; p.deck.bar.tape.dragged = true },
+        .Before => p.look_at_tick(p.dvr.newest() - std.num.min(p.dvr.newest(), 60u64))?,
+        _ if !p.scrub.on => (),
+        .Back => p.look_at_tick(p.scrub.at - std.num.min(p.scrub.at, 1u64))?,
+        .Forward => p.look_at_tick(p.scrub.at + 1u64)?,
+        .Replay => p.turn_replay(),
+        .Loop => p.turn_around(),
+        .Save => p.save_part()?,
+        _ => (),
+    }
+}
+/// Holds the game there. Without a past there is nothing to look at.
+priv fn Play.look_at_tick(mut p: Play, tick: u64) needs { Raw, host.Raw, host.Outside, audio.Raw, sdl3.Raw, std.Unsafe } fails { core.Diagnostic } {
+    if p.dvr.oldest() is .None { return }
+    stand_still(mut p)?
+    p.scrub.replays = false
+    scrub_to(mut p, tick)?
 }

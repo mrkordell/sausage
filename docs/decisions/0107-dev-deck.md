@@ -28,8 +28,8 @@ Decided by the user on the same day, after the reviews:
 | --- | --- | --- |
 | A yellow or red bar over the top 1/40 of the picture, a red dot, a blue line | `present` in [kept.blood](../../packages/runner/src/kept.blood) | Covers the game, says nothing in words |
 | The card of `ask` | [ask.blood](../../packages/runner/src/ask.blood) | Covers the lower middle of the game |
-| The strip, F8 | [timeline_hud.blood](../../packages/runner/src/timeline_hud.blood) | Covers the lower part of the very picture one stopped to look at |
-| The perf HUD, F9 | [perf_hud.blood](../../packages/runner/src/perf_hud.blood) | A second view of the same ticks |
+| The strip, F8 | `timeline_hud.blood`, gone since slice 2a | Covers the lower part of the very picture one stopped to look at |
+| The perf HUD, F9 | `perf_hud.blood`, gone since slice 2a | A second view of the same ticks |
 | The state tree, F10 | [state_panel.blood](../../packages/runner/src/state_panel.blood) | Covers the right side |
 
 Nothing in the window names F8, F9 or F10, so whoever has not read `sausage guide dvr` does not find them. An agent can ask for a recording and nothing else: it cannot say one sentence to the person who plays, or point at a place. A person can only answer by playing. There is no console.
@@ -270,7 +270,7 @@ Each slice is complete and leaves `sausage dev` usable. A slice takes out what i
 | Slice | Scope / files | Needs | Acceptance proof | State |
 | --- | --- | --- | --- | --- |
 | 1 | `packages/deck` with bar, slashes and collapsing; draw lists as overlays in `render`; the inset; clicks on the deck; fonts; `look --window`; removes banner, dot and loop line; Ragball and `sausage new` follow the inset | — | Runner tests: a press that begins on one side and ends on the other, the wheel, the inset with the deck open, collapsed and off, and with the preset of a console; `view_h`, window and picture are the same in all three; each state has its word and colour. A tape made with the deck open repeats tick for tick without it. Allocation budget. `dev_proof --deck`, and Ragball looked at with the bar and without | built |
-| 2a | Tape with events, frame cost, clocks, decisions and `This frame`; removes the F8 strip and the F9 HUD | 1 | What `hud_tests.blood` and `dev_proof` say of F8 and F9 holds of the tape, row for row of the table in section 5. 30 s with 32 events a tick are all there; with 96 the tape says how many were lost. The cost is no more than the strip and the HUD now, measured before and after | planned |
+| 2a | Tape with events, frame cost, clocks, decisions and `This frame`; removes the F8 strip and the F9 HUD | 1 | What `hud_tests.blood` and `dev_proof` say of F8 and F9 holds of the tape, row for row of the table in section 5. 30 s with 32 events a tick are all there; with 96 the tape says how many were lost. The cost is no more than the strip and the HUD now, measured before and after | built |
 | 2b | Watched values from looks and checkpoints; the state tree as a part; removes the F10 panel | 2a | Each dot is the value in `states.jsonl` of the same ticks. What `dev_proof --state` says of F10 holds of the part | planned |
 | 2c | Filling in, trail | 2b, takes repeat | A gap for each refusal of `state_after`. State, physics, mixer, loads and checkpoints are the same after filling in as before. A tick that traps on the way leaves a game that plays. A key stops it within one stretch. The trail lies on the watched thing in each viewport | planned |
 | 3a | `say` with words, F3, `Reply` in a line of its own, marks, `--wait` | 1 | A test for each refusal; two agents that wait at once each get their own reply; a late reply; a pin whose past was played over; control characters and 400 letters; `dev_proof --deck`: `Show me`, and the mark lies on the same thing of the picture with the deck collapsed and open; the editor's card in the row | planned |
@@ -324,6 +324,34 @@ Each slice is complete and leaves `sausage dev` usable. A slice takes out what i
 **Checked:** `dev_proof --deck`, `--code`, `--edit`, `--state` and `--spine` on Linux, and pictures of Ragball in each state. A real window, a mouse in a hand, a display with a density above 1, Windows and macOS were not: `deck-by-hand` in `compat/checks.toml` says what to look at.
 
 ### Slice 2a
+
+2026-12-26. The tape and `This frame`, as planned but for this:
+
+- **A tick is a whole number of pixels wide, or a pixel a whole number of ticks.** Otherwise the lines of the costs flicker while the tape runs. So how many ticks are in sight follows from the width of the window: about nine seconds at 1280, and `-` and `=` halve and double it.
+- **The Events lane** has the words of marks and cues in its first row, how many events each tick told of in the next when there are any, and windows and areas below, each in the first row that is free. An area is drawn from where somebody comes in to where they leave. The lane, and those of clocks (up to three), only grow while the tape is open, as a game moves its UI each time the deck changes its height. What finds no row is counted.
+- **The bar tells of the tick under the mouse,** in place of a line of its own, and of the shown tick while the game is held. It says word for word what the strip said.
+- **Decisions** stand at the right in windows at least 1000 units wide, and keep that place while the game is held, also at a tick without any. In a narrower one `sausage dvr timeline --at` has them.
+- **`This frame` lies under the tape, over the whole width,** as there is no console beside it yet. Both ends of the Frame cost lane open it. It has the seven longest parts, or eight when that is all, with what is usual in the ten seconds before. While the game plays it changes four times a second.
+- **Frame cost** is the tick and drawing it, on the processor. How long the frame took with its waiting is in the words about the tick and in `This frame`. The lane is as high as the most in sight needs, from 4 ms on, and says so. A tick above 16.67 ms is yellow, and one far above the usual is bright.
+- **F8 and a crash open the tape only for as long as they last.** F9 opens it to stay. With `--deck off` neither shows anything, and F9 or F1 brings the deck.
+- **Space and L** came with this slice, and a button for each. L goes round the marked part. The trail is in 2c.
+- **An error has its row only when a crash opened the tape,** with `Look 1 s before` at its end. A failed build stays in the bar.
+- **F9 waits while the editor is open,** as F5 to F8 and F10 did.
+- **A click on the deck that runs ticks is carried out where the keys are.** In slice 1 that was outside of what catches a trap.
+- **`state.json`:** `deck.open` has the parts that are drawn, and `deck.from` and `deck.to` the ticks in sight. `perf.hud` is still there: `Compact` is the tape, `Expanded` the tape with `This frame`.
+
+**Measured** in Ragball at 1280 by 720, without a window, 300 frames each, in µs of processor time:
+
+| | `ui_overlay` mean | half are under | 95 % are under | longest | `gpu_submit`, half are under | the frame, half are under |
+| --- | --- | --- | --- | --- | --- | --- |
+| Before, the strip | 95 | 70 | 244 | 446 | 354 | 970 |
+| The tape | 125 | 114 | 216 | 313 | 301 | 917 |
+| Before, the strip and the HUD | 106 | 86 | 247 | 412 | 278 | 887 |
+| The tape and `This frame` | 133 | 119 | 246 | 410 | 354 | 974 |
+
+So the slowest frames cost what they did, but **preparing a usual one takes about 0.03 ms more than before, which is above what we asked of this slice.** No tick used the heap. Other work ran on the machine, and the two sides were measured hours apart, so small differences say little. The time on the GPU was not measured.
+
+**Checked:** `hud_tests.blood` is now `tape_part_tests.blood` and `tape_tests.blood`, and has a test for each row of the table in section 5 that is of F8 or F9. 1800 ticks with 32 events each are all on the tape, and with 96 it says that 115200 were lost. A test drags, steps, runs again and repeats a part with a mouse and keys in a running game. The parts `--deck`, `--state`, `--edit`, `--code`, `--show`, `--loads`, `--keeper`, `--spine` and `--session` of `dev_proof` pass on Linux. A real window with a hand on the mouse, a density above 1 on a real display, Windows and macOS were not checked.
 
 ### Slice 2b
 

@@ -96,10 +96,10 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
             "dvr" => {
                 try {
                     match c.message {
-                        "pause" => { stand_still(mut p)?; p.strip.shown = true },
-                        "seek" => { stand_still(mut p)?; p.strip.shown = true; scrub_to(mut p, c.from ?? p.scrub.at)? },
-                        "resume" => { go_on(mut p)?; p.strip.shown = p.strip.pinned },
-                        "branch" => { branch(mut p)?; p.strip.shown = p.strip.pinned },
+                        "pause" => { stand_still(mut p)? },
+                        "seek" => { stand_still(mut p)?; scrub_to(mut p, c.from ?? p.scrub.at)? },
+                        "resume" => { go_on(mut p)? },
+                        "branch" => { branch(mut p)? },
                         "" => (),
                         _ => fail core.unknown_field("dvr", c.message, ["pause", "seek", "resume", "branch"]),
                     }
@@ -107,11 +107,12 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
                 p.save(window, view, world, mixer)?
                 emit("dvr", ",\"dvr\":${std.json.encode(p.dvr_view())}")?
             },
-            "timeline" => { p.strip.pinned = c.message != "hide"; p.strip.shown = !p.editing.on && (p.strip.pinned || p.scrub.on) },
+            "timeline" => p.show_tape(c.message != "hide"),
             "perf" => {
                 try { switch_perf(mut p, c)? } catch { d => emit_refusal("perf", d)? }
                 p.save(window, view, world, mixer)?
-                let perf = std.hot.with_box<Kept, str>(ctx) { k => std.json.encode(k.told.view(p.game.tick_count(), p.hud.mode)) }
+                let hud = p.hud_mode()
+                let perf = std.hot.with_box<Kept, str>(ctx) { k => std.json.encode(k.told.view(p.game.tick_count(), hud)) }
                 emit("perf", ",\"perf\":${perf}")?
             },
             "record" => { wanted = .Some(.Recording) },
@@ -228,8 +229,8 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
     // The function keys are the runner's. A tick has to see the others, but only one.
     p.deck.no_pointer = window.window_state().effective_cursor == .LockedRelative
     let mouse = p.take_mouse(mut polled, window.unclicked_seat())
-    if pressed & F1 != 0u32 { p.deck.fold() }
-    pressed |= p.press_deck(mouse)?
+    if pressed & F1 != 0u32 { p.deck.fold(p.deck_facts()) }
+    pressed |= p.press_deck(mouse)
     p.deck.pass(x.dt)
     p.panel.take_keys(mut polled)
     // What was pressed for the game is not for the editor, nor the other way about.
@@ -270,6 +271,7 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
         if wanted is .Some(mode) { p.set_tape(mode)? }
         // A request is all of its frame: no tick runs between it and its reply.
         if asked is .Some(c) { unanswered = .None; p.replying.push(p.request(c)?) } else {
+            if !edits { p.replay(x.ticks)? }
             for _ in 0u64..x.ticks {
                 if p.scrub.on || edits { break }
                 ran += 1u64
@@ -347,7 +349,7 @@ pub fn Play.frame(mut p: Play, mut f: Frames, x: FrameIn, assets: str, window: s
     p.take_looks()?
     p.look_for_fights()
     // While the mouse turns the editor's camera, the window keeps it.
-    let hold = !p.turns_with_mouse() && (p.editing.on || p.ask.is_open() || p.game.is_halted() || p.scrub.on || p.hud.mode == .Expanded || p.panel.shown || p.deck.bar.pointer is .Some(_))
+    let hold = !p.turns_with_mouse() && (p.editing.on || p.ask.is_open() || p.game.is_halted() || p.scrub.on || p.deck.frees && p.deck.bar.has_tape || p.panel.shown || p.deck.bar.pointer is .Some(_))
     if hold != f.held { window.hold_cursor(hold); f.held = hold }
     p.report_refusals(view, world, mixer)?
     ran

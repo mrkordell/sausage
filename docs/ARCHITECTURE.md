@@ -172,7 +172,7 @@ sausage/
 │   ├── ui/                       # Ring 1: Declarative 0-alloc UI DSL, 4-seat focus, stages, transforms, canvases, masks, controls, themes, tree dump
 │   ├── text/                    # Ring 1: Rich-text markup, locales, seat prompts, line breaking, typewriter and glyph motion (ADR 0015)
 │   ├── script/                   # Ring 1 (optional): Sandboxed TS/JS modding & coroutines via pure-Blood PsychoScript
-│   ├── deck/                     # Ring 1 (dev only): The bar that `sausage dev` lays over the lower edge of a game: its states, buttons and small tape (ADR 0107)
+│   ├── deck/                     # Ring 1 (dev only): The deck that `sausage dev` lays over the lower edge of a game: its bar, and the tape with events, costs and clocks (ADR 0107)
 │   ├── edit/                     # Ring 1 (dev/editor only): Requests about a scene, sizes, picking, looks at a running one, and the panels of the editor; fly-cam and gizmos to come (ADR 0093)
 │   ├── observe/                  # Ring 1: Game Tape, PNG/filmstrip compositor, visual/semantic diff, oracle harness
 │   ├── bridge/                   # Ring 1: Dev/Test JSON-RPC bridge (step, inspect, snapshot/restore, capture, inject)

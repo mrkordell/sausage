@@ -1,12 +1,14 @@
-/// The bar that `sausage dev` lays over the lower edge of the picture (ADR 0107), over a game that knows nothing of it.
+/// The bar and the tape that `sausage dev` lays over the lower edge of the picture (ADR 0107), over a game that knows nothing of it.
 namespace dev_proof
 
 @derive(std.Json)
-priv struct DeckSeen { size: str = "", state: str = "", slashes: str = "", height: f32 = 0.0f32, inset: f32 = 0.0f32, us: u32 = 0u32 }
+priv struct DeckSeen { size: str = "", open: Vec<str> = [], from: u64 = 0u64, to: u64 = 0u64, state: str = "", slashes: str = "", height: f32 = 0.0f32, inset: f32 = 0.0f32, us: u32 = 0u32 }
 @derive(std.Json)
 priv struct HostSeen { safe_insets: platform.SafeInsets = platform.SafeInsets {} }
 @derive(std.Json)
-priv struct DeckState { deck: DeckSeen = DeckSeen {}, host: HostSeen = HostSeen {} }
+priv struct HudSeen { hud: str = "" }
+@derive(std.Json)
+priv struct DeckState { tick: u64 = 0u64, perf: HudSeen = HudSeen {}, deck: DeckSeen = DeckSeen {}, host: HostSeen = HostSeen {} }
 @derive(std.Json)
 priv struct Looked { path: str = "", covered: f32 = 0.0f32 }
 
@@ -24,14 +26,15 @@ priv fn says(word: str, slashes: str) -> (bool, str) needs { std.sys.Fs, std.sys
     }
     (false, std.json.encode(last.deck))
 }
-priv fn has_size(size: str) -> DeckState needs { std.sys.Fs, std.sys.Clock } fails { core.Diagnostic } {
+/// The deck once it has that size, and is as high as its parts are.
+priv fn has_size(size: str, height: f32) -> DeckState needs { std.sys.Fs, std.sys.Clock } fails { core.Diagnostic } {
     for _ in 0..200 {
         let now = deck_now()?
         // The file is there before the first frame is.
-        if now.deck.size == size && now.deck.height == (if size == "bar" { 32.0f32 } else { 6.0f32 }) { return now }
+        if now.deck.size == size && now.deck.height == height { return now }
         sleep_ms(25i64)
     }
-    fail stop("the deck is not at the size ${size}")
+    fail stop("the deck is not at the size ${size}, ${height} high: ${std.json.encode(deck_now()?.deck)}")
 }
 priv fn deck_key(key: str) needs { std.sys.Fs, std.sys.Clock } fails { core.Diagnostic } { request("deck-key", "key", key)? }
 priv fn looked(args: [str]) -> (Vec<u8>, Looked) needs { std.sys.Fs, std.sys.Process } fails { core.Diagnostic } {
@@ -40,6 +43,12 @@ priv fn looked(args: [str]) -> (Vec<u8>, Looked) needs { std.sys.Fs, std.sys.Pro
     let bytes = try { std.sys.Fs.read("${WORK}/game/${l.path}")? } catch { std.sys.IoError { .. } => try { std.sys.Fs.read(l.path)? } catch { std.sys.IoError { path, .. } => fail stop("no picture in ${path}") } }
     (bytes, l)
 }
+
+/// What is covered with the bar, with the tape under it, and by the other parts.
+priv const BAR: f32 = 32.0f32
+priv const TAPE: f32 = 141.0f32
+priv const FRAME: f32 = 176.0f32
+priv const WORDS: f32 = 28.0f32
 
 pub fn Proof.play_deck(mut p: Proof, headless: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } fails { core.Diagnostic } {
     let d = start_with(headless, ["--deck", "bar"])?
@@ -53,32 +62,45 @@ pub fn Proof.play_deck(mut p: Proof, headless: bool) needs { std.sys.Fs, std.sys
 
 priv fn Proof.use_deck(mut p: Proof, mut d: Dev) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { core.Diagnostic } {
     let pid = d.wait("started")?.pid
-    let bar = has_size("bar")?
+    let bar = has_size("bar", BAR)?
     let (playing, why) = says("Playing", "Grey")?
     p.check("the bar is there, and says that the game plays", playing && bar.deck.us > 0u32, "${why} ${std.json.encode(bar.deck)}")
     p.check("the game is told of the edge that it covers", deck_now()?.host.safe_insets.bottom == 32.0f32 && tool(["--json", "host"])?.contains("\"bottom\":32"), std.json.encode(deck_now()?.host))
 
+    // The tape, by its key and by the words that the panels before it had.
+    deck_key("F9")?
+    let open = has_size("open", TAPE)?
+    p.check("F9 opens the tape, up to the newest tick, and the game is told of its height", open.deck.open == ["tape"].to_vec() && open.deck.from >= 1u64 && open.deck.to >= open.tick && open.host.safe_insets.bottom == TAPE && open.perf.hud == "Compact", std.json.encode(open.deck))
+    let _ = tool(["perf", "hud", "expanded"])?
+    let all = has_size("open", TAPE + FRAME)?
+    p.check("`perf hud expanded` adds what a frame was made of", all.deck.open == ["tape", "frame"].to_vec() && all.perf.hud == "Expanded", std.json.encode(all.deck))
+    let _ = tool(["perf", "hud", "off"])?
+    let shut = has_size("bar", BAR)?
+    p.check("and `off` closes both", shut.deck.open.is_empty() && shut.deck.to == 0u64 && shut.perf.hud == "Off", std.json.encode(shut.deck))
+
     // One tick, in all sizes.
     deck_key("F8")?
     let (held, how) = says("Held", "Yellow")?
-    p.check("F8 holds the game, and the bar says so", held, how)
+    let _ = has_size("open", TAPE)?
+    p.check("F8 holds the game, opens the tape, and the bar says so", held, how)
     let (under, small) = looked(["--json", "look", "with_bar.png"])?
     let (whole, large) = looked(["--json", "look", "--window", "whole.png"])?
-    p.check("`look` leaves the bar out and tells how much it covers, and `look --window` shows it", small.covered == 32.0f32 && large.covered == 32.0f32 && under != whole, "${small.covered} ${large.covered}")
+    p.check("`look` leaves the deck out and tells how much it covers, and `look --window` shows it", small.covered == TAPE && large.covered == TAPE && under != whole, "${small.covered} ${large.covered}")
     deck_key("F1")?
-    let line = has_size("line")?
+    let line = has_size("line", 6.0f32)?
     let (without, none) = looked(["--json", "look", "with_line.png"])?
     p.check("collapsed it covers nothing that the game is told of, and the picture under it is the same to the byte", line.deck.height == 6.0f32 && none.covered == 0.0f32 && deck_now()?.host.safe_insets.bottom == 0.0f32 && under == without, std.json.encode(deck_now()?.deck))
     deck_key("F1")?
-    let _ = has_size("bar")?
+    let _ = has_size("open", TAPE)?
     let _ = tool(["host", "console"])?
     sleep_ms(300i64)
     let there = deck_now()?.host.safe_insets
-    p.check("on a console, the larger of both edges counts", there.bottom >= 32.0f32 && there.top > 0.0f32 && there.bottom == std.num.max(there.top, 32.0f32), std.json.encode(there))
+    p.check("on a console, the larger of both edges counts", there.bottom >= TAPE && there.top > 0.0f32 && there.bottom == std.num.max(there.top, TAPE), std.json.encode(there))
     let _ = tool(["host", "off"])?
     deck_key("F8")?
     let (goes_on, stuck) = says("Playing", "Grey")?
-    p.check("and F8 again lets it go on", goes_on, stuck)
+    let _ = has_size("bar", BAR)?
+    p.check("and F8 again lets it go on, with the bar as it was", goes_on, stuck)
 
     // A player jumps about beside it.
     let _ = tool(["pad", "plug", "1"])?
@@ -109,8 +131,12 @@ priv fn Proof.use_deck(mut p: Proof, mut d: Dev) needs { std.sys.Fs, std.sys.Pro
     let trap = edit(sim, "    s.tick += 1u64\n", "    s.tick += 1u64\n    let none: Vec<u64> = []\n    if s.tick >= ${AT}u64 { s.tick = none[s.tick] }\n")?
     let _ = d.trap_ahead(SIM, trap, see()?.tick)?
     let (crashed, not_crashed) = says("Crashed", "Red")?
+    // The bar, a row with what the trap said, and the tape.
+    let opened = has_size("open", TAPE + WORDS)?
+    p.check("a crash opens the tape", opened.deck.open == ["tape"].to_vec(), std.json.encode(opened.deck))
     save(SIM, sim)?
     let (back, not_back) = says("Playing", "Grey")?
+    let _ = has_size("bar", BAR)?
     p.check("and so is a game that crashed", crashed && back, "${not_crashed}${not_back}")
 
     let took = deck_now()?.deck.us

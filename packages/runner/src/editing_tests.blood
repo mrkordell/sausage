@@ -35,6 +35,72 @@ priv fn cursor_now(p: Play) -> u32 needs { sdl3.Raw } {
 /// The game, its world, its past and its recording.
 priv fn as_it_is(p: Play) -> str needs { host.Raw, host.Outside } fails { core.Diagnostic } { "${p.game.tick_count()} ${p.game.inspect()?} ${std.hash.fnv1a_from(1u64, bodies(p))} ${p.dvr.newest()} ${p.tape.view().ticks}" }
 
+/// A frame in a window with room for the tape.
+priv fn in_window() -> platform.InputFrame { platform.InputFrame { view_w: 1280u32, view_h: 720u32 } }
+priv fn stroke(keycode: u32) -> platform.InputFrame { let f = in_window(); let _ = f.push_key(platform.KeyEvent { keycode, pressed: true }); f }
+/// The mouse at that place of the deck, with the left button down or not.
+priv fn mouse_at(x: f32, y: f32, down: bool) -> platform.InputFrame {
+    let f = in_window()
+    f.seats[0].active = 1u32
+    f.seats[0].mouse_x = x
+    f.seats[0].mouse_y = y
+    f.seats[0].mouse_down = if down { platform.MOUSE_LEFT } else { 0u32 }
+    f.seats[0].mouse_buttons = f.seats[0].mouse_down
+    f
+}
+
+/// Goes back by the mouse and the keys, runs what is kept again, and goes on as if nothing had been.
+priv fn use_tape(mut p: Play, mut s: Stage, window: sdl3.Session, view: render.Session, world: jolt.World, mixer: audio.Mixer) needs { Raw, host.Raw, host.Outside, sdl3.Raw, jolt.Raw, audio.Raw, platform.Render, platform.Gpu, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { core.Diagnostic, std.sys.IoError, std.Malformed, std.json.Bad } {
+    for _ in 0..40 { let _ = s.go(mut p, [], in_window(), window, view, world, mixer)? }
+    let (before, newest) = (as_it_is(p)?, p.dvr.newest())
+    p.deck.bar.size = .Open
+    let _ = s.go(mut p, [], mouse_at(5.0f32, 5.0f32, false), window, view, world, mixer)?
+    newest = p.dvr.newest()
+    before = as_it_is(p)?
+    let y = p.deck.bar.tape.whole.y + 30.0f32
+    // Down on the tape holds the game there, and the tick follows the mouse, also when that leaves the deck.
+    let _ = s.go(mut p, [], mouse_at(p.deck.bar.tape.x(newest - 50u64) + 0.5f32, y, true), window, view, world, mixer)?
+    assert p.scrub.on && p.scrub.at == newest - 50u64 && p.deck.bar.tape.dragged && p.game.tick_count() == newest - 50u64
+    let _ = s.go(mut p, [], mouse_at(p.deck.bar.tape.x(newest - 30u64) + 0.5f32, 20.0f32, true), window, view, world, mixer)?
+    assert p.scrub.at == newest - 30u64
+    let _ = s.go(mut p, [], mouse_at(p.deck.bar.tape.x(newest - 30u64) + 0.5f32, 20.0f32, false), window, view, world, mixer)?
+    assert p.scrub.at == newest - 30u64 && !p.deck.bar.tape.dragged && p.scrub.on
+    // Space runs from there, three ticks in each of these frames, and stops at the next one.
+    let _ = s.go(mut p, [], stroke(SPACE), window, view, world, mixer)?
+    assert p.scrub.replays && p.scrub.at == newest - 27u64 && p.deck_facts().state() == .Replaying
+    let _ = s.go(mut p, [], stroke(SPACE), window, view, world, mixer)?
+    assert !p.scrub.replays && p.scrub.at == newest - 27u64
+    // L wants a part. Then it goes round in it.
+    let _ = s.go(mut p, [], stroke(LETTER_L), window, view, world, mixer)?
+    assert !p.scrub.replays && p.scrub.said.contains("[")
+    let _ = s.go(mut p, [], stroke(BRACKET_OPEN), window, view, world, mixer)?
+    for _ in 0..3 { let _ = s.go(mut p, [], stroke(platform.KEY_RIGHT), window, view, world, mixer)? }
+    let _ = s.go(mut p, [], stroke(BRACKET_CLOSE), window, view, world, mixer)?
+    assert p.scrub.at == newest - 24u64
+    let _ = s.go(mut p, [], stroke(LETTER_L), window, view, world, mixer)?
+    assert p.scrub.replays && p.scrub.at == newest - 25u64
+    for _ in 0..5 { let _ = s.go(mut p, [], in_window(), window, view, world, mixer)?; assert p.scrub.at >= newest - 27u64 && p.scrub.at <= newest - 24u64 && p.game.tick_count() == p.scrub.at }
+    // Without the part it ends at the newest tick, and says so when asked for more.
+    let _ = s.go(mut p, [], stroke(LETTER_L), window, view, world, mixer)?
+    for _ in 0..20 { let _ = s.go(mut p, [], in_window(), window, view, world, mixer)? }
+    assert !p.scrub.replays && p.scrub.at == newest
+    let _ = s.go(mut p, [], stroke(SPACE), window, view, world, mixer)?
+    assert !p.scrub.replays && p.scrub.said.contains("newest")
+    // Its costs open what the frame was made of, and a switch there is one of the channels.
+    let lane = p.deck.bar.tape.whole.y + p.deck.bar.tape.events_tall(deck.Units {}) + 30.0f32
+    let _ = s.go(mut p, [], mouse_at(20.0f32, lane, true), window, view, world, mixer)?
+    let _ = s.go(mut p, [], mouse_at(20.0f32, lane, false), window, view, world, mixer)?
+    assert p.deck.bar.has_frame && p.hud_mode() == .Expanded
+    p.deck.asked = .Some(.Channel(2u16))
+    let _ = s.go(mut p, [], in_window(), window, view, world, mixer)?
+    assert std.hot.with_box<Kept, bool>(p.ctx) { k => !k.told.channels.is_on(2u16) }
+    p.deck.asked = .Some(.Channel(2u16))
+    let _ = s.go(mut p, [cmd("key", "F8")], in_window(), window, view, world, mixer)?
+    assert !p.scrub.on && p.hud_mode() == .Expanded && p.dvr.newest() == newest + 3u64
+    p.deck.bar.with_frame = false
+    p.deck.bar.size = .Bar
+}
+
 priv fn play_held(mut p: Play, builds: str, said: u64, window: sdl3.Session, view: render.Session, world: jolt.World, mixer: audio.Mixer) needs { Raw, host.Raw, host.Outside, sdl3.Raw, jolt.Raw, audio.Raw, platform.Render, platform.Gpu, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { core.Diagnostic, std.sys.IoError, std.Malformed, std.json.Bad } {
     std.sys.Fs.make_dir_all("dev")?
     cook_mood("${builds}/c", "sweet")?
@@ -162,16 +228,19 @@ priv fn play_held(mut p: Play, builds: str, said: u64, window: sdl3.Session, vie
     // A game that stood still in its past stands there again afterwards.
     let _ = s.go(mut p, [cmd("editor", "close")], wide(1u64), window, view, world, mixer)?
     assert !p.editing.on && !p.scrub.on && master_gain(p) == 0.5f32
+    p.deck.bar.size = .Bar
     let _ = s.go(mut p, [cmd("key", "F8")], wide(1u64), window, view, world, mixer)?
-    assert p.scrub.on && p.strip.shown
+    assert p.scrub.on && p.hud_mode() == .Compact
     let past = p.scrub.at
     let _ = s.go(mut p, [cmd("editor", "close")], wide(1u64), window, view, world, mixer)?
     let _ = s.go(mut p, [cmd("key", "F4")], wide(1u64), window, view, world, mixer)?
-    assert p.editing.on && !p.strip.shown && p.scrub.on
+    assert p.editing.on && p.hud_mode() == .Off && p.scrub.on
     let _ = s.go(mut p, [Command { cmd: "assets", id: 4u64 }, cmd("key", "F4")], wide(1u64), window, view, world, mixer)?
-    assert !p.editing.on && p.strip.shown && p.scrub.on && p.scrub.at == past && master_gain(p) == 0.0f32
+    assert !p.editing.on && p.hud_mode() == .Compact && p.scrub.on && p.scrub.at == past && master_gain(p) == 0.0f32
     let _ = s.go(mut p, [cmd("key", "F8")], wide(1u64), window, view, world, mixer)?
     assert !p.scrub.on && master_gain(p) == 0.5f32
+
+    use_tape(mut p, mut s, window, view, world, mixer)?
 
     // Also without the editor, a game that a file stopped goes on with the next one, from its last checkpoint.
     let last = as_it_is(p)?

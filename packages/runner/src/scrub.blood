@@ -15,7 +15,10 @@ pub struct Scrub {
     priv cursor: sdl3.RawCursorMode = sdl3.RawCursorMode {}
     /// How loud all was. A game that stands still is silent.
     priv gain: f32 = 1.0f32
-    /// Said in the strip, such as where a take went.
+    /// Whether what is kept runs again from here, and whether the marked part does so over and over.
+    pub replays: bool = false
+    pub around: bool = false
+    /// Said in the bar, such as where a take went.
     pub said: str = ""
 }
 
@@ -116,6 +119,39 @@ priv fn scrub_to(mut p: Play, tick: u64) needs { Raw, sdl3.Raw, host.Raw, host.O
         hush(p)
     }
     p.scrub.at = to
+}
+
+/// Runs what is kept again, as fast as it was, up to the newest tick or round the marked part.
+pub fn Play.replay(mut p: Play, ticks: u64) needs { Raw, sdl3.Raw, host.Raw, host.Outside, audio.Raw } fails { core.Diagnostic } {
+    if !p.scrub.on || !p.scrub.replays { return }
+    // One that traps on the way stands there.
+    p.scrub.replays = false
+    for _ in 0..ticks {
+        let (from, to) = p.marked()
+        let last = if p.scrub.around { to } else { p.dvr.newest() }
+        if p.scrub.at >= last && !p.scrub.around { return }
+        scrub_to(mut p, if p.scrub.around && (p.scrub.at >= last || p.scrub.at < from) { from } else { p.scrub.at + 1u64 })?
+    }
+    p.scrub.replays = true
+}
+/// The marked part, whichever end was marked first. An end that is not marked is that of what is kept.
+priv fn Play.marked(p: Play) -> (u64, u64) {
+    let (a, b) = (p.scrub.first ?? p.dvr.oldest() ?? 0u64, p.scrub.last ?? p.dvr.newest())
+    (std.num.min(a, b), std.num.max(a, b))
+}
+/// Space: runs from the shown tick on, or stops there. At the newest it says that nothing comes after it.
+pub fn Play.turn_replay(mut p: Play) {
+    if p.scrub.replays { p.scrub.replays = false; return }
+    if p.scrub.at >= p.dvr.newest() && !p.scrub.around { p.scrub.said = "This is the newest tick. Go back first, then Space runs from there."; return }
+    p.scrub.replays = true
+}
+/// L: round the marked part, or no longer.
+pub fn Play.turn_around(mut p: Play) {
+    if p.scrub.around { p.scrub.around = false; return }
+    let (from, to) = p.marked()
+    if p.scrub.first is .None && p.scrub.last is .None || from == to { p.scrub.said = "Mark a part first: [ at the tick where it begins, ] where it ends."; return }
+    p.scrub.around = true
+    p.scrub.replays = true
 }
 
 /// Goes on from the newest tick, as if nothing had been.

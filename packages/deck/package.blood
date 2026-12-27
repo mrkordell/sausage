@@ -1,4 +1,4 @@
-// The strip along the lower edge of the window in `sausage dev` (ADR 0107): what it says, how it is laid out, and what a click on
+// The deck along the lower edge of the window in `sausage dev` (ADR 0107): what it says, how it is laid out, and what a click on
 // it means. Values go in; a `ui.DrawList` and actions come out. It is never linked into a game, and does nothing by itself: all
 // windows, files and clocks are the runner's.
 Package {
@@ -8,6 +8,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "core", source: .Path { path: "../core" } }
+        Dep { name: "observe", source: .Path { path: "../observe" } }
         Dep { name: "platform", source: .Path { path: "../platform" } }
         Dep { name: "text", source: .Path { path: "../text" } }
         Dep { name: "ui", source: .Path { path: "../ui" } }
