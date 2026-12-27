@@ -13,6 +13,9 @@ pub struct ToolCheck {
 @derive(std.Json)
 priv struct DoctorReport {
     pub ok: bool = false
+    pub sausage: VersionReport = VersionReport {}
+    /// The version of Blood that builds here: the project's, or else the engine's.
+    pub blood_required: str = ""
     pub tools: Vec<ToolCheck> = []
 }
 
@@ -119,10 +122,20 @@ priv fn probe_tool(name: str, arg: str, required: bool) -> ToolCheck needs { std
 
 priv fn run_doctor(json_out: bool) -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Fs } {
     let vulkan = start_vulkan()
+    let at = own_place()
+    let cwd = slashes(std.sys.Fs.resolve(".") ?? ".")
+    let own = version_report(at.exe, cwd)
+    let pinned = pin_of(project_above(cwd) ?? cwd).1
+    let need = if pinned.is_empty() { own.blood_toolchain.clone() } else { pinned }
     let tools = Vec.new<ToolCheck>()
-    tools.push(probe_tool("blood", "--version", true))
+    let blood = probe_tool("blood", "--version", true)
+    if !blood.ok || !blood.version.starts_with("blood ${need} ") { blood.fix = std.text.join(get_blood(need, look_for_blood(need, "/"), on_windows()), "\n       ") }
+    tools.push(blood)
     tools.push(probe_tool("clang", "--version", true))
-    tools.push(probe_tool("cmake", "--version", true))
+    // It builds the native libraries, which a release brings along.
+    tools.push(probe_tool("cmake", "--version", !at.checkout.is_empty() || file_exists("packages/core/package.blood")))
+    // For `sausage toolchain install` and `sausage update`.
+    for name in ["curl", "tar"] { tools.push(ToolCheck { name: name.clone(), ..probe_tool(system_program(name), "--version", false) }) }
     tools.push(probe_tool("ninja", "--version", false))
     tools.push(probe_tool("bun", "--version", false))
     tools.push(probe_tool("ffmpeg", "-version", false))
@@ -133,10 +146,12 @@ priv fn run_doctor(json_out: bool) -> u8 needs { std.sys.Process, std.sys.Env, s
     for t in tools {
         if t.required && !t.ok { all_ok = false }
     }
-    let report = DoctorReport { ok: all_ok, tools: move tools }
+    let report = DoctorReport { ok: all_ok, sausage: own, blood_required: need, tools: move tools }
     if json_out {
         out_line(std.json.encode(report))
     } else {
+        out_line(report.sausage.line())
+        out_line("needs blood ${report.blood_required}")
         for t in report.tools {
             let tag = if t.ok { "[ok]" } else if t.required { "[MISSING]" } else { "[optional]" }
             out_line("${tag} ${t.name}: ${t.version}")
@@ -196,10 +211,11 @@ priv fn diag_with_code(move d: core.Diagnostic, code: str) -> core.Diagnostic {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Internet } {
         let raw_args = std.os.args()
         if hand_over(raw_args) is .Some(code) { return code }
         if go_up(raw_args) is .Some(code) { return code }
+        warn_revoked()
         let json_out = false
         let pos = Vec.new<str>()
         let filter = ""
@@ -253,6 +269,10 @@ pub fn main() -> u8 {
         if no_such_option(verb, pos[1..]) is .Some(d) { emit_diag(d, json_out); return 2u8 }
         if verb == "doctor" {
             return run_doctor(json_out)
+        } else if verb == "toolchain" {
+            return run_toolchain(pos[1..], json_out)
+        } else if verb == "update" {
+            return run_update(pos[1..], json_out)
         } else if verb == "sync" {
             let dir = if pos.len() > 1 { pos[1].clone() } else { "." }
             return try {

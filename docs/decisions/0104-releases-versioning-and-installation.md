@@ -379,4 +379,18 @@ Before full verb parsing or `load_project`, `sausage` uses a small, stable pre-d
 
 ### Slice 3
 
+- **An archive has no folder around it.** What `toolchains/v<ver>/` holds is at its root, with names such as `sausage` and `packages/core/package.blood`, and no `./` before them. `tools/release.ts package` has to write it so.
+- **`tar` lists the `.zip` on Windows too,** and not `ZipFile`: `%SystemRoot%\System32\tar.exe` reads it, so one check ([archive.blood](../../packages/cli/src/archive.blood)) serves all systems. It reads the lines of GNU's and of BSD's `tar`.
+- **The transport is a function that starts `curl`, with a service in front that only tests answer** ([fetch.blood](../../packages/cli/src/fetch.blood)). Blood lets no package of Ring 1 provide a layer that starts programs. `main` provides `Internet`, which never answers, and nothing outside the code can choose another. [install.test.ts](../../tools/install.test.ts) runs the real `curl` against HTTPS on this machine.
+- **What is known of each `stable.json` is in `releases.json`** in the cache folder: its text, ETag and `sequence`. A damaged one is an error and not a fresh start, as it would forget what was taken back.
+- **Nothing is asked of the network for a release that is there already,** so `toolchain install` with `--offline` succeeds for it. Exit codes: `2` for offline and wrong use, `3` for a release that is not installed, `1` for a download or an archive that is refused. `update --check` has `2` for all of those.
+- **An uninstalled release waits as `.removed-<ver>-<pid>`, and not as `.trash-`,** which would be brought back by the next command.
+- **Locks whose owner is gone are cleared one at a time,** under a file lock on `.stale.lock` beside them. A shell installer cannot take that one, so two of them that find the same old lock at the same moment could both go on. A lock without a process in it counts as left after 10 seconds.
+- **`.staging-<ver>-<pid>` holds the archive and the unpacked `tree`,** which is what gets renamed. That of a process which still runs is left alone.
+- **A power cut is not covered.** The renames survive a killed command. Nothing flushes the unpacked files to the disk, so after a power cut `--force` may be needed.
+- **When `--force` on the default release is killed between its renames, `bin/sausage` leads nowhere** until a program of another release, or an installer, brings it back.
+- **`toolchain use` needs the release to be installed,** as its files say which Blood it needs. Where `sausage.toml` is written in a way that one line does not cover, such as `engine.version = `, it changes nothing and says what to write.
+- **The prompt is not shown with `--json`.** The question goes to the error stream.
+- **Not tried on Windows or a Mac.** The launcher on Windows is tested in memory, the lines of BSD's `tar` from text, and `curl.exe`, `tar.exe`, `Get-FileHash` and a running `sausage.exe` not at all.
+
 ### Slice 4

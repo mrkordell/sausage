@@ -78,7 +78,7 @@ priv fn damage(map: str, lost: str) -> core.Diagnostic {
 test "toolchain: a release that lacks something changes nothing, and says what" {
     let good = whole_map()
     let gone = damage(good, "vendor/files/include/enet/enet.h")
-    assert gone.code == "build.missing_archives" && gone.path == "/rel/vendor/files/include/enet/enet.h" && gone.fix.contains("unpack Sausage ${ENGINE_VERSION}") && !gone.fix.contains("bun")
+    assert gone.code == "build.missing_archives" && gone.path == "/rel/vendor/files/include/enet/enet.h" && gone.fix.contains("`sausage toolchain install ${ENGINE_VERSION} --force`") && !gone.fix.contains("bun")
     assert damage(good, VENDOR_MAP).path == "/rel/${VENDOR_MAP}"
     let lib = one("lib/libenet.a", "lib/libenet.a")
     for (map, actual) in [
