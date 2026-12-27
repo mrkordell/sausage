@@ -76,6 +76,8 @@ pub struct Tape {
     /// Values that somebody watches, and how many of them have a lane.
     pub watched: Vec<Watch> = []
     priv watch_rows: u64 = 0u64
+    /// Moments that messages are about.
+    pub pins: Vec<Pin> = []
     /// What a tick usually costs, in microseconds.
     pub usual: u32 = 0u32
     /// The most in sight.
@@ -321,6 +323,7 @@ pub fn Tape.paint(mut t: Tape, mut pens: Pens, mut digits: Vec<u8>, pointer: Opt
     }
 
     lanes(t, mut pens, mut digits, now, pointer, u, mut out)
+    paint_pins(t, mut pens, u, mut out)
     pens.let_go(mut out)
 
     // Where the mouse is, and then where the game is.

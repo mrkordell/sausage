@@ -21,7 +21,7 @@ priv const SECOND_NS: u64 = 1_000_000_000u64
 @derive(std.Json)
 pub struct Request {
     pub id: str = ""
-    /// ask, cancel, record, play, stop, wait, look, fights, window, key, editor, input, export, perf, audio, request, pad, host, state, records, edit or quit.
+    /// ask, cancel, record, play, stop, wait, look, fights, window, key, editor, input, export, perf, audio, request, pad, host, state, records, say, heard, unsay, edit or quit.
     pub cmd: str = ""
     pub message: str = ""
     /// For tests: also ask a game without a window.
@@ -45,6 +45,9 @@ pub struct Request {
     pub pad: u64 = 0u64
     pub family: str = ""
     pub buttons: Vec<str> = []
+    /// For `say`: its drawing as JSON. For `heard` and `unsay`: the message.
+    pub marks: str = ""
+    pub of: str = ""
 }
 
 @derive(std.Json)
@@ -71,6 +74,11 @@ priv struct Told {
     from: u64 = 0u64
     to: u64 = 0u64
     perf: PerfTold = PerfTold {}
+    /// Of `said`: the id, the tick that it is about, and where it is to be seen. And what came of a message.
+    said: str = ""
+    tick: Option<u64> = .None
+    shown: str = ""
+    heard: Reply = Reply {}
     start: std.json.Value = .Null
     end: std.json.Value = .Null
 }
@@ -410,6 +418,7 @@ pub fn Dev.on_request(mut d: Dev, r: Request) -> str needs { std.sys.Fs } {
         "records" => { command = "{\"cmd\":\"records\",\"message\":${std.json.encode(r.message)}${tick_field("last", r.last)},\"path\":${std.json.encode(join_path(d.dir, "${ANSWERS}/${r.id}"))},\"request\":${std.json.encode(r.id)}}\n" },
         "editor" => { command = "{\"cmd\":\"editor\",\"message\":${std.json.encode(r.message)}}\n"; now = success("{}") },
         "input" => { command = "{\"cmd\":\"input\",\"message\":${std.json.encode(r.message)}}\n"; now = success("{}") },
+        "say" | "heard" | "unsay" => { let (send, done) = d.on_say(r); command = send; now = done; if r.cmd == "heard" && now.is_empty() { return "" } },
         "cancel" => if d.asking.is_empty() { now = success("{}") } else { command = "{\"cmd\":\"unask\"}\n" },
         "ask" => {
             if d.args.headless && !r.anyway {
@@ -456,9 +465,11 @@ pub fn Dev.note(mut d: Dev, e: RunnerEvent, line: str) needs { std.sys.Fs } {
         "pad" => d.answer_one("pad", e.request, success(line)),
         "host" => d.answer_one("host", e.request, success(line)),
         "state" | "records" => d.answer_one(e.event, e.request, success(line)),
+        "said" => { d.saying.open.push(e.said.clone()); d.answer_one("say", e.request, success(line)) },
+        "answered" => d.note_reply(Reply { id: e.said.clone(), text: e.words.clone(), tick: e.moment, dismissed: e.dismissed }),
         "replied" => d.replied(e.request, line),
         "edit" => d.looked_at(e.request, success(line)),
-        "diagnostic" => if e.of == "edit" { d.looked_at(e.request, refusal(e.diagnostic)) } else if e.of is "pad" | "host" | "state" | "records" { d.answer_one(e.of, e.request, refusal(e.diagnostic)) } else if !e.of.is_empty() { if e.of == "ask" { d.asking = "" }; d.answer([e.of.clone()].to_vec(), refusal(e.diagnostic)) } else if e.diagnostic.code.starts_with("loop.") { d.answer(["record", "play", "stop"], refusal(e.diagnostic)) } else if e.diagnostic.code.starts_with("look.") { d.answer(["look"], refusal(e.diagnostic)) },
+        "diagnostic" => if e.of == "edit" { d.looked_at(e.request, refusal(e.diagnostic)) } else if e.of is "pad" | "host" | "state" | "records" | "say" { d.answer_one(e.of, e.request, refusal(e.diagnostic)) } else if !e.of.is_empty() { if e.of == "ask" { d.asking = "" }; d.answer([e.of.clone()].to_vec(), refusal(e.diagnostic)) } else if e.diagnostic.code.starts_with("loop.") { d.answer(["record", "play", "stop"], refusal(e.diagnostic)) } else if e.diagnostic.code.starts_with("look.") { d.answer(["look"], refusal(e.diagnostic)) },
         "started" => { d.behind = d.answers != d.newest },
         "reloaded" => if d.answers != d.newest { d.behind = true } else if e.report.ok { d.behind = false } else if !e.report.diagnostics.is_empty() { d.outcome = refusal(e.report.diagnostics[0]) },
         "asked" => {

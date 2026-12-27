@@ -42,6 +42,8 @@ pub struct Facts {
     pub recording: bool = false
     /// An agent waits for somebody to show it something, and has F5 to F7 for that.
     pub asked: bool = false
+    /// An agent said something: while the deck is collapsed, something that nobody has seen yet.
+    pub told: bool = false
     /// Whether there are ticks to go back to.
     pub has_past: bool = false
     /// Of a game that is held: whether its past runs again, and whether the marked part of it does so over and over.
@@ -73,7 +75,7 @@ pub fn State.word(s: State) -> str {
 pub enum Slashes { Grey, Yellow, Blue, Red }
 /// An agent that asks never hides what the game is doing.
 pub fn Facts.slashes(f: Facts) -> Slashes {
-    match f.state() { .Crashed | .BuildFailed => .Red, .Held | .Replaying | .Looping => .Yellow, .Editing | .Recording => .Grey, .Playing => if f.asked { .Blue } else { .Grey } }
+    match f.state() { .Crashed | .BuildFailed => .Red, .Held | .Replaying | .Looping => .Yellow, .Editing | .Recording => .Grey, .Playing => if f.asked || f.told { .Blue } else { .Grey } }
 }
 pub fn Slashes.color(s: Slashes) -> core.Color { match s { .Grey => CONCRETE, .Yellow => YELLOW, .Blue => BLUE, .Red => RED } }
 
@@ -116,6 +118,15 @@ pub enum Action {
     Find
     /// Compares with the shown tick from here on, or with the one before again.
     Compare
+    /// Of what an agent says: goes to its moment with the drawing, or hides that; opens the line to answer in; sends the answer;
+    /// puts the message away; shows all its words, or not; the message before it, round; and the one of a pin.
+    ShowMe
+    Reply
+    Send
+    Dismiss
+    OpenWords
+    OtherMessage
+    Pin(u64)
 }
 
 @derive(Copy, Eq)
@@ -157,6 +168,9 @@ pub struct Deck {
     /// Where an error is written, and `This frame` or the state.
     priv words_at: core.Rect = core.Rect {}
     priv below_at: core.Rect = core.Rect {}
+    /// What an agent says, and its row.
+    pub talk: TalkPart = TalkPart {}
+    pub talk_row: TalkRow = TalkRow {}
     priv units: Units = Units {}
     /// The size before it was collapsed.
     priv before: Size = .Bar
@@ -221,12 +235,18 @@ pub fn Deck.layout(mut d: Deck, f: Facts, w: f32, h: f32, density: f32) -> Size 
     let tape = d.tape.tall(u)
     let state = if d.wants_state(f) && size is .Bar | .Open { state_tall(h, u) } else { 0.0f32 }
     let least = std.num.min(state, u.px(STATE_LEAST))
+    // The row of a message goes before the tape does, unless somebody types in it or it is the only place for a notice.
+    let talk = d.talk_tall(size, w, u)
+    let needs = d.talk.typing || !d.talk.notice.is_empty()
+    if room < bar + words + talk || !needs && size == .Open && room < bar + words + talk + tape + least && room >= bar + words + tape + least { talk = 0.0f32 }
+    let error = words
+    words += talk
     d.has_tape = size == .Open && room >= bar + words + tape + least
     // Somebody asked for the state, and the tape is there again when it is closed.
     state = std.num.min(state, room - bar - words - if d.has_tape { tape } else { 0.0f32 })
     d.has_state = state > 0.0f32 && state >= least
     if !d.has_state { state = 0.0f32 }
-    if size == .Open && !d.has_tape && words == 0.0f32 { size = .Bar }
+    if size == .Open && !d.has_tape && error == 0.0f32 { size = .Bar }
     if !d.has_tape { tape = 0.0f32 }
     d.has_frame = d.has_tape && !d.has_state && d.with_frame && room >= bar + words + tape + u.px(FRAME_TALL)
     let below = if d.has_frame { u.px(FRAME_TALL) } else { state }
@@ -239,7 +259,8 @@ pub fn Deck.layout(mut d: Deck, f: Facts, w: f32, h: f32, density: f32) -> Size 
     let top = std.f32.round(h) - tall
     d.area = if size == .Off { core.Rect {} } else { core.Rect.new(0.0f32, top, wide, tall) }
     d.row = core.Rect.new(0.0f32, top, wide, first)
-    d.words_at = core.Rect.new(0.0f32, top + first, wide, words)
+    d.words_at = core.Rect.new(0.0f32, top + first, wide, error)
+    d.place_talk(core.Rect.new(0.0f32, top + first + error, wide, talk), u)
     d.below_at = core.Rect.new(0.0f32, top + first + words + tape, wide, below)
     d.covers = if size is .Bar | .Open { tall } else { 0.0f32 }
     if d.has_tape { d.tape.place(core.Rect.new(0.0f32, top + first + words, wide, tape), u) } else { d.tape.close() }
@@ -253,6 +274,7 @@ pub fn Deck.tell_frame(mut d: Deck, move part: FramePart) { d.frame = move part;
 pub fn Deck.press(d: Deck, x: f32, y: f32) -> Option<Action> {
     for h in d.hits { if inside(h.0, x, y) { return .Some(h.1) } }
     if d.has_tape { if d.tape.on_cross(x, y, d.units) is .Some(i) { return .Some(.Unwatch(i)) } }
+    if d.has_tape { if d.tape.on_pin(x, y, d.units) is .Some(i) { return .Some(.Pin(i)) } }
     if d.has_tape && d.tape.on_cost(x, y, d.units) { return .Some(.Frame) }
     if d.has_tape && d.tape.has_tick(x, y) { if d.tape.newest == 0u64 { return .None }; let tick = d.tape.tick_at(x) ?? return .None; return .Some(.Drag(tick)) }
     if !inside(d.mini_at, x, y) { return .None }

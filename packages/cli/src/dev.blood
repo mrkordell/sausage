@@ -146,6 +146,13 @@ pub struct RunnerEvent {
     /// Of `editing`: whether the editor is open in the window, and the scene that it is about.
     pub on: bool = false
     pub scene: str = ""
+    /// Of `said` and `answered`: the message, where it is to be seen, its words or those of the reply, whether it was only put away,
+    /// and the tick then.
+    pub said: str = ""
+    pub shown: str = ""
+    pub words: str = ""
+    pub dismissed: bool = false
+    pub moment: u64 = 0u64
 }
 
 @derive(Copy, std.Json)
@@ -204,6 +211,8 @@ pub struct Dev {
     /// What the player is asked now, and the answer to the last ask.
     pub asking: str = ""
     pub asked: str = ""
+    /// What agents said; see say.blood.
+    pub saying: Saying = Saying {}
     /// Whether the runner said why it is about to end.
     pub failed: bool = false
     /// Whether this one takes the project's requests (see loop.blood). Another `sausage dev` in the same project may.
@@ -281,7 +290,7 @@ priv fn Dev.run(mut d: Dev, p: Project) -> u8 needs { std.sys.Fs, std.sys.Proces
     let stopped = try { d.watch(mut child)?; Option<core.Diagnostic>.None } catch {
         std.sys.IoError { path, kind } => .Some(core.Diagnostic { code: "dev.io_error", path, message: "`sausage dev` had to stop: ${kind}", fix: "check the disk and the project's folder, then run it again" }),
     }
-    d.answer(["ask", "cancel", "record", "play", "stop", "wait", "look", "fights", "window", "export", "perf", "audio", "request", "pad", "host", "state", "records"].to_vec(), refusal(dev_ended()))
+    d.answer(["ask", "cancel", "record", "play", "stop", "wait", "look", "fights", "window", "export", "perf", "audio", "request", "pad", "host", "state", "records", "say", "heard"].to_vec(), refusal(dev_ended()))
     d.end_looks(refusal(dev_ended()))
     // Closes its stdin, which ends a runner that still plays.
     let ended = child.close_exit()?
@@ -495,6 +504,8 @@ priv fn tell(e: RunnerEvent, editor: bool, ms: u64) -> str {
         "assets" => tell_swap(e.swap, ms),
         "looped" => if e.same == .Some(false) { "pass ${e.tape.passes} ended differently without an edit: the game depends on something outside its state" } else { "" },
         "asked" => match e.answer { "sent" => "sent; it goes on repeating, F5 to stop", "refused" => "skipped", _ => "the agent no longer asks" },
+        // Whoever has no deck to read it in.
+        "said" if e.shown == "off" => "an agent says: ${e.words}\n  F1 in the game's window brings the deck, where you can answer",
         "dvr.saved" => "saved ${e.take}; `sausage loop play ${e.take}` repeats it",
         "trap" if !e.crash.is_empty() => "${e.diagnostic.format_human()}\nthe seconds before it are in ${e.crash}; `sausage loop play ${e.crash}` repeats them",
         "trap" | "diagnostic" | "failed" => e.diagnostic.format_human(),

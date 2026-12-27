@@ -262,15 +262,17 @@ pub fn see(site: str = "game") -> Seen needs { std.sys.Fs } fails { core.Diagnos
 }
 
 /// Leaves a request the way `sausage ask` does, and waits until it is taken.
-pub fn request(id: str, cmd: str, message: str, site: str = "game") needs { std.sys.Fs, std.sys.Clock } fails { core.Diagnostic } {
+pub fn request(id: str, cmd: str, message: str, site: str = "game") needs { std.sys.Fs, std.sys.Clock } fails { core.Diagnostic } { leave("{\"id\":\"${id}\",\"cmd\":\"${cmd}\",\"message\":\"${message}\",\"anyway\":true}", site)? }
+/// That request, once `sausage dev` has taken it.
+pub fn leave(body: str, site: str = "game") needs { std.sys.Fs, std.sys.Clock } fails { core.Diagnostic } {
     let file = "${WORK}/${site}/.sausage/dev/loop"
-    save("${file}.proof", "{\"id\":\"${id}\",\"cmd\":\"${cmd}\",\"message\":\"${message}\",\"anyway\":true}")?
+    save("${file}.proof", body)?
     try { std.sys.Fs.rename("${file}.proof", file)? } catch { std.sys.IoError { .. } => fail stop("cannot leave a request") }
     for _ in 0..200 {
         if !(std.sys.Fs.list("${WORK}/${site}/.sausage/dev") ?? []).any({ e => e.name == "loop" }) { return }
         sleep_ms(20i64)
     }
-    fail stop("nobody took the request ${cmd}")
+    fail stop("nobody took the request ${body}")
 }
 
 /// The state file, once it shows a later tick.

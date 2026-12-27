@@ -13,8 +13,8 @@ priv const VIEW_PAUSE: f32 = 0.25f32
 priv const UNDO_LAST: [str; 5] = ["edit", "undo", "--tx", "last", "--json"]
 
 /// The runner's keys by where they are, and what each does.
-priv const TAKEN: [(u16, str, str); 8] = [
-    (58u16, "F1", "collapses the deck"),
+priv const TAKEN: [(u16, str, str); 9] = [
+    (58u16, "F1", "collapses the deck"), (60u16, "F3", "shows what an agent says"),
     (61u16, "F4", "opens the game's editor"), (62u16, "F5", "records and repeats"), (63u16, "F6", "answers `sausage ask`"), (64u16, "F7", "answers `sausage ask`"), (65u16, "F8", "holds the game"), (66u16, "F9", "opens the tape"),
     (67u16, "F10", "shows the state"),
 ]
@@ -176,8 +176,8 @@ priv fn held_back(cmd: str) -> core.Diagnostic {
 }
 /// The function keys that are left. Those of recordings, the timeline and the state do nothing while the editor is open.
 pub fn Play.hold_keys(mut p: Play, pressed: u32) -> u32 {
-    if !p.editing.on || pressed & (F5 | F6 | F7 | F8 | F9 | F10) == 0u32 { return pressed }
-    p.notice(["F5 to F10 are for a game that plays. F4 leaves the editor."])
+    if !p.editing.on || pressed & (F3 | F5 | F6 | F7 | F8 | F9 | F10) == 0u32 { return pressed }
+    p.notice(["F3 and F5 to F10 are for a game that plays. F4 leaves the editor."])
     0u32
 }
 
@@ -195,7 +195,7 @@ pub fn Play.warn_of_keys(mut p: Play, mut out: Vec<core.Diagnostic>) needs { sdl
     p.editing.keys_told = all.clone()
     if names.is_empty() { return }
     out.push(core.Diagnostic {
-        code: "dev.key_taken", severity: "warning", field: "bind_keys", message: "the game has buttons on keys that `sausage dev` takes too, and there each press does both: ${std.text.join(does, ", ")}", expected: "keys other than F1 and F4 to F10", actual: all,
+        code: "dev.key_taken", severity: "warning", field: "bind_keys", message: "the game has buttons on keys that `sausage dev` takes too, and there each press does both: ${std.text.join(does, ", ")}", expected: "keys other than F1 and F3 to F10", actual: all,
         fix: "give those buttons other keys, or leave it so: the game that ships has these keys for itself",
     })
 }

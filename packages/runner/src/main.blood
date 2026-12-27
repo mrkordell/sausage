@@ -17,6 +17,8 @@ pub struct Command {
     pub disable: Vec<str> = []
     pub channels: str = ""
     pub hud: str = ""
+    /// For `say`: the id of the message, whose words are `message`, its drawing the file `path`, and its tick `from`.
+    pub name: str = ""
     /// For `edit`: the id the reply has, the words for the game's editor as JSON in `message`, and the file for the picture in `path`.
     /// For `request`: the id the reply has, "hold" or "resume", and ticks to run while it stands still. `message` is the body
     /// and `path` the file for a picture.
@@ -125,6 +127,8 @@ pub struct Play {
     pub editing: Editing = Editing {}
     /// The strip along the lower edge (deck_part.blood).
     pub deck: DeckPart = DeckPart {}
+    /// What agents say (talk_part.blood).
+    pub talk: Talk = Talk {}
 }
 
 /// Moves the game into another build, or starts it with its first.
@@ -552,7 +556,8 @@ pub fn Play.show(mut p: Play, input: platform.InputFrame, density: f32) {
     p.ink.fit(w, density, p.text)
     k.cards.clear()
     if p.ask.is_open() { p.ask.card(tape, w, h, p.ink, mut k.cards) }
-    if !p.editing.notice.is_empty() { p.editing.card(w, h, p.ink, mut k.cards) }
+    // The deck has a row for it, when it is there.
+    if !p.editing.notice.is_empty() && p.deck.bar.talk_row.at.h == 0.0f32 { p.editing.card(w, h, p.ink, mut k.cards) }
     std.hot.box_put(p.ctx, move k)
 }
 

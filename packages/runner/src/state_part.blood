@@ -133,12 +133,7 @@ pub fn StateLook.take_keys(mut s: StateLook, mut input: platform.InputFrame) {
     if !s.muted { return }
     let seat = input.seats[0]
     if !s.typing && seat.buttons == 0u32 && seat.ui_buttons == 0u32 && seat.move_x == 0.0f32 && seat.move_y == 0.0f32 { s.muted = false }
-    input.key_count = 0u32
-    input.text_len = 0u32
-    input.seats[0].buttons = 0u32
-    input.seats[0].ui_buttons = 0u32
-    input.seats[0].move_x = 0.0f32
-    input.seats[0].move_y = 0.0f32
+    rest(mut input)
 }
 
 /// A click on something of it.
@@ -152,7 +147,7 @@ pub fn Play.use_state(mut p: Play, does: deck.Action) needs { std.sys.Fs } {
     match does {
         .Fold(_) => if path is .Some(at) { p.state.folds.turn(at); p.state.stale = true },
         .WatchRow(_) | .WatchChange(_) | .Unwatch(_) => if path is .Some(at) { p.watch(at) },
-        .Find => { p.state.typing = true; p.state.stale = true },
+        .Find => { p.talk.typing = false; p.talk.stale = true; p.state.typing = true; p.state.stale = true },
         .Compare => {
             p.state.picked = if p.state.picked is .Some(_) { .None } else { .Some(p.state.now.clone()) }
             p.state.find_changes()
@@ -225,13 +220,14 @@ pub fn Play.look_at_state(mut p: Play) needs { Raw, host.Raw, host.Outside, audi
 priv fn value_at(text: str, path: str) -> str { (observe.state_at(text, path) ?? observe.StateValue {}).value }
 
 /// What was read is of a past that has no more ticks before the oldest, and none that went another way since.
-priv fn Play.forget_dots(mut p: Play) {
+pub fn Play.forget_dots(mut p: Play) {
     let changed = p.dvr.changed_from
     p.dvr.changed_from = ALL_TICKS
     let newest = p.dvr.newest()
     // Without a past the lanes still have as much as the tape can show.
     let oldest = p.dvr.oldest() ?? (newest - std.num.min(newest, 2u64 * deck.MOST_ZOOM))
     for w in mut p.deck.bar.tape.watched { w.forget(oldest, changed) }
+    p.talk.follow(oldest, changed)
 }
 
 /// The state that was looked at has a dot for each watched value.

@@ -27,6 +27,7 @@ pub fn Deck.draw(mut d: Deck, f: Facts, words: Words, w: f32, h: f32, density: f
     defer d.pens.let_go(mut out)
     let row = d.words_at.h > 0.0f32
     if row { d.draw_words(words, u, mut out) }
+    if d.talk_row.at.h > 0.0f32 { d.draw_talk_row(u, mut out) }
     let said = if row { "" } else { words.said }
     let bad = words.bad
     let tall = d.row.h
@@ -36,11 +37,14 @@ pub fn Deck.draw(mut d: Deck, f: Facts, words: Words, w: f32, h: f32, density: f
     d.hits.push((edge, .Collapse))
 
     // What gives way, until the message has room.
-    let message = if said.is_empty() { 0.0f32 } else { u.px(MESSAGE) }
+    // Words that are about what one does now go before those of an agent.
+    let talks = said.is_empty() && !d.talk.words.is_empty() && !d.talks_in_row()
+    let message = if talks { u.px(MESSAGE) + d.talk_wide(u, true) } else if said.is_empty() { 0.0f32 } else { u.px(MESSAGE) }
     let lean = 0u32
     while lean < NO_TOOLS && d.left_wide(f, u, lean) + d.right_wide(f, u, lean) + message > d.row.w { lean += 1u32 }
     let x = d.draw_left(f, u, lean, mut out)
     let end = d.draw_right(f, u, lean, mut out)
+    if talks { d.draw_talk(x, end, u, lean, mut out); return }
     let room = end - x - u.px(2.0f32 * PAD)
     if said.is_empty() || room < u.px(24.0f32) { return }
     let at = x + u.px(PAD)
