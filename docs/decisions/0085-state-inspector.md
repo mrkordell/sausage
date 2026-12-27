@@ -3,6 +3,7 @@
 - **Date:** 2026-12-25
 - **Status:** Accepted
 - **Extends:** [ADR 0020](0020-live-timeline-and-rolling-dvr.md) (the timeline and the DVR), [ADR 0084](0084-headless-replay.md) (states compared by field)
+- **Amended by:** [ADR 0107](0107-dev-deck.md) (the F10 panel becomes a part of the deck)
 
 ## Context
 

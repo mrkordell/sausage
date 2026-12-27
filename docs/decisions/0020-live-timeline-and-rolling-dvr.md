@@ -5,6 +5,7 @@
 - **Extended by:** [ADR 0102](0102-external-history.md)
 - **Refines:** [ADR 0010](0010-record-and-loop.md), [ADR 0011](0011-ask-the-player.md), [ADR 0013](0013-pictures-of-play.md)
 - **Depends on:** [ADR 0018](0018-unified-time-timelines-and-feel.md), [ADR 0019](0019-areas-and-triggers.md)
+- **Amended by:** [ADR 0107](0107-dev-deck.md) (the F8 strip becomes the tape of the deck)
 
 ## Context
 [ADR 0010](0010-record-and-loop.md) (Record and Loop) and [ADR 0011](0011-ask-the-player.md) (Ask the Player) already let a player record a checkpoint + input stream and hand a reproducible take to an agent. However, both require pressing **F5 before the bug happens**. In real playtesting, the most valuable bugs—an unexpected explosion, a clipped hitbox, a desynced animation window, a strange physics impulse—happen *unexpectedly* during normal play.

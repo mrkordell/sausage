@@ -1,17 +1,22 @@
-# ADR 0107: The deck, one place under the game for everything `sausage dev` shows
+# ADR 0107: The deck, one place for everything `sausage dev` shows
 
 - **Date:** 2026-12-26
-- **Status:** Proposed
-- **Builds on:** [ADR 0008](0008-build-run-dev.md), [ADR 0010](0010-record-and-loop.md), [ADR 0013](0013-pictures-of-play.md), [ADR 0029](0029-window-and-cursor.md), [ADR 0037](0037-typography-precision-font-cooking-and-studio-harness.md), [ADR 0042](0042-game-dev-commands-and-domain-tape-records.md), [ADR 0057](0057-dev-request-and-reply.md), [ADR 0074](0074-core-and-optional-modules.md), [ADR 0087](0087-decision-trace.md), [ADR 0093](0093-visual-editor.md)
-- **Would amend, once accepted:** [ADR 0011](0011-ask-the-player.md) (the card), [ADR 0020](0020-live-timeline-and-rolling-dvr.md) (the F8 strip), [ADR 0030](0030-dev-perf-hud-and-flight-recorder.md) (the F9 HUD), [ADR 0085](0085-state-inspector.md) (the F10 panel)
+- **Status:** Accepted
+- **Accepted:** 2026-12-26, by the user, with the recommendation of every open question, and with the deck lying over the game's lower edge
+- **Builds on:** [ADR 0008](0008-build-run-dev.md), [ADR 0010](0010-record-and-loop.md), [ADR 0013](0013-pictures-of-play.md), [ADR 0029](0029-window-and-cursor.md), [ADR 0037](0037-typography-precision-font-cooking-and-studio-harness.md), [ADR 0042](0042-game-dev-commands-and-domain-tape-records.md), [ADR 0057](0057-dev-request-and-reply.md), [ADR 0073](0073-host-environment-and-platform-facts.md), [ADR 0074](0074-core-and-optional-modules.md), [ADR 0087](0087-decision-trace.md), [ADR 0093](0093-visual-editor.md)
+- **Amends:** [ADR 0011](0011-ask-the-player.md) (the card), [ADR 0020](0020-live-timeline-and-rolling-dvr.md) (the F8 strip), [ADR 0030](0030-dev-perf-hud-and-flight-recorder.md) (the F9 HUD), [ADR 0085](0085-state-inspector.md) (the F10 panel)
+- **Extends:** [ADR 0073](0073-host-environment-and-platform-facts.md) (what the safe inset says in `sausage dev`)
 
 ## Open questions (all three answered by the user on 2026-12-26, as recommended)
 
 1. **What happens to the state tree of F10?** It lies over the right side of the game. It could stay there, or become a third part of the open deck beside the tape and the console. **Answered: a part of the deck.** Otherwise one panel still covers the game.
-2. **May the collapsed line cover the game in fullscreen?** Either the game loses 6 pixels of height, or the line lies over its lowest 6. **Answered: over them,** only while collapsed. The game then has the size of the whole window, which is what one collapses the deck to see. As the window never grows (below), this now holds in a window too.
-
-The user also decided on 2026-12-26: **the deck never changes the size of the window.**
+2. **May the collapsed line cover the game in fullscreen?** **Answered: yes.** It is 6 units high.
 3. **May the deck take the key left of 1 (`` ` `` or `~`) from the game?** F1 to F12 are the runner's already. This is the first ordinary key. **Answered: yes,** except while the game takes text. F2 opens the console too, for a game that needs the key and says `console_key = false`.
+
+Decided by the user on the same day, after the reviews:
+
+- **The deck never changes the size of the window.**
+- **It lies over the game, and tells the game to get out of its way,** as the keyboard of a phone does. The drafts that were reviewed gave the game a smaller part of the window instead. That took changes to input, window and renderer that the user found too many for what they bring. Section 2 is new since then and was not reviewed.
 
 ## Context
 
@@ -50,20 +55,19 @@ The evidence is thin. These are manuals and single reports, and none says how of
 
 ![Stills of the mockup: drawing while held, the console, a crash, and a question over the collapsed line](../images/0107-dev-deck.jpg)
 
-*Stills of the mockup. The game, its events and values are real, the agent's words and the error are made up. Where a still and the text differ, the text counts.*
+*Stills of the mockup. The game, its events and values are real, the agent's words and the error are made up. In the stills the deck is under the picture. It now lies over its lower edge. Where a still and the text differ, the text counts.*
 
-Everything that `sausage dev` shows goes into **the deck**, a strip along the bottom of the window. The game has the rest, and nothing covers it, with three exceptions: the one line of an `ask`, drawings that somebody asked to see, and the collapsed line (question 2).
+Everything that `sausage dev` shows goes into **the deck**, a strip along the bottom of the window, over the game. The game is told how much of its lower edge is covered, and keeps its own UI above that. Two more things may lie over the picture: the one line of an `ask`, and drawings that somebody asked to see.
 
 | Placement | |
 | --- | --- |
 | `packages/deck` *(new)* | Ring 1, Dev tier, `caps: []`, zero FFI, no services. Layout, hit areas, the table of commands, marks. A value goes in, and a `ui.DrawList` and actions come out. It joins the list in `dev_in_ship` ([build.blood](../../packages/cli/src/build.blood)) and Ring 1 in `AGENTS.md` |
-| `packages/sdl3` | Ring 2, Core. How many rows at the bottom are the host's, and where clicks are. None in a game that ships |
-| `packages/render` | Ring 1, Optional. An overlay may be a `UiDraws` list too, and the scene can have a part of the screen (section 2) |
-| `packages/runner` | Ring 2, Dev. Sets that number, fills in the deck's value, carries out its actions. `timeline_hud`, `perf_hud`, `state_panel` and the card go away as the deck takes over what they did |
+| `packages/render` | Ring 1, Optional. An overlay may be a `UiDraws` list too |
+| `packages/runner` | Ring 2, Dev. Fills in the deck's value, tells the game of the covered edge, carries out its actions. `timeline_hud`, `perf_hud`, `state_panel` and the card go away as the deck takes over what they did |
 | `packages/cli` | Ring 1, Dev. `sausage say`, `sausage notes`, `sausage console` |
 | Reload tier | Outside the ladder. The deck belongs to the runner and outlives every build. A change to it needs a new `sausage dev` |
 
-No game API, `HOT_ABI` or take format changes. What `sdl3` and `render` gain does nothing until a host asks for it.
+No game API, `HOT_ABI` or take format changes. A game that ships has no deck, so nothing covers its edge and nothing has to be compiled out.
 
 ### 1. Three sizes
 
@@ -77,27 +81,19 @@ Lengths are at an ordinary density. They are multiplied by the display's scale a
 
 F1, a click on the slashes, or the arrow at the right end goes between collapsed and the size before. The first `sausage dev` in a project starts with the bar. After that it starts as it was left (`.sausage/dev/deck.json`). `sausage dev --deck line|bar|open|off` says otherwise. Headless it is `off`, unless asked for.
 
-### 2. The game's part of the window
+### 2. Over the game, and out of its way
 
-**The window keeps its size, whatever the deck does.** Nothing here asks the desktop for another size. When the deck gets taller, the game gets that much less height, as in any resize, and gets it back when the deck gets smaller. The deck leaves the game at least 240 units, and shows less of itself when there is no room for that. Collapsed, the game has the whole window, and the line lies over its lowest 6 units.
+**The picture keeps its size.** `view_w`, `view_h`, viewports, the window and all that the game draws are the same with the deck open, collapsed or off. So nothing jumps when the tape opens, marks stay where they were put, and a tape does not depend on the deck.
 
-The deck is at the bottom, so the game's corner stays at (0, 0) and **no coordinate has to be moved**.
+**The game hears of the covered edge as a safe inset.** `platform.Host.facts().safe_insets` ([host.blood](../../packages/platform/src/host.blood), [ADR 0073](0073-host-environment-and-platform-facts.md)) already says how far to stay from each edge, for televisions and consoles, and `ui.View.begin` takes it. In `sausage dev`, `bottom` is at least the height of the deck, in the same pixels. A game that asks each frame and lays its UI out inside gets out of the way by itself. One that does not is covered there, and nothing breaks. The collapsed line and the row of an `ask` do not count, as they are small or soon gone. Host facts are not on a tape, and rules must not read them, as ADR 0073 says.
 
-**The split is made in the shim of `sdl3`, not after the poll.** `sausage_sdl_reserve(ctx, rows, areas)` says how many rows at the bottom the game loses, and in which rectangles clicks are the host's: the deck, the collapsed line and the row of an `ask`, of which the last two cost the game no rows. The runner sets it before the first build is loaded, and after that only between two frames. All that tells a game about its window is there already, so all of it follows one number:
+`sausage new` makes games that do this, and Ragball does.
 
-- **Size.** The poll makes the split, from the image last acquired, as `view_h` is made today. `view_h`, the height in `window_state`, `Resized` and what `Host.facts` derives from it are that less the reserved rows. The whole frame keeps this split. Should the image acquired for it have another size, the frame is drawn at the size of the poll from the top left, with ground on what is left, and the next poll has the new size. `Resized` comes with the first poll in which the game's size is another, also when only the deck changed. A minimized window keeps the last split. In one too low for the bar and 240 units, the deck is as when collapsed.
-- **Pointer.** The shim keeps button edges in order, each with its place (`SgPointerEdge`, one batch a poll), and tests them against the rectangles last shown. The pointer has one owner. The first button that goes down decides, and all buttons, motion and the wheel are the owner's until every button is up. With none down, it is whoever it is over. While the game owns it, a place on the deck is told as the nearest one in the game's part. While the deck does, the game is told (-1000, -1000), as when there is no mouse. A press that no tick has seen yet keeps the place where it went down, however many polls pass. Losing the focus ends every press.
-- **Capture.** A click on the deck does not give a waiting game its cursor mode back. A cursor confined to the window is confined to the game's part, and again whenever that changes. `hold_cursor` lifts every mode: locked, confined and hidden.
-- **Keys and text.** Who has the keyboard is told to the shim before it works out the game's bindings, not taken away after. Keys, letters and pasted text that still wait carry whose they are, and those of the one who lost the keyboard are dropped. The runner keeps what the game last asked of text input. While the deck has the keyboard, a game that calls `set_text_input` each tick, as `ui` tells it to, changes only that note.
-- **The first load and builds that take over** get a whole input frame from the shim, with size and owners as above. Today the first load comes before any poll, and [seats.blood](../../packages/runner/src/seats.blood) makes a new frame only when the seating changed.
+**The deck leaves at least 240 units of the picture free,** and shows less of itself when there is no room for that.
 
-`set_rect` and `set_mode` pass through as they are. They are about the window, and a game that asks for 1280 x 720 gets a window of that size, of which the open deck has its part. So exclusive modes, maximized and fixed windows need no rule.
+**Clicks and keys on the deck are not the game's.** The pointer has one owner. The first button that goes down decides, and buttons, motion and the wheel are the owner's until every button is up. With none down, it is whoever it is over. While the deck has it, the game sees no buttons, wheel or motion, as over the runner's panels today (`take_mouse` in [controls.blood](../../packages/runner/src/controls.blood)). A click on the deck does not lock a cursor for the game again.
 
-**Three sizes that are not the same.** A tick has the size that was recorded with it. The picture on the screen has the size there is now, also while an older tick is shown or loops, as today. Pictures have the size of what they are of. A video has a size of its own for the picture, and its ticks keep theirs. Today `Tape.show_at` writes the video's size over all of them, which slice 1 mends, as Ragball for one reads it in a tick. Whether the deck is open is never input, but the height it leaves is, as `view_h` always was. `Window` and `Host` tell of now and are not on a tape, so a rule that reads them does not repeat, with or without a deck.
-
-**The scene has the size of the game's part, not of the screen.** Today the renderer sizes its targets by the whole image. With a deck in it, a render scale below 100% would round the game's edges another way, and bloom and blur would take in what is under the deck. So `render` gets the same number of rows: scene and effects are made at the game's size, and only the last pass puts them on the screen, in the game's part of it. The picture is then the one of a window of that size, at every render scale. That holds for all that has a path of its own to the screen: scene, effects, both kinds of UI, glyphs, masks (whose stencil stays as large as the screen) and a frame without a viewport. The deck is drawn after it, opaque, with a viewport of the whole screen.
-
-`look`, pictures and videos draw again without the deck, and are of the game alone. `sausage look --window` is new, for tests and for agents who help with it. The image of a window cannot be read back, so the next frame is composed into a target instead, by the same passes, at the screen's size and render scale, then read and copied to the window.
+`look`, pictures and videos are drawn again without the deck. The game's UI is where the inset had it, so `sausage look` says `covered` when that was not 0. `sausage look --window` is new and has the deck in the picture, for tests and for agents who help with it.
 
 ### 3. The state, in a word and in slashes
 
@@ -114,7 +110,7 @@ The deck stays neutral grey. The first row begins with construction slashes, 8 w
 
 The first that holds, in this order: `Crashed`, `Build failed` (also for assets that were refused), editing, held or looping, recording, the agent, playing. So the agent never hides what the game is doing, and an open `ask` has blue of its own in its row. The collapsed line has the colour alone. F1 shows the word.
 
-**A crash** opens the tape, with the error in the message row. The game stays stopped, and its last picture is shown at its own shape in the space there is (section 6). Without any, there is ground and the error. Nothing runs again by itself, so a fixed build goes on from the last good tick as today. F8, `Look 1 s before` or a click on the tape goes back into the past, which starts the game anew there. A trap says no file and line today, only words. When a diagnostic has a place, a click copies `file:line`. A failed build changes the word and the slashes and opens nothing, as it happens all the time while somebody edits.
+**A crash** opens the tape, with the error in the message row. The game stays stopped with its last picture. Nothing runs again by itself, so a fixed build goes on from the last good tick as today. F8, `Look 1 s before` or a click on the tape goes back into the past, which starts the game anew there. A trap says no file and line today, only words. When a diagnostic has a place, a click copies `file:line`. A failed build changes the word and the slashes and opens nothing, as it happens all the time while somebody edits.
 
 The colours are in one table in `packages/deck`: ground `#2b2c2a`, wells `#212220`, raised `#3a3b38`, lines `#454642`, ink `#eeede6`, dim ink `#a5a59b`, yellow `#f0b429`, red `#e2402b`, blue `#58a6f2`. Names, values, ticks and what one types are in OpenMono. Buttons, labels and messages are in Barlow Semi Condensed (500, 600, 700). Both are under the SIL Open Font License 1.1 and are cooked by `make_dev_font.ts`, with their license texts beside them. The runner gets the folder of fonts in place of one file, and `ui` gets a public way to write one line in a proportional face without allocating, as `ui.Mono` does for its cells. Corners are square.
 
@@ -150,7 +146,7 @@ From left to right: slashes, state and its button, frames per second (while held
 6. the deck while playing: F2, F3, F5, F7 to F10, and `` ` `` unless the game takes text or says `console_key = false`,
 7. the game.
 
-A key that somebody above the game took does not reach the game's bindings either. Today a game that binds F5 gets both, and `dev.key_taken` warns of it. The warning stays, and now says that the key is missing. Raw pads go the same way: today a game that seats its own pads still sees the buttons of an answer, as they come after `Ask.key`.
+A function key that the game bound as well still does both, as today, and `dev.key_taken` warns of it. The runner takes `` ` `` and all that is typed into a field out of what the game sees. While the deck has the keyboard, a game that calls `set_text_input` each tick, as `ui` tells it to, changes only a note of the runner's, which counts again afterwards. The raw pads of an answer to an `ask` are hidden from a game that seats its own pads too, which they are not today.
 
 When the deck needs the mouse and the game has it locked, all that opens or holds lets the cursor go (`hold_cursor`). A click on the game gives it back while the game plays, also with the tape still open. Escape does so only from a field, as otherwise it is the game's. Pads stay the game's while somebody types. Commands of the console join the runner's queue and keep the order of [ADR 0057](0057-dev-request-and-reply.md), section 3: one `request` a frame, and what follows it waits.
 
@@ -199,7 +195,7 @@ sausage say --clear 7f3a-12
 
 **Marks** are one Blood type, `deck.Mark`, for both sides: `Pen { points }`, `Arrow { from, to }`, `Ring { at, radius }`, `Box { rect }`, `Label { at, text }`. A radius is a part of the height, and a ring is round. A box is x, y, width, height, and `--bbox` takes left, top, right, bottom as `sausage frame` prints them. The flags above are the short form of it, `--marks FILE` takes a JSON list, and `sausage guide say` has both. Places are parts of the game's picture, from 0 to 1. `--in 1280x720` takes pixels of a picture that size instead, such as those of `sausage look` or the boxes of `sausage frame` ([ADR 0105](0105-frame-projection.md)). A number above 1 without `--in` is refused with that as the fix, and one that is not finite always. A message has 64 marks and 2,048 points at most. They go to the runner as a file, not in a line of its input.
 
-**A drawing keeps its shape of picture.** When the deck opens, the game's part gets flatter, a camera shows other things in it, and marks would point beside what they mean. So while a drawing is shown or made, the game's picture has the size the drawing was made on. The game draws for that size, and the runner shows what it submitted smaller, as large as fits, from the top left, with plain ground beside it. This is what `shoot` ([pictures.blood](../../packages/runner/src/pictures.blood)) does for `look`: all of it is scaled alike, also UI in fixed pixels, and it is drawn at the smaller size, not resampled. For this, `Frame` in [kept.blood](../../packages/runner/src/kept.blood) also notes the size, the tick and the past it was drawn for, so that a crash and a picture never take them from the input of now. The marks are then where they were. A drawing shows at its tick. When the game goes on from there, it goes after a second, and the picture fills its part again.
+A drawing belongs to a tick and to the shape of its picture. It shows at its tick and for a second after it. When somebody has given the window another shape since, the deck says so beside it.
 
 ### 7. Notes: a person's drawings and words
 
@@ -251,9 +247,9 @@ A log, and a line to type in. Suggestions stand right over the prompt with their
 - **Game-agnostic:** the deck knows ticks, paths, records and pictures. Fields of a game appear only as paths that somebody typed.
 - **Rings:** `packages/deck` needs nothing. All windows, files and clocks are the runner's.
 - **Postel's Law:** sections 6 and 9. Every refusal is a `core.Diagnostic`.
-- **Zero allocations:** layers, lanes and rows are kept and cleared. A frame of the bar in which only numbers change, and the split of the input, allocate nothing (`@budget(max_heap_allocs: 0)`).
+- **Zero allocations:** layers, lanes and rows are kept and cleared. A frame of the bar in which only numbers change allocates nothing (`@budget(max_heap_allocs: 0)`).
 - **Dual parity:** `deck.Mark` and a note are Blood types with `std.Json`. Flags and files make the same values.
-- **Observability:** `deck` in `.sausage/dev/state.json` has its size, word, colour, both rectangles, who has the keyboard, the open parts, messages, unread notes, and what the last frame of it cost. `sausage look --window` shows it.
+- **Observability:** `deck` in `.sausage/dev/state.json` has its size, word, colour, the inset, who has the keyboard, the open parts, messages, unread notes, and what the last frame of it cost. `sausage look --window` shows it.
 - **Ship and dev:** `check.ship_imports_dev` refuses `packages/deck` in a game.
 
 ### 12. When something is missing
@@ -265,6 +261,7 @@ A log, and a line to type in. Suggestions stand right over the prompt with their
 | `--dvr 0` | No tape of the past. Hold works at the newest tick; `goto`, `back` and pins are `dvr.empty` |
 | Crashed | Reading and the tape work. What needs ticks to run is `dvr.game_stopped`, until somebody goes back into the past |
 | Editor open | The bar says `Editing`. The tape and drawing wait, as they do today |
+| The game ignores the inset | Its UI is under the deck. F1 collapses it |
 
 ## Rollout
 
@@ -272,7 +269,7 @@ Each slice is complete and leaves `sausage dev` usable. A slice takes out what i
 
 | Slice | Scope / files | Needs | Acceptance proof | State |
 | --- | --- | --- | --- | --- |
-| 1 | `packages/deck` with bar, slashes, collapsing and the table of commands; the reserved rows and pointer edges in `sdl3`; the scene's part and draw lists as overlays in `render`; who gets a key; pointer and keys for tests outside the editor; fonts; `look --window`; removes banner, dot and loop line | — | Tests with a made-up window: a press that crosses the edge within a poll, two buttons, lost focus, locked and confined mouse, a build that takes over with the mouse on the deck, a game that sets text input each tick while somebody types in the deck, a long paste while the keyboard changes hands, a resize between poll and draw, two polls without a tick, each at densities 1, 1.5 and 2. `Resized` once for each change of the game's size. **The window has the same size after every action of the deck.** A tape in which the deck opened and closed repeats tick for tick with it collapsed, and as a video. `dev_proof --deck` compares the image as shown with one of a window of the game's size: the same pixels at 100% and at 67%, with bloom and blur, masks, glyphs, and once without a viewport. Allocation budget. By hand on X11, Wayland and Windows | planned |
+| 1 | `packages/deck` with bar, slashes and collapsing; draw lists as overlays in `render`; the inset; clicks on the deck; fonts; `look --window`; removes banner, dot and loop line; Ragball and `sausage new` follow the inset | — | Runner tests: a press that begins on one side and ends on the other, the wheel, the inset with the deck open, collapsed and off, and with the preset of a console; `view_h`, window and picture are the same in all three; each state has its word and colour. A tape made with the deck open repeats tick for tick without it. Allocation budget. `dev_proof --deck`, and Ragball looked at with the bar and without | planned |
 | 2a | Tape with events, frame cost, clocks, decisions and `This frame`; removes the F8 strip and the F9 HUD | 1 | What `hud_tests.blood` and `dev_proof` say of F8 and F9 holds of the tape, row for row of the table in section 5. 30 s with 32 events a tick are all there; with 96 the tape says how many were lost. The cost is no more than the strip and the HUD now, measured before and after | planned |
 | 2b | Watched values from looks and checkpoints; the state tree as a part; removes the F10 panel | 2a | Each dot is the value in `states.jsonl` of the same ticks. What `dev_proof --state` says of F10 holds of the part | planned |
 | 2c | Filling in, trail | 2b, takes repeat | A gap for each refusal of `state_after`. State, physics, mixer, loads and checkpoints are the same after filling in as before. A tick that traps on the way leaves a game that plays. A key stops it within one stretch. The trail lies on the watched thing in each viewport | planned |
@@ -285,11 +282,12 @@ Each slice is complete and leaves `sausage dev` usable. A slice takes out what i
 
 ## Alternatives considered
 
-- **A window that grows with the deck:** the game would keep its size. The first draft had it. The user refused it: a window that changes its size by itself is bad to use, and each desktop would do it another way.
-- **Panels over the game, better drawn:** less work, and no split of the window. But the picture is what one stops to look at, and the lower edge is where many games have their own things.
+- **A window that grows with the deck:** the first draft had it. The user refused it: a window that changes its size by itself is bad to use, and each desktop would do it another way.
+- **A smaller part of the window for the game:** the second draft had it. Nothing of the picture is covered, but its shape changes with each panel, marks no longer fit it, and input, window calls and the renderer all need to know of the split. An inset does most of that with what there is.
+- **The deck at the top:** scores and clocks are there as often as prompts are below, and a timeline is looked for under the picture.
+- **Panels in several places over the game, better drawn:** what there is today. They cover the most of the picture one stopped to look at, and the game cannot know where.
 - **A second window:** covers nothing either, and could stand on another display. But it hides behind the game, needs a second swapchain in `sdl3`, takes the focus from the game with every click, and Wayland does not let us place it. The deck's layout would allow one later.
-- **The game drawn into a target and shown smaller:** the game would keep its size in fullscreen too. But every pixel would be resampled, which is wrong for judging a picture, and every mouse position would need moving.
-- **The deck at the side or on top:** moves the game's corner, so mouse, cursor, text area and viewports all need an offset. A strip on the side also changes the shape of the picture more on wide displays.
+- **The picture shown smaller above the deck while held:** nothing is covered then, and the game need not know. It is left for later, should the tape be found to cover too much.
 - **A tool in the browser or terminal:** more room and easier text. But one has to look away from the game, and it cannot draw on the picture. All that the deck knows is in the CLI as JSON for whoever wants to build one.
 - **The whole bar in the colour of the state:** tried in the mockup. The user found it garish, and the slashes tell the same.
 - **Letting `say` pop up:** an agent that says much would then cover the game. Only a question may.
@@ -297,13 +295,29 @@ Each slice is complete and leaves `sausage dev` usable. A slice takes out what i
 
 ## Limits & risks
 
-- **Pre-mortem, sizes:** one path still tells the game the window's full height, and a HUD sits half under the deck. *The split is made in one place, the shim, and `state.json` shows both rectangles.*
+- **Pre-mortem, nobody follows the inset:** games are written without a deck in mind, and their prompts lie under it. *New games follow it from the start, and Ragball is the example. It is the same work that a television needs.*
 - **Pre-mortem, keys:** the console keeps the keyboard, and the player thinks the game hangs. *A caret and a coloured field show who has it, a click on the game gives it back, and a test looks for stuck keys.*
 - **Pre-mortem, nobody reads the notes:** a person draws, sends, and the agent has long ended its turn. *The bar says that it was not read. More than that we cannot do from here.*
 - **Pre-mortem, the deck costs frames:** the tape changes what it measures. *What it takes to prepare is a span of its own (`ui_overlay` in `render`). Its share of the handing over and of the GPU is not, and slices 1 and 2a measure it with the deck open and off.*
-- **With the deck open the game is not as high as when it ships.** At 1280 x 720 the bar leaves 688, and the tape about 520. Collapse it to judge a layout. That is the price of a window that keeps its size and a game that nothing covers.
-- **A game that reads `view_h` in its rules** gets another height when the deck opens. That is a resize, which such a game has to bear anyway.
+- **The open deck covers the world behind it.** The bar covers 32 units, and the tape about 200 of 720. A game can move its UI, not its ground.
+- **`look` shows the UI where the inset had it.** Collapse the deck, or use `--deck off`, to see the UI as it ships.
 - **Text for people is English,** as in the rest of the tools, and there is no screen reader support.
 - **Not measured yet:** all costs of the deck.
 
 ## As built
+
+### Slice 1
+
+### Slice 2a
+
+### Slice 2b
+
+### Slice 2c
+
+### Slice 3a
+
+### Slice 3b
+
+### Slice 4
+
+### Slice 5

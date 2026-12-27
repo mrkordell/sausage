@@ -3,6 +3,7 @@
 - **Date:** 2026-12-23
 - **Status:** Accepted
 - **Refines:** [ADR 0010](0010-record-and-loop.md)
+- **Amended by:** [ADR 0107](0107-dev-deck.md) (the card becomes a row of the deck, and F6 can send the last 10 seconds)
 
 ## Context
 An agent that wants to see a situation in a game writes a script that plays it there. Such scripts are long and break with every change. A person with a gamepad does the same in seconds, and often sits in front of the running game.

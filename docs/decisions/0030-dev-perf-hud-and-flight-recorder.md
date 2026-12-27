@@ -4,6 +4,7 @@
 - **Status:** Accepted
 - **Builds on:** [ADR 0008](0008-build-run-dev.md), [ADR 0010](0010-record-and-loop.md), [ADR 0011](0011-ask-the-player.md), [ADR 0020](0020-live-timeline-and-rolling-dvr.md), [ADR 0028](0028-save-data-and-storage-paths.md)
 - **Extended by:** [ADR 0100](0100-jobs-and-effort-budgeting.md) (adds engine telemetry channel `CHAN_JOBS = 8u16` and widens `PerfTick` counter/span capacity to 64)
+- **Amended by:** [ADR 0107](0107-dev-deck.md) (the F9 HUD becomes a part of the deck's tape)
 
 ## Context
 

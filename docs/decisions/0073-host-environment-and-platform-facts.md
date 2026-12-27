@@ -3,6 +3,7 @@
 - **Date:** 2026-12-24
 - **Status:** Accepted. Built and tested without hardware: nothing here has run on a Steam Deck, in Big Picture or against a real Steam client.
 - **Builds on:** [ADR 0026](0026-controller-disconnect-ux.md), [ADR 0028](0028-save-data-and-storage-paths.md), [ADR 0029](0029-window-and-cursor.md), [ADR 0033](0033-sdl3-input-and-os-wrappers.md), [ADR 0058](0058-game-key-bindings-pad-makers-and-key-labels.md), [ADR 0068](0068-steamworks-shim.md), [ADR 0072](0072-a-game-seats-its-own-pads.md)
+- **Extended by:** [ADR 0107](0107-dev-deck.md) (in `sausage dev` the safe inset has the deck's height)
 
 ## Context
 
