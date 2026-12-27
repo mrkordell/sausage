@@ -146,6 +146,8 @@ pub layer Live(handle: u64): platform.Render needs { platform.Gpu } {
         id
     }
 
+    fn prepare_png(png: [u8]) { platform.Gpu.prepare_png(png) }
+
     fn load_rgba(rgba: [u8], width: u32, mipmaps: bool) -> platform.TextureId {
         let r = std.hot.box_take<Renderer>(handle)
         let id = try { r.add_rgba(rgba, width, mipmaps)? } catch { e => { r.error = .Some(e); platform.TextureId {} } }

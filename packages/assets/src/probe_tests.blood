@@ -56,6 +56,7 @@ pub layer RenderProbe(box_id: u64): platform.Render {
         std.hot.with_box_mut<Seen, ()>(box_id) { mut s => s.srgb = srgb; s.mipmaps = mipmaps }
         platform.TextureId { raw: seen_make(box_id, .Texture, png) }
     }
+    fn prepare_png(_png: [u8]) {}
     fn load_rgba(rgba: [u8], _width: u32, mipmaps: bool) -> platform.TextureId {
         std.hot.with_box_mut<Seen, ()>(box_id) { mut s => s.rgba.push(mipmaps) }
         platform.TextureId { raw: seen_make(box_id, .Texture, rgba) }

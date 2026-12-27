@@ -118,6 +118,8 @@ bool sg_gpu_set_present_mode(SgGpu *g, uint32_t mode);
 uint32_t sg_gpu_buffer(SgGpu *g, const SgBufferDesc *desc, const uint8_t *data, size_t len);
 uint32_t sg_gpu_texture(SgGpu *g, const SgTextureDesc *desc, const uint8_t *data, size_t len);
 uint32_t sg_gpu_texture_from_png(SgGpu *g, const uint8_t *png, size_t len, bool srgb, bool mipmaps);
+// Starts decoding a PNG on a background thread so a subsequent `sg_gpu_texture_from_png` with the same bytes avoids waiting.
+void sg_gpu_prepare_png(SgGpu *g, const uint8_t *png, size_t len);
 // The largest level of a texture, bit for bit, into a new one that only shaders read. The GPU does it, after all that was submitted.
 uint32_t sg_gpu_copy_texture(SgGpu *g, uint32_t from, bool mipmaps);
 uint32_t sg_gpu_sampler(SgGpu *g, const SgSamplerDesc *desc);

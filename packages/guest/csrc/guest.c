@@ -13,6 +13,7 @@ uint32_t sausage_guest_bind(uint64_t api) {
 
 uint32_t sausage_guest_load_mesh(const uint8_t *cooked, size_t len) { return g->load_mesh(g->ctx, cooked, len); }
 uint32_t sausage_guest_load_png(const uint8_t *png, size_t len, uint32_t srgb, uint32_t mipmaps) { return g->load_png(g->ctx, png, len, srgb, mipmaps); }
+void sausage_guest_prepare_png(const uint8_t *png, size_t len) { g->prepare_png(g->ctx, png, len); }
 uint32_t sausage_guest_load_rgba(const uint8_t *rgba, size_t len, uint32_t width, uint32_t mipmaps) { return g->load_rgba(g->ctx, rgba, len, width, mipmaps); }
 uint32_t sausage_guest_replace_rgba(uint32_t id, const uint8_t *rgba, size_t len, uint32_t width, uint32_t mipmaps) { return g->replace_rgba(g->ctx, id, rgba, len, width, mipmaps); }
 uint32_t sausage_guest_add_target(uint32_t width, uint32_t height) { return g->add_target(g->ctx, width, height); }

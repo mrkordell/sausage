@@ -166,6 +166,7 @@ pub layer Gpu(handle: u64): platform.Gpu needs { Raw } {
     fn create_texture_from_png(png: [u8], srgb: bool, mipmaps: bool) -> platform.TextureId {
         platform.TextureId { raw: Raw.texture_from_png(handle, png, if srgb { 1u32 } else { 0u32 }, if mipmaps { 1u32 } else { 0u32 }) }
     }
+    fn prepare_png(png: [u8]) { Raw.prepare_png(handle, png) }
     fn create_sampler(desc: platform.SamplerDesc) -> platform.SamplerId { platform.SamplerId { raw: Raw.sampler(handle, [desc]) } }
     fn create_shader(desc: platform.ShaderDesc, code: [u8]) -> platform.ShaderId { platform.ShaderId { raw: Raw.shader(handle, [desc], code) } }
     fn create_pipeline(desc: platform.PipelineDesc, attrs: [platform.VertexAttr]) -> platform.PipelineId {

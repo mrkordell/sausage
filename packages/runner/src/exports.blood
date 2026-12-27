@@ -16,6 +16,12 @@ pub fn load_png(ctx: u64, png: [u8], srgb: u32, mipmaps: u32) -> u32 {
     provide { sdl3.Raw, Device(h.window, h.probe), render.Live(h.view), Memory(ctx) } { platform.Render.load_png(png, srgb != 0u32, mipmaps != 0u32).raw }
 }
 
+@export("sausage_runner_prepare_png")
+pub fn prepare_png(ctx: u64, png: [u8]) {
+    let h = handles(ctx)
+    provide { sdl3.Raw, Device(h.window, h.probe), render.Live(h.view), Memory(ctx) } { platform.Render.prepare_png(png) }
+}
+
 @export("sausage_runner_load_rgba")
 pub fn load_rgba(ctx: u64, rgba: [u8], width: u32, mipmaps: u32) -> u32 {
     let h = handles(ctx)

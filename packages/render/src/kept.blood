@@ -87,16 +87,49 @@ priv const ROW_ROOM: f32 = 0.001f32
 pub fn kept_bytes(meshes: [platform.KeptMesh]) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.with_capacity(meshes.len() * KEPT_BYTES)
     for d in meshes {
-        for x in [d.phase, d.delay, d.pos_x, d.pos_y, d.pos_z, d.rot_x, d.rot_y, d.rot_z, d.rot_w, d.scale, d.stretch_x, d.stretch_y, d.stretch_z] { out.push_u32_le(std.f32.to_bits(x)) }
-        for x in [d.first_joint, d.tint, d.inst_0, d.inst_1, d.inst_2, d.inst_3] { out.push_u32_le(x) }
-        for x in [d.param_0, d.param_1, d.param_2, d.param_3] { out.push_u32_le(std.f32.to_bits(x)) }
+        out.push_u32_le(std.f32.to_bits(d.phase))
+        out.push_u32_le(std.f32.to_bits(d.delay))
+        out.push_u32_le(std.f32.to_bits(d.pos_x))
+        out.push_u32_le(std.f32.to_bits(d.pos_y))
+        out.push_u32_le(std.f32.to_bits(d.pos_z))
+        out.push_u32_le(std.f32.to_bits(d.rot_x))
+        out.push_u32_le(std.f32.to_bits(d.rot_y))
+        out.push_u32_le(std.f32.to_bits(d.rot_z))
+        out.push_u32_le(std.f32.to_bits(d.rot_w))
+        out.push_u32_le(std.f32.to_bits(d.scale))
+        out.push_u32_le(std.f32.to_bits(d.stretch_x))
+        out.push_u32_le(std.f32.to_bits(d.stretch_y))
+        out.push_u32_le(std.f32.to_bits(d.stretch_z))
+        out.push_u32_le(d.first_joint)
+        out.push_u32_le(d.tint)
+        out.push_u32_le(d.inst_0)
+        out.push_u32_le(d.inst_1)
+        out.push_u32_le(d.inst_2)
+        out.push_u32_le(d.inst_3)
+        out.push_u32_le(std.f32.to_bits(d.param_0))
+        out.push_u32_le(std.f32.to_bits(d.param_1))
+        out.push_u32_le(std.f32.to_bits(d.param_2))
+        out.push_u32_le(std.f32.to_bits(d.param_3))
     }
     out
 }
 
 pub fn pose_bytes(joints: [platform.JointMatrix]) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.with_capacity(joints.len() * JOINT_BYTES)
-    for j in joints { for x in [j.xx, j.xy, j.xz, j.xo, j.yx, j.yy, j.yz, j.yo, j.zx, j.zy, j.zz, j.zo] { out.push_u32_le(std.f32.to_bits(x)) } }
+    for j in joints {
+        out.push_u32_le(std.f32.to_bits(j.xx))
+        out.push_u32_le(std.f32.to_bits(j.xy))
+        out.push_u32_le(std.f32.to_bits(j.xz))
+        out.push_u32_le(std.f32.to_bits(j.xo))
+        out.push_u32_le(std.f32.to_bits(j.yx))
+        out.push_u32_le(std.f32.to_bits(j.yy))
+        out.push_u32_le(std.f32.to_bits(j.yz))
+        out.push_u32_le(std.f32.to_bits(j.yo))
+        out.push_u32_le(std.f32.to_bits(j.zx))
+        out.push_u32_le(std.f32.to_bits(j.zy))
+        out.push_u32_le(std.f32.to_bits(j.zz))
+        out.push_u32_le(std.f32.to_bits(j.zo))
+    }
     out
 }
 
@@ -168,26 +201,52 @@ priv fn Renderer.part_of(r: Renderer, i: u64, p: platform.KeptPart, meshes: [pla
     let out = Part { mesh: p.mesh, material: p.material, first: p.first, count: p.count, near: p.near, far: p.far }
     let (low, high) = (core.V3.new(3.0e38f32, 3.0e38f32, 3.0e38f32), core.V3.new(-3.0e38f32, -3.0e38f32, -3.0e38f32))
     let (from, to) = (p.first.to_u64(), p.first.to_u64() + p.count.to_u64())
+    let has_joints = m.joints > 0u32
+    let zero_mid = m.middle.x == 0.0f32 && m.middle.y == 0.0f32 && m.middle.z == 0.0f32
+    let need_rot = !has_joints && !zero_mid
+    let centers = Vec.with_capacity<core.V3>(if need_rot { p.count.to_u64() } else { 0 })
     for k in from..to {
         let d = meshes[k]
-        let at = kept_middle(m, d)
-        if !(at.is_finite() && std.f32.is_finite(size_of(d)) && std.f32.is_finite(d.phase) && std.f32.is_finite(d.delay)) {
+        let sz = size_of(d)
+        let at = if need_rot { kept_middle(m, d) } else { core.V3.new(d.pos_x, d.pos_y, d.pos_z) }
+        let rot_ok = if need_rot { true } else {
+            let carry = ((std.f32.to_bits(d.rot_x) & 0x7f80_0000u32) + 0x0080_0000u32)
+                | ((std.f32.to_bits(d.rot_y) & 0x7f80_0000u32) + 0x0080_0000u32)
+                | ((std.f32.to_bits(d.rot_z) & 0x7f80_0000u32) + 0x0080_0000u32)
+                | ((std.f32.to_bits(d.rot_w) & 0x7f80_0000u32) + 0x0080_0000u32)
+            carry & 0x8000_0000u32 == 0u32
+        }
+        if !(rot_ok && at.is_finite() && std.f32.is_finite(sz) && std.f32.is_finite(d.phase) && std.f32.is_finite(d.delay)) {
             fail bad_kept("meshes[${k}]", "a mesh is at no place that is a number, or its scale, stretch, phase or delay is none", "finite numbers", std.json.encode(d), "look for a division by 0 where it is made")
         }
-        if m.joints > 0u32 && d.first_joint.to_u64() + m.joints.to_u64() > table.row_joints.to_u64() {
+        if has_joints && d.first_joint.to_u64() + m.joints.to_u64() > table.row_joints.to_u64() {
             fail if table.row_joints == 0u32 { bad_kept("poses", "the mesh of parts[${i}] has joints, and there are no poses for them", "an id from keep_poses", "none", "keep the poses first, and give their id") } else {
                 bad_kept("meshes[${k}].first_joint", "the joints of the mesh do not fit in a row of poses", "first_joint + ${m.joints} up to ${table.row_joints}", "${d.first_joint}", "count first_joint from the start of a row, and leave the choice of the row to the clip")
             }
         }
+        if need_rot { centers.push(at) }
         low = low.min(at)
         high = high.max(at)
-        out.scale = std.num.max(out.scale, size_of(d))
+        out.scale = std.num.max(out.scale, sz)
         out.joint = std.num.max(out.joint, d.first_joint)
     }
     if p.count == 0u32 { return out }
     let middle = low.add(high).scale(0.5f32)
-    let one = if m.joints > 0u32 { table.lean + table.stretch * (m.middle.len() + m.radius) } else { m.radius }
-    for k in from..to { out.ball.w = std.num.max(out.ball.w, kept_middle(m, meshes[k]).sub(middle).len() + one * size_of(meshes[k])) }
+    let one = if has_joints { table.lean + table.stretch * (m.middle.len() + m.radius) } else { m.radius }
+    if need_rot {
+        for k in from..to {
+            let c = centers[k - from]
+            out.ball.w = std.num.max(out.ball.w, c.sub(middle).len() + one * size_of(meshes[k]))
+        }
+    } else {
+        for k in from..to {
+            let d = meshes[k]
+            let dx = d.pos_x - middle.x
+            let dy = d.pos_y - middle.y
+            let dz = d.pos_z - middle.z
+            out.ball.w = std.num.max(out.ball.w, std.f32.sqrt(dx * dx + dy * dy + dz * dz) + one * size_of(d))
+        }
+    }
     out.ball = core.V4 { x: middle.x, y: middle.y, z: middle.z, w: out.ball.w }
     if !(middle.is_finite() && std.f32.is_finite(out.ball.w)) { fail bad_kept("parts[${i}]", "the part is too large to measure", "places and scales far below 1e38", "${out.ball.w}", "look for a scale that is not in metres") }
     out

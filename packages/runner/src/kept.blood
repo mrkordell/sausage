@@ -632,6 +632,8 @@ pub layer Memory(ctx: u64): platform.Render needs { platform.Render, platform.Gp
         platform.TextureId { raw: id }
     }
 
+    fn prepare_png(png: [u8]) { platform.Render.prepare_png(png) }
+
     fn load_rgba(rgba: [u8], width: u32, mipmaps: bool) -> platform.TextureId {
         settle(ctx)
         let k: Kept = std.hot.box_take(ctx)

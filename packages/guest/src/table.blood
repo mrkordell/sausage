@@ -7,6 +7,7 @@ pub extern service Table {
 
     fn load_mesh(cooked: [u8]) -> u32 = "sausage_guest_load_mesh"
     fn load_png(png: [u8], srgb: u32, mipmaps: u32) -> u32 = "sausage_guest_load_png"
+    fn prepare_png(png: [u8]) = "sausage_guest_prepare_png"
     fn load_rgba(rgba: [u8], width: u32, mipmaps: u32) -> u32 = "sausage_guest_load_rgba"
     fn replace_rgba(id: u32, rgba: [u8], width: u32, mipmaps: u32) -> u32 = "sausage_guest_replace_rgba"
     fn add_target(width: u32, height: u32) -> u32 = "sausage_guest_add_target"

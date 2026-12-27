@@ -607,6 +607,11 @@ uint32_t sausage_sdl_gpu_texture_from_png(uint64_t ctx, const uint8_t *png, size
     return g ? sg_gpu_texture_from_png(g, png, len, srgb != 0, mipmaps != 0) : 0;
 }
 
+void sausage_sdl_gpu_prepare_png(uint64_t ctx, const uint8_t *png, size_t len) {
+    SgGpu *g = gpu_of(ctx);
+    if (g) sg_gpu_prepare_png(g, png, len);
+}
+
 uint32_t sausage_sdl_gpu_sampler(uint64_t ctx, const SgSamplerDesc *desc, size_t desc_count) {
     SgGpu *g = gpu_of(ctx);
     return g && desc_count ? sg_gpu_sampler(g, desc) : 0;

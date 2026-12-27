@@ -21,7 +21,7 @@ typedef struct Slot {
 
 typedef struct Table { Slot *slots; uint32_t count, alive; } Table;
 
-#define MAX_THREADS 4
+#define MAX_THREADS 16
 
 typedef enum JobState { JOB_WAITING, JOB_RUNNING, JOB_ENDED } JobState;
 
@@ -51,6 +51,30 @@ typedef struct Workers {
     bool held, quit;
 } Workers;
 
+#define PNG_CACHE_SLOTS 16
+#define PNG_THREADS 2
+
+typedef enum PngState { PNG_EMPTY, PNG_WAITING, PNG_DECODING, PNG_READY } PngState;
+
+typedef struct PngEntry {
+    uint64_t hash;
+    size_t len;
+    uint8_t *png;
+    SDL_Surface *surface;
+    PngState state;
+    uint64_t seq;
+} PngEntry;
+
+typedef struct PngPool {
+    SDL_Thread *threads[PNG_THREADS];
+    uint32_t count;
+    SDL_Mutex *lock;
+    SDL_Condition *work, *done;
+    PngEntry slots[PNG_CACHE_SLOTS];
+    uint64_t seq;
+    bool quit;
+} PngPool;
+
 // What goes into new buffers and textures passes through one transfer buffer that is kept (ADR 0100). A new one for each is slow, as
 // SDL has the system give each its own memory and take it back. It is a ring: an upload has its part until its fence says that the
 // GPU has read it. What finds no room gets a buffer of its own, so nothing ever waits, and no more than STAGING_BYTES is kept.
@@ -59,7 +83,7 @@ typedef struct Workers {
 //
 // Two pictures of 1024 by 1024 fit: one is written while the GPU reads the other. The ADR has the times for other sizes.
 #ifndef STAGING_BYTES
-#define STAGING_BYTES (8u << 20)
+#define STAGING_BYTES (32u << 20)
 #endif
 #define STAGING_UPLOADS 256u
 #define STAGING_ALIGN 512u // of a picture for Direct3D 12, or SDL copies it once more
@@ -95,6 +119,7 @@ struct SgGpu {
     SgWords pushed[2][3]; // of this frame, by stage and slot
 
     Workers workers;
+    PngPool pngs;
     Job *jobs;
     SDL_GPUShader **gone; // released while a job may still need them
     uint32_t gone_count, gone_room;
@@ -107,6 +132,7 @@ static uint32_t gpu_fail(const char *code) {
 }
 
 static void forget_oldest(SgGpu *g);
+static void stop_png_pool(SgGpu *g);
 static void release_shader(SgGpu *g, SDL_GPUShader *shader);
 static void drop_job(SgGpu *g, Job *j);
 
@@ -576,6 +602,7 @@ SgGpu *sg_gpu_create(SDL_Window *window, uint32_t width, uint32_t height, uint32
 
 void sg_gpu_destroy(SgGpu *g) {
     if (!g) return;
+    stop_png_pool(g);
     if (g->dev) {
         stop_workers(g); // what waits is not begun any more; `drop_job` finds the rest as they were left
         for (Job *j = g->jobs; j; j = j->other) j->state = JOB_ENDED;
@@ -661,33 +688,47 @@ static uint32_t staging_room(SgGpu *g, size_t len) {
     return len <= oldest ? 0 : STAGING_BYTES;
 }
 
-typedef struct Upload { SDL_GPUCommandBuffer *cmd; SDL_GPUTransferBufferLocation from; bool own; } Upload;
+typedef struct Upload { SDL_GPUCommandBuffer *cmd; SDL_GPUTransferBufferLocation from; uint8_t *dst; bool own; } Upload;
 
-// Puts the data where the GPU can read it, and begins the commands that do. Without `cmd` it failed, and nothing is left of it.
-static Upload begin_upload(SgGpu *g, const void *data, size_t len) {
+// Reserves `len` bytes in the staging ring (or a one-off transfer buffer) and maps `dst` for writing.
+static Upload map_upload(SgGpu *g, size_t len) {
     Staging *s = &g->staging;
     Upload u = { 0 };
-    void *mapped = NULL;
     const uint32_t at = staging_room(g, len);
     if (at < STAGING_BYTES) {
         if (!s->buffer) s->buffer = SDL_CreateGPUTransferBuffer(g->dev, &(SDL_GPUTransferBufferCreateInfo){ SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, STAGING_BYTES, 0 });
-        mapped = s->buffer ? SDL_MapGPUTransferBuffer(g->dev, s->buffer, false) : NULL;
+        uint8_t *mapped = s->buffer ? SDL_MapGPUTransferBuffer(g->dev, s->buffer, false) : NULL;
         if (mapped) {
-            mapped = (uint8_t *)mapped + at;
+            u.dst = mapped + at;
             u.from = (SDL_GPUTransferBufferLocation){ s->buffer, at };
         }
     }
-    if (!mapped) {
+    if (!u.dst) {
         u.own = true;
         u.from.transfer_buffer = SDL_CreateGPUTransferBuffer(g->dev, &(SDL_GPUTransferBufferCreateInfo){ SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, (Uint32)len, 0 });
-        mapped = u.from.transfer_buffer ? SDL_MapGPUTransferBuffer(g->dev, u.from.transfer_buffer, false) : NULL;
+        u.dst = u.from.transfer_buffer ? SDL_MapGPUTransferBuffer(g->dev, u.from.transfer_buffer, false) : NULL;
     }
-    if (mapped) {
-        memcpy(mapped, data, len);
-        SDL_UnmapGPUTransferBuffer(g->dev, u.from.transfer_buffer);
-        u.cmd = SDL_AcquireGPUCommandBuffer(g->dev);
+    if (!u.dst && u.own) {
+        SDL_ReleaseGPUTransferBuffer(g->dev, u.from.transfer_buffer);
+        u.from.transfer_buffer = NULL;
     }
-    if (!u.cmd && u.own) SDL_ReleaseGPUTransferBuffer(g->dev, u.from.transfer_buffer);
+    return u;
+}
+
+static bool unmap_and_acquire(SgGpu *g, Upload *u) {
+    SDL_UnmapGPUTransferBuffer(g->dev, u->from.transfer_buffer);
+    u->dst = NULL;
+    u->cmd = SDL_AcquireGPUCommandBuffer(g->dev);
+    if (!u->cmd && u->own) SDL_ReleaseGPUTransferBuffer(g->dev, u->from.transfer_buffer);
+    return u->cmd != NULL;
+}
+
+static Upload begin_upload(SgGpu *g, const void *data, size_t len) {
+    Upload u = map_upload(g, len);
+    if (u.dst) {
+        memcpy(u.dst, data, len);
+        unmap_and_acquire(g, &u);
+    }
     return u;
 }
 
@@ -732,6 +773,57 @@ uint32_t sg_gpu_buffer(SgGpu *g, const SgBufferDesc *d, const uint8_t *data, siz
         }
     }
     return add_slot(g, SG_BUFFER, (Slot){ .as.buffer = b });
+}
+
+static uint32_t create_texture_with_rgb24(SgGpu *g, const SgTextureDesc *d, const uint8_t *rgb, size_t pitch) {
+    uint32_t levels = 1;
+    if (d->mipmaps)
+        for (uint32_t size = SDL_max(d->width, d->height); size > 1; size >>= 1) levels++;
+    SDL_GPUTextureUsageFlags usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | (levels > 1 ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0);
+    Texture t = { .desc = *d };
+    t.gpu = SDL_CreateGPUTexture(g->dev, &(SDL_GPUTextureCreateInfo){
+        .type = SDL_GPU_TEXTURETYPE_2D, .format = sdl_format(g, d->format), .usage = usage,
+        .width = d->width, .height = d->height, .layer_count_or_depth = 1, .num_levels = levels,
+        .sample_count = SDL_GPU_SAMPLECOUNT_1,
+    });
+    if (!t.gpu) return gpu_fail("gpu.out_of_memory");
+    const size_t len = (size_t)d->width * d->height * 4;
+    Upload u = map_upload(g, len);
+    if (!u.dst) {
+        gpu_fail("gpu.out_of_memory");
+        SDL_ReleaseGPUTexture(g->dev, t.gpu);
+        return 0;
+    }
+    const uint32_t w = d->width, h = d->height;
+    for (uint32_t y = 0; y < h; ++y) {
+        const uint8_t *src = rgb + (size_t)y * pitch;
+        uint8_t *out = u.dst + (size_t)y * w * 4;
+        for (uint32_t x = 0; x < w; ++x) {
+            out[0] = src[0];
+            out[1] = src[1];
+            out[2] = src[2];
+            out[3] = 255;
+            src += 3;
+            out += 4;
+        }
+    }
+    if (!unmap_and_acquire(g, &u)) {
+        gpu_fail("gpu.out_of_memory");
+        SDL_ReleaseGPUTexture(g->dev, t.gpu);
+        return 0;
+    }
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(u.cmd);
+    SDL_UploadToGPUTexture(
+        copy, &(SDL_GPUTextureTransferInfo){ .transfer_buffer = u.from.transfer_buffer, .offset = u.from.offset },
+        &(SDL_GPUTextureRegion){ .texture = t.gpu, .w = w, .h = h, .d = 1 }, false);
+    SDL_EndGPUCopyPass(copy);
+    if (levels > 1) SDL_GenerateMipmapsForGPUTexture(u.cmd, t.gpu);
+    if (!end_upload(g, &u, len)) {
+        gpu_fail("gpu.failed");
+        SDL_ReleaseGPUTexture(g->dev, t.gpu);
+        return 0;
+    }
+    return add_slot(g, SG_TEXTURE, (Slot){ .as.texture = t });
 }
 
 uint32_t sg_gpu_texture(SgGpu *g, const SgTextureDesc *d, const uint8_t *data, size_t len) {
@@ -814,14 +906,178 @@ uint32_t sg_gpu_copy_texture(SgGpu *g, uint32_t from, bool mipmaps) {
     return id;
 }
 
+static uint64_t png_hash(const uint8_t *p, size_t len) {
+    uint64_t h = 0xcbf29ce484222325ULL ^ (uint64_t)len;
+    size_t i = 0;
+    for (; i + 8 <= len; i += 8) {
+        uint64_t w;
+        memcpy(&w, p + i, 8);
+        h = (h ^ w) * 0x9e3779b97f4a7c15ULL;
+    }
+    for (; i < len; ++i) h = (h ^ p[i]) * 0x100000001b3ULL;
+    return h ^ (h >> 33);
+}
+
+static int SDLCALL png_work(void *userdata) {
+    PngPool *p = userdata;
+    SDL_LockMutex(p->lock);
+    for (;;) {
+        int pick = -1;
+        for (;;) {
+            if (p->quit) break;
+            for (int i = 0; i < PNG_CACHE_SLOTS; ++i) {
+                if (p->slots[i].state == PNG_WAITING && (pick < 0 || p->slots[i].seq < p->slots[pick].seq)) pick = i;
+            }
+            if (pick >= 0) break;
+            SDL_WaitCondition(p->work, p->lock);
+        }
+        if (p->quit) break;
+        PngEntry *e = &p->slots[pick];
+        e->state = PNG_DECODING;
+        uint8_t *data = e->png;
+        const size_t len = e->len;
+        e->png = NULL;
+        SDL_UnlockMutex(p->lock);
+
+        SDL_Surface *surf = SDL_LoadPNG_IO(SDL_IOFromConstMem(data, len), true);
+        free(data);
+        if (surf && surf->format != SDL_PIXELFORMAT_RGBA32) {
+            SDL_Surface *rgba = SDL_ConvertSurface(surf, SDL_PIXELFORMAT_RGBA32);
+            SDL_DestroySurface(surf);
+            surf = rgba;
+        }
+
+        SDL_LockMutex(p->lock);
+        e->surface = surf;
+        e->state = PNG_READY;
+        SDL_BroadcastCondition(p->done);
+    }
+    SDL_UnlockMutex(p->lock);
+    return 0;
+}
+
+static bool ensure_png_pool(SgGpu *g) {
+    PngPool *p = &g->pngs;
+    if (p->lock) return p->count > 0;
+    p->lock = SDL_CreateMutex();
+    p->work = SDL_CreateCondition();
+    p->done = SDL_CreateCondition();
+    if (!p->lock || !p->work || !p->done) {
+        stop_png_pool(g);
+        return false;
+    }
+    for (int i = 0; i < PNG_THREADS; ++i) {
+        SDL_Thread *t = SDL_CreateThread(png_work, "sausage png", p);
+        if (t) p->threads[p->count++] = t;
+    }
+    return p->count > 0;
+}
+
+static void stop_png_pool(SgGpu *g) {
+    PngPool *p = &g->pngs;
+    if (p->count && p->lock) {
+        SDL_LockMutex(p->lock);
+        p->quit = true;
+        SDL_BroadcastCondition(p->work);
+        SDL_UnlockMutex(p->lock);
+        for (uint32_t i = 0; i < p->count; ++i) SDL_WaitThread(p->threads[i], NULL);
+    }
+    for (int i = 0; i < PNG_CACHE_SLOTS; ++i) {
+        free(p->slots[i].png);
+        if (p->slots[i].surface) SDL_DestroySurface(p->slots[i].surface);
+    }
+    if (p->done) SDL_DestroyCondition(p->done);
+    if (p->work) SDL_DestroyCondition(p->work);
+    if (p->lock) SDL_DestroyMutex(p->lock);
+    *p = (PngPool){ 0 };
+}
+
+void sg_gpu_prepare_png(SgGpu *g, const uint8_t *png, size_t len) {
+    if (!g || !png || len < 8 || !ensure_png_pool(g)) return;
+    const uint64_t hash = png_hash(png, len);
+    PngPool *p = &g->pngs;
+    SDL_LockMutex(p->lock);
+    int slot = -1;
+    int evict = -1;
+    for (int i = 0; i < PNG_CACHE_SLOTS; ++i) {
+        PngEntry *e = &p->slots[i];
+        if (e->state != PNG_EMPTY && e->hash == hash && e->len == len) {
+            SDL_UnlockMutex(p->lock);
+            return;
+        }
+        if (e->state == PNG_EMPTY && slot < 0) slot = i;
+        else if (e->state == PNG_READY && (evict < 0 || e->seq < p->slots[evict].seq)) evict = i;
+    }
+    if (slot < 0) {
+        if (evict < 0) {
+            SDL_UnlockMutex(p->lock);
+            return;
+        }
+        slot = evict;
+        if (p->slots[slot].surface) SDL_DestroySurface(p->slots[slot].surface);
+        p->slots[slot] = (PngEntry){ 0 };
+    }
+    uint8_t *copy = malloc(len);
+    if (!copy) {
+        SDL_UnlockMutex(p->lock);
+        return;
+    }
+    memcpy(copy, png, len);
+    p->slots[slot] = (PngEntry){ .hash = hash, .len = len, .png = copy, .surface = NULL, .state = PNG_WAITING, .seq = ++p->seq };
+    SDL_SignalCondition(p->work);
+    SDL_UnlockMutex(p->lock);
+}
+
+static SDL_Surface *take_prepared_png(SgGpu *g, const uint8_t *png, size_t len) {
+    PngPool *p = &g->pngs;
+    if (!p->lock || !png || len < 8) return NULL;
+    const uint64_t hash = png_hash(png, len);
+    SDL_LockMutex(p->lock);
+    int found = -1;
+    for (int i = 0; i < PNG_CACHE_SLOTS; ++i) {
+        if (p->slots[i].state != PNG_EMPTY && p->slots[i].hash == hash && p->slots[i].len == len) {
+            found = i;
+            break;
+        }
+    }
+    if (found < 0) {
+        SDL_UnlockMutex(p->lock);
+        return NULL;
+    }
+    PngEntry *e = &p->slots[found];
+    if (e->state == PNG_WAITING) {
+        free(e->png);
+        *e = (PngEntry){ 0 };
+        SDL_UnlockMutex(p->lock);
+        return NULL;
+    }
+    while (e->state == PNG_DECODING) SDL_WaitCondition(p->done, p->lock);
+    SDL_Surface *surf = e->surface;
+    *e = (PngEntry){ 0 };
+    SDL_UnlockMutex(p->lock);
+    return surf;
+}
+
 uint32_t sg_gpu_texture_from_png(SgGpu *g, const uint8_t *png, size_t len, bool srgb, bool mipmaps) {
-    SDL_Surface *loaded = SDL_LoadPNG_IO(SDL_IOFromConstMem(png, len), true);
-    SDL_Surface *rgba = loaded ? SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32) : NULL;
+    SDL_Surface *loaded = take_prepared_png(g, png, len);
+    if (!loaded) loaded = SDL_LoadPNG_IO(SDL_IOFromConstMem(png, len), true);
+    if (!loaded) return sg_fail("texture.bad_png", "%s", SDL_GetError());
+    const SgTextureDesc d = {
+        (uint32_t)loaded->w, (uint32_t)loaded->h, srgb ? SG_FMT_RGBA8_SRGB : SG_FMT_RGBA8, 1, mipmaps, SG_TEX_SAMPLED,
+    };
+    if (loaded->format == SDL_PIXELFORMAT_RGBA32 && loaded->pitch == loaded->w * 4) {
+        const uint32_t id = sg_gpu_texture(g, &d, loaded->pixels, (size_t)loaded->pitch * d.height);
+        SDL_DestroySurface(loaded);
+        return id;
+    }
+    if (loaded->format == SDL_PIXELFORMAT_RGB24) {
+        const uint32_t id = create_texture_with_rgb24(g, &d, loaded->pixels, (size_t)loaded->pitch);
+        SDL_DestroySurface(loaded);
+        return id;
+    }
+    SDL_Surface *rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
     SDL_DestroySurface(loaded);
     if (!rgba) return sg_fail("texture.bad_png", "%s", SDL_GetError());
-    const SgTextureDesc d = {
-        (uint32_t)rgba->w, (uint32_t)rgba->h, srgb ? SG_FMT_RGBA8_SRGB : SG_FMT_RGBA8, 1, mipmaps, SG_TEX_SAMPLED,
-    };
     uint32_t id = 0;
     if (rgba->pitch == rgba->w * 4) id = sg_gpu_texture(g, &d, rgba->pixels, (size_t)rgba->pitch * d.height);
     else sg_fail("texture.bad_png", "SDL padded the rows"); // it never does at 4 bytes a pixel

@@ -104,20 +104,59 @@ priv fn read_parts(b: [u8]) -> (Mesh, MeshParts) fails { core.Diagnostic } {
     if m.joints > MOST_JOINTS { fail bad_mesh("it has more joints than a vertex can name", "at most ${MOST_JOINTS}", "${m.joints}") }
     // Place, normal and both pairs of texture coordinates are numbers. One more than the exponent carries into the sign only
     // when the exponent is all ones, for infinity and NaN, so one test after the loop does for all.
+    // Compute the bounding box and dominant joint in the same pass so `load_mesh` does not scan vertices twice.
+    let (low_x, low_y, low_z) = (3.0e38f32, 3.0e38f32, 3.0e38f32)
+    let (high_x, high_y, high_z) = (-3.0e38f32, -3.0e38f32, -3.0e38f32)
     let carry = 0u32
-    for i in 0..vertices.to_u64() {
+    let held = [0u64; 256]
+    let has_joints = m.joints > 0u32
+    let pulls: u64 = if m.flags & MESH_GLOWS != 0u32 { 3 } else { 4 }
+    let vcount = vertices.to_u64()
+    for i in 0..vcount {
         let at = header + i * stride
-        for c in 0..10u64 { carry = carry | ((std.bytes.load_u32_le(b, at + c * 4) & 0x7f80_0000u32) + 0x0080_0000u32) }
-    }
-    if carry & 0x8000_0000u32 != 0u32 { fail first_no_number(b, header, stride, vertices) }
-    if m.joints > 0u32 {
-        for i in 0..vertices.to_u64() {
+        let bx = std.bytes.load_u32_le(b, at)
+        let by = std.bytes.load_u32_le(b, at + 4)
+        let bz = std.bytes.load_u32_le(b, at + 8)
+        carry = carry
+            | ((bx & 0x7f80_0000u32) + 0x0080_0000u32)
+            | ((by & 0x7f80_0000u32) + 0x0080_0000u32)
+            | ((bz & 0x7f80_0000u32) + 0x0080_0000u32)
+            | ((std.bytes.load_u32_le(b, at + 12) & 0x7f80_0000u32) + 0x0080_0000u32)
+            | ((std.bytes.load_u32_le(b, at + 16) & 0x7f80_0000u32) + 0x0080_0000u32)
+            | ((std.bytes.load_u32_le(b, at + 20) & 0x7f80_0000u32) + 0x0080_0000u32)
+            | ((std.bytes.load_u32_le(b, at + 24) & 0x7f80_0000u32) + 0x0080_0000u32)
+            | ((std.bytes.load_u32_le(b, at + 28) & 0x7f80_0000u32) + 0x0080_0000u32)
+            | ((std.bytes.load_u32_le(b, at + 32) & 0x7f80_0000u32) + 0x0080_0000u32)
+            | ((std.bytes.load_u32_le(b, at + 36) & 0x7f80_0000u32) + 0x0080_0000u32)
+        let px = std.f32.from_bits(bx)
+        let py = std.f32.from_bits(by)
+        let pz = std.f32.from_bits(bz)
+        if px < low_x { low_x = px }
+        if px > high_x { high_x = px }
+        if py < low_y { low_y = py }
+        if py > high_y { high_y = py }
+        if pz < low_z { low_z = pz }
+        if pz > high_z { high_z = pz }
+        if has_joints {
             for k in 0..4 {
-                let joint = b[header + i * stride + MESH_JOINTS_AT + k].to_u32()
+                let joint = b[at + MESH_JOINTS_AT + k].to_u32()
                 if joint >= m.joints { fail bad_mesh("vertex ${i} names a joint that is not there", "less than ${m.joints}", "${joint}") }
+                if k < pulls {
+                    let w = at + MESH_JOINTS_AT + 4 + k * 2
+                    held[joint.to_u64()] += b[w].to_u64() + b[w + 1].to_u64() * 256
+                }
             }
         }
     }
+    if carry & 0x8000_0000u32 != 0u32 { fail first_no_number(b, header, stride, vertices) }
+    let rides = 0u64
+    if has_joints {
+        for i in 0..std.num.min(m.joints.to_u64(), 256) { if held[i] > held[rides] { rides = i } }
+    }
+    let middle = core.V3.new((low_x + high_x) * 0.5f32, (low_y + high_y) * 0.5f32, (low_z + high_z) * 0.5f32)
+    m.middle = if middle.is_finite() { middle } else { core.V3 {} }
+    m.radius = core.V3.new(high_x - low_x, high_y - low_y, high_z - low_z).len() * 0.5f32
+    m.rides = rides.to_u32()
     if header == SHAPED_HEADER {
         p.moves_at = skip_names(b, bytes, m.shapes)?
         let need = p.moves_at + m.shapes.to_u64() * vertices.to_u64() * SHAPE_DELTA_BYTES.to_u64()
@@ -201,8 +240,7 @@ priv fn load_mesh(mut d: gpu.Device, cooked: [u8]) -> Mesh needs { platform.Gpu 
     errdefer d.release_buffer(indices)
     let moves = platform.BufferId {}
     if m.shapes > 0u32 { moves = d.buffer(platform.BufferDesc { bytes: (cooked.len() - p.moves_at).to_u32(), usage: platform.BUF_STORAGE }, cooked[p.moves_at..cooked.len()])? }
-    let (middle, radius, rides) = weigh(all, m.joints, m.flags & MESH_GLOWS != 0u32)
-    Mesh { vertices, indices, middle, radius, rides, moves, ..m }
+    Mesh { vertices, indices, moves, ..m }
 }
 
 /// How far each shape key of a mesh that has been read moves its vertices on average. The moves end the file.
@@ -241,28 +279,4 @@ priv fn with_white(vertices: [u8]) -> std.bytes.Bytes {
         out.push_u32_le(0xffff_ffffu32)
     }
     out
-}
-
-/// Where the middle of these vertices is, how far they reach from it, and which joint holds the most of them. In a mesh that
-/// glows the fourth weight is none.
-priv fn weigh(vertices: [u8], joints: u32, glows: bool) -> (core.V3, f32, u32) {
-    let (low, high) = ([3.0e38f32; 3], [-3.0e38f32; 3])
-    let held = [0u64; 256]
-    let pulls: u64 = if glows { 3 } else { 4 }
-    for i in 0..vertices.len() / COLORED_VERTEX_BYTES.to_u64() {
-        let at = i * COLORED_VERTEX_BYTES.to_u64()
-        for k in 0..3 {
-            let x = std.f32.from_bits(std.bytes.load_u32_le(vertices, at + k * 4))
-            if x < low[k] { low[k] = x }
-            if x > high[k] { high[k] = x }
-        }
-        for k in 0..pulls {
-            let w = at + MESH_JOINTS_AT + 4 + k * 2
-            held[vertices[at + MESH_JOINTS_AT + k].to_u64()] += vertices[w].to_u64() + vertices[w + 1].to_u64() * 256
-        }
-    }
-    let rides = 0u64
-    for i in 0..std.num.min(joints.to_u64(), 256) { if held[i] > held[rides] { rides = i } }
-    let middle = core.V3.new((low[0] + high[0]) * 0.5f32, (low[1] + high[1]) * 0.5f32, (low[2] + high[2]) * 0.5f32)
-    (if middle.is_finite() { middle } else { core.V3 {} }, core.V3.new(high[0] - low[0], high[1] - low[1], high[2] - low[2]).len() * 0.5f32, rides.to_u32())
 }

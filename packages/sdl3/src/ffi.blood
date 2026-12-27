@@ -195,6 +195,7 @@ pub extern service Raw {
     fn buffer(ctx: u64, desc: [platform.BufferDesc], data: [u8]) -> u32 = "sausage_sdl_gpu_buffer"
     fn texture(ctx: u64, desc: [platform.TextureDesc], data: [u8]) -> u32 = "sausage_sdl_gpu_texture"
     fn texture_from_png(ctx: u64, png: [u8], srgb: u32, mipmaps: u32) -> u32 = "sausage_sdl_gpu_texture_from_png"
+    fn prepare_png(ctx: u64, png: [u8]) = "sausage_sdl_gpu_prepare_png"
     fn sampler(ctx: u64, desc: [platform.SamplerDesc]) -> u32 = "sausage_sdl_gpu_sampler"
     fn shader(ctx: u64, desc: [platform.ShaderDesc], code: [u8]) -> u32 = "sausage_sdl_gpu_shader"
     fn pipeline(ctx: u64, desc: [platform.PipelineDesc], attrs: [platform.VertexAttr]) -> u32 = "sausage_sdl_gpu_pipeline"
