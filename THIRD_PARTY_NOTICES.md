@@ -9,7 +9,7 @@ This file lists third-party software, shaders, and fonts linked into, adapted by
 ## Shipped / Linked Runtime Components
 
 ### SDL3
-- **Source:** https://github.com/libsdl-org/SDL (pinned in `tools/build_deps.ts`)
+- **Source:** https://github.com/libsdl-org/SDL (pinned in `tools/lib/sources.ts`)
 - **Used by:** `packages/sdl3`, `packages/audio`
 - **License:** zlib License
 
@@ -36,7 +36,7 @@ freely, subject to the following restrictions:
 ---
 
 ### JoltPhysics
-- **Source:** https://github.com/jrouwe/JoltPhysics (pinned in `tools/build_deps.ts`)
+- **Source:** https://github.com/jrouwe/JoltPhysics (pinned in `tools/lib/sources.ts`)
 - **Used by:** `packages/jolt`
 - **License:** MIT License
 
@@ -53,7 +53,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ---
 
 ### ENet
-- **Source:** https://github.com/lsalzman/enet (pinned in `tools/build_deps.ts`)
+- **Source:** https://github.com/lsalzman/enet (pinned in `tools/lib/sources.ts`)
 - **Used by:** `packages/net`
 - **License:** MIT License
 
@@ -85,7 +85,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - **License:** MIT. See [packages/core/licenses/blood.txt](packages/core/licenses/blood.txt) for Blood's license and its own third-party notices.
 
 ### stb_vorbis
-- **Source:** https://github.com/nothings/stb (pinned in `tools/build_deps.ts`)
+- **Source:** https://github.com/nothings/stb (pinned in `tools/lib/sources.ts`)
 - **Used by:** `packages/audio`
 - **License:** MIT License or Public Domain (Unlicense)
 
@@ -177,8 +177,8 @@ These components are used during asset cooking or `sausage dev` and are not link
 
 ### bnaga
 - **Source:** https://github.com/Joseluk/bgpu (`pkg/bnaga`, pinned in `package.lock`)
-- **Used by:** `packages/cook`
-- **License:** MIT License
+- **Used by:** `packages/cook`, and so the `sausage` command of a release
+- **License:** MIT License. It is a port of naga and has work of others in it, whose notices follow its own.
 
 ```text
 MIT License
@@ -204,6 +204,123 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+From bnaga's own `THIRD-PARTY-NOTICES.md`, at the commit in `package.lock`:
+
+#### naga
+
+bnaga is a port of [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga), and its tests are adapted from
+naga's. It is available under the MIT License or the Apache License 2.0. bnaga uses it under the
+MIT License:
+
+```text
+MIT License
+
+Copyright (c) 2026 The gfx-rs developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+#### pp-rs
+
+`pkg/bnaga/glsl_in/pp_*.blood`, the preprocessor and lexer for GLSL, are ported from
+[pp-rs](https://github.com/Kangz/glslpp-rs) 0.2.1:
+
+```text
+BSD 3-Clause License
+
+Copyright (c) 2020, Corentin Wallez
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+#### Unicode Character Database
+
+The tables in `pkg/bnaga/wgsl/xid.blood` and `pkg/bnaga/glsl_in/pp_xid.blood` are generated with the
+[unicode-ident](https://github.com/dtolnay/unicode-ident) and
+[unicode-xid](https://github.com/unicode-rs/unicode-xid) crates from Unicode data files:
+
+```text
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2023 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+```
+
 ---
 
 ### DirectX Shader Compiler (DXC) — Optional
@@ -213,10 +330,17 @@ SOFTWARE.
 
 ---
 
-### OpenMono Font (Dev Overlay)
+### OpenMono Font (Dev Overlay and Deck)
 - **Source:** https://github.com/anomalyco/openmono (built into `packages/runner/font/overlay.font` by `tools/make_dev_font.ts`)
-- **Used by:** `packages/runner` (`sausage dev` overlay only; not shipped in production games)
+- **Used by:** `packages/runner` and `packages/deck` (`sausage dev` only; not shipped in production games)
 - **License:** SIL Open Font License 1.1 — full copyright and license text in `packages/runner/font/OFL.txt`.
+
+---
+
+### Barlow Semi Condensed Font (Dev Overlay and Deck)
+- **Source:** https://github.com/jpt/barlow (weights 500, 600 and 700, built into `packages/runner/font/label.font`, `strong.font` and `bold.font` by `tools/make_dev_font.ts`)
+- **Used by:** `packages/runner` and `packages/deck` (`sausage dev` only; not shipped in production games)
+- **License:** SIL Open Font License 1.1 — full copyright and license text in `packages/runner/font/OFL-Barlow.txt`.
 
 ---
 
