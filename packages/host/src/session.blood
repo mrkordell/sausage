@@ -69,6 +69,8 @@ pub struct Session {
     priv api: u64 = 0u64
     /// Which Blood built this program, as `blood --version` says it: a library of another one is refused.
     priv blood: str = ""
+    /// Which engine this program is of, as `sausage dev` says it. The same goes for that.
+    priv engine: str = ""
     priv ticks: u64 = 0u64
     priv safe: Checkpoint = Checkpoint {}
     priv halted: bool = false
@@ -89,17 +91,18 @@ pub fn Session.starts(s: Session) -> u64 { s.starts }
 pub fn Session.instance(s: Session) -> u64 { s.instances }
 
 /// A session without a game. Until its first good `reload`, which starts from the default state, it counts as halted.
-/// `blood` is which Blood built the program around the game. Nothing in a program tells, so whoever built it has to say.
-pub fn Session.empty(api: u64, blood: str) -> Session { Session { api, blood: blood.clone(), halted: true } }
+/// `blood` is which Blood built the program around the game. Nothing in a program tells, so whoever built it has to say. So it is
+/// with `engine`, the engine it was built from (ADR 0104): "" takes only a library that names none either.
+pub fn Session.empty(api: u64, blood: str, engine: str = "") -> Session { Session { api, blood: blood.clone(), engine: engine.clone(), halted: true } }
 
 /// Starts the game from its default state.
-pub fn Session.open(path: str, api: u64, blood: str) -> Session needs { Raw, Outside } fails { core.Diagnostic } {
-    let build = load_build(path, api, blood)?
+pub fn Session.open(path: str, api: u64, blood: str, engine: str = "") -> Session needs { Raw, Outside } fails { core.Diagnostic } {
+    let build = load_build(path, api, blood, engine)?
     let safe = try {
         started(build)?
         capture(build, 0u64)?
     } catch { d => { let _ = drop_build(build); fail d } }
-    Session { build, api, blood: blood.clone(), safe, starts: 1u64, instances: 1u64 }
+    Session { build, api, blood: blood.clone(), engine: engine.clone(), safe, starts: 1u64, instances: 1u64 }
 }
 
 pub fn Session.close(move s: Session) needs { Raw } { let _ = drop_build(s.build) }
@@ -277,7 +280,7 @@ pub fn Session.reload(mut s: Session, path: str) -> ReloadReport needs { Raw, Ou
     try {
         if s.build.image == 0u64 { s.safe.outside = Outside.save() } else { s.checkpoint()? }
         report.tick = s.safe.tick
-        let next = load_build(path, s.api, s.blood)?
+        let next = load_build(path, s.api, s.blood, s.engine)?
         Outside.begin()
         try {
             if s.halted { Outside.restore(s.safe.outside)? }
@@ -339,7 +342,7 @@ priv fn started(b: Build) needs { Raw } fails { core.Diagnostic } {
     if Raw.game_start(b.image, b.inst) != core.HOT_OK { fail trap(b.image, "on_reload") }
 }
 
-priv fn load_build(path: str, api: u64, blood: str) -> Build needs { Raw } fails { core.Diagnostic } {
+priv fn load_build(path: str, api: u64, blood: str, engine: str) -> Build needs { Raw } fails { core.Diagnostic } {
     let image = Raw.open(std.bytes.of_str(path))
     if image == 0u64 {
         fail core.Diagnostic { code: "hot.load_failed", path: path.clone(), message: load_error(), fix: "build the game's glue package with --emit cdylib" }
@@ -362,6 +365,15 @@ priv fn load_build(path: str, api: u64, blood: str) -> Build needs { Raw } fails
             fix: "end `sausage dev` and start it again: it builds both with the Blood that workspace.blood names. If it says this again, build `sausage` itself from this engine",
         }
     }
+    // Two engines may share a Blood and the protocol, and still mean another thing by the same call.
+    let made_with = said_engine(image)
+    if made_with != engine {
+        let _ = Raw.close(image)
+        fail core.Diagnostic {
+            code: "hot.other_engine", path: path.clone(), message: "the library was built with another engine than the program around the game",
+            expected: if engine.is_empty() { "a library that names no engine" } else { engine.clone() }, actual: if made_with.is_empty() { "nothing" } else { made_with }, fix: "restart `sausage dev`: it builds both with the engine that sausage.toml names",
+        }
+    }
     let inst = Raw.game_open(image, api)
     if inst == 0u64 {
         let d = trap(image, "opening")
@@ -382,6 +394,14 @@ priv fn said_blood(image: u64) -> str needs { Raw } {
     let buf = std.bytes.Bytes.zeroed(256u64)
     let n = Raw.blood(image, mut buf.slice_mut(0u64, 256u64))
     std.text.from_utf8_lossy(buf.view_range(0u64, std.num.min(n, 256u64)))
+}
+
+priv fn said_engine(image: u64) -> str needs { Raw } {
+    // It has a path in it.
+    let most = 8192u64
+    let buf = std.bytes.Bytes.zeroed(most)
+    let n = Raw.engine(image, mut buf.slice_mut(0u64, most))
+    std.text.from_utf8_lossy(buf.view_range(0u64, std.num.min(n, most)))
 }
 
 /// Whether the library's code left memory.

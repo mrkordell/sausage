@@ -96,7 +96,8 @@ priv fn pack_within_limits<T: HotState>(state: T) -> Option<Vec<u8>> {
 @inline(never)
 priv fn refuse_state_over_the_limits_of_a_save(ok: bool) requires ok {}
 
-/// What `sausage_game_blood` says: which Blood built the library. A host refuses one of another than its own.
+/// What `sausage_game_blood` says: which Blood built the library. A host refuses one of another than its own. `sausage_game_engine`
+/// says in the same way which engine it was built with.
 pub fn hot_blood(by: str, mut out: [u8]) -> u64 {
     let text = std.bytes.of_str(by)
     let n = std.num.min(out.len(), text.len())

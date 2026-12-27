@@ -84,7 +84,7 @@ priv fn copy_package(project: str, dir: str, folder: str) needs { std.sys.Fs } f
     let native = (std.sys.Fs.read_text("${from}/package.blood") ?? "").contains("\"vendor/lib\"")
     // A project that is a package itself has the rest of the project in its folder, and its copy the rest of the workspace.
     copy_sources(from, to, folder.is_empty(), if native { "vendor" } else { "" })?
-    if native { let r = SyncReport {}; link_vendor(std.sys.Fs.resolve(from)?, to, mut r)? }
+    if native { let r = SyncReport {}; link_vendor(std.sys.Fs.resolve(from)?, to, [], mut r)? }
 }
 
 /// `skip` is a name to leave alone, here only. `top`: of a package that is the whole project.

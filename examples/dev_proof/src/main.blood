@@ -10,7 +10,7 @@
 /// (state.blood), --loads, one that loads while it is played (loads.blood), --keeper, a game that hears the world outside in every tick (keeper.blood), --scene, one that reads a scene
 /// (scene.blood), --ground, one where somebody walks on the ground of a scene (ground.blood), --edit, one whose editor opens in its window
 /// (editor.blood), --packs, what ships, with its packs beside it and in it (packs.blood), --mods, a new game with good and bad mods
-/// (mods.blood), --steam, a game with packs and mods from a stand-in for Steam (steam.blood), and --voice, one with a microphone that is a file (voice.blood; without the library of
+/// (mods.blood), --engines, two at once while another engine comes along (engines.blood), --steam, a game with packs and mods from a stand-in for Steam (steam.blood), and --voice, one with a microphone that is a file (voice.blood; without the library of
 /// `build_deps.ts --with voice` it is `skipped` in the report).
 namespace dev_proof
 
@@ -539,6 +539,7 @@ priv fn prove(mut p: Proof, headless: bool, part: str, root: str) needs { std.sy
     if part == "--deck" { p.play_deck(headless)?; return }
     if part == "--show" { p.play_show(headless)?; return }
     if part == "--request" { p.play_request(headless)?; return }
+    if part == "--engines" { p.play_engines(engine)?; return }
     if part == "--seats" { p.play_seats(headless)?; return }
     if part == "--net" { p.play_net(headless)?; p.play_session(headless)?; return }
     if part == "--session" { p.play_session(headless)?; return }
@@ -598,7 +599,7 @@ pub fn main() -> u8 {
         }
         let headless = !std.os.args().contains("--window")
         let p = Proof { headless }
-        let part = if std.os.args().contains("--assets") { "--assets" } else if std.os.args().contains("--code") { "--code" } else if std.os.args().contains("--deck") { "--deck" } else if std.os.args().contains("--show") { "--show" } else if std.os.args().contains("--commands") { "--commands" } else if std.os.args().contains("--request") { "--request" } else if std.os.args().contains("--seats") { "--seats" } else if std.os.args().contains("--net") { "--net" } else if std.os.args().contains("--session") { "--session" } else if std.os.args().contains("--spine") { "--spine" } else if std.os.args().contains("--replay") { "--replay" } else if std.os.args().contains("--state") { "--state" } else if std.os.args().contains("--keeper") { "--keeper" } else if std.os.args().contains("--loads") { "--loads" } else if std.os.args().contains("--scene") { "--scene" } else if std.os.args().contains("--ground") { "--ground" } else if std.os.args().contains("--edit") { "--edit" } else if std.os.args().contains("--packs") { "--packs" } else if std.os.args().contains("--voice") { "--voice" } else if std.os.args().contains("--sockets") { "--sockets" } else if std.os.args().contains("--copies") { "--copies" } else if std.os.args().contains("--mods") { "--mods" } else if std.os.args().contains("--steam") { "--steam" } else { "" }
+        let part = if std.os.args().contains("--engines") { "--engines" } else if std.os.args().contains("--assets") { "--assets" } else if std.os.args().contains("--code") { "--code" } else if std.os.args().contains("--deck") { "--deck" } else if std.os.args().contains("--show") { "--show" } else if std.os.args().contains("--commands") { "--commands" } else if std.os.args().contains("--request") { "--request" } else if std.os.args().contains("--seats") { "--seats" } else if std.os.args().contains("--net") { "--net" } else if std.os.args().contains("--session") { "--session" } else if std.os.args().contains("--spine") { "--spine" } else if std.os.args().contains("--replay") { "--replay" } else if std.os.args().contains("--state") { "--state" } else if std.os.args().contains("--keeper") { "--keeper" } else if std.os.args().contains("--loads") { "--loads" } else if std.os.args().contains("--scene") { "--scene" } else if std.os.args().contains("--ground") { "--ground" } else if std.os.args().contains("--edit") { "--edit" } else if std.os.args().contains("--packs") { "--packs" } else if std.os.args().contains("--voice") { "--voice" } else if std.os.args().contains("--sockets") { "--sockets" } else if std.os.args().contains("--copies") { "--copies" } else if std.os.args().contains("--mods") { "--mods" } else if std.os.args().contains("--steam") { "--steam" } else { "" }
         let (root, jobs) = (word_after(std.os.args(), "--engine"), word_after(std.os.args(), "--jobs"))
         try {
             // In real windows one at a time: they would take the focus from each other.

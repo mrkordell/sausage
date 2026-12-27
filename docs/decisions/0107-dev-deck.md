@@ -28,8 +28,8 @@ Decided by the user on the same day, after the reviews:
 | --- | --- | --- |
 | A yellow or red bar over the top 1/40 of the picture, a red dot, a blue line | `present` in [kept.blood](../../packages/runner/src/kept.blood) | Covers the game, says nothing in words |
 | The card of `ask` | [ask.blood](../../packages/runner/src/ask.blood) | Covers the lower middle of the game |
-| The strip, F8 | [timeline_hud.blood](../../packages/runner/src/timeline_hud.blood) | Covers the lower part of the very picture one stopped to look at |
-| The perf HUD, F9 | [perf_hud.blood](../../packages/runner/src/perf_hud.blood) | A second view of the same ticks |
+| The strip, F8 | `timeline_hud.blood`, gone since slice 2a | Covers the lower part of the very picture one stopped to look at |
+| The perf HUD, F9 | `perf_hud.blood`, gone since slice 2a | A second view of the same ticks |
 | The state tree, F10 | [state_panel.blood](../../packages/runner/src/state_panel.blood) | Covers the right side |
 
 Nothing in the window names F8, F9 or F10, so whoever has not read `sausage guide dvr` does not find them. An agent can ask for a recording and nothing else: it cannot say one sentence to the person who plays, or point at a place. A person can only answer by playing. There is no console.

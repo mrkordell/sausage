@@ -591,7 +591,7 @@ priv fn play(o: Options, ctx: u64, window: sdl3.Session, view: render.Session, w
 }
 priv fn play_on(o: Options, ctx: u64, window: sdl3.Session, view: render.Session, world: jolt.World, mixer: audio.Mixer, mut work: EditWork) needs { Raw, host.Raw, host.Outside, sdl3.Raw, jolt.Raw, audio.Raw, std.Unsafe, platform.Render, platform.Gpu, platform.Input, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { std.sys.IoError, core.Diagnostic } {
     let pipelines = PipelineCount.new(view.pipelines())
-    let p = Play { game: host.Session.empty(table(ctx), o.blood), ctx, state_file: o.state_file.clone(), title: o.title.clone(), headless: o.headless, dvr: Dvr.new(o.dvr_seconds * 60u64, o.keyframe) }
+    let p = Play { game: host.Session.empty(table(ctx), o.blood, o.engine_id), ctx, state_file: o.state_file.clone(), title: o.title.clone(), headless: o.headless, dvr: Dvr.new(o.dvr_seconds * 60u64, o.keyframe) }
     p.look_after = FIGHT_DELAY
     try { view.prepare_fights()? } catch { d => { p.look_after = 0u64; emit_diagnostic("diagnostic", d)? } }
     p.look_later()

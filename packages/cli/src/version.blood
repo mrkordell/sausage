@@ -40,7 +40,7 @@ pub fn target_name() -> str {
 }
 
 /// `dir` and the folders above it, the nearest first.
-priv fn upward(dir: str) -> Vec<str> {
+pub fn upward(dir: str) -> Vec<str> {
     let out = [dir.clone()].to_vec()
     let at = dir.clone()
     while true {
@@ -95,6 +95,16 @@ pub fn VersionReport.line(r: VersionReport) -> str {
     let out = "sausage ${r.version}${mark} (blood ${r.blood_toolchain})"
     if r.project_pin is .Some(p) { out.push(if p.version.is_empty() { "\n${p.file} uses the engine in ${p.path}" } else { "\n${p.file} asks for sausage ${p.version}" }) }
     out
+}
+
+/// What to say of a game that names no engine: which one it gets then goes by the machine.
+pub fn unpinned_engine(dir: str) -> Option<core.Diagnostic> needs { std.sys.Fs } {
+    let file = join_path(dir, "sausage.toml")
+    if !file_exists(file) || read_engine_pin(std.sys.Fs.read_text(file) ?? "", file) is .Some(_) { return .None }
+    .Some(core.Diagnostic {
+        code: "sync.unpinned_engine", severity: "warning", path: file, field: "engine", message: "the game names no engine, so it gets the one that each machine has",
+        expected: "version = \"${ENGINE_VERSION}\"", fix: "write that under [engine] in sausage.toml, or path = \"../sausage\" for a checkout",
+    })
 }
 
 pub fn is_version(arg: str) -> bool { arg is "--version" | "-V" }
