@@ -123,6 +123,7 @@ test "a frame in which only numbers change takes no memory" {
             let f = Facts { has_past: true, held, tick: 1000u64 + pass, newest: 2000u64 + pass * 7u64, fps: 60.0f32 - pass.to_f32(), seconds: pass.to_f32() }
             // The first pass finds its room.
             if pass == 0u64 { out.clear(); d.draw(f, "Tick 1234 went wrong", true, 1280.0f32, 720.0f32, 1.0f32, mut out) } else { frame(mut d, f, "Tick 1234 went wrong", mut out) }
+            assert !out.glyphs.is_empty() && !out.quads.is_empty()
         }
     }
 }
