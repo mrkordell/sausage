@@ -1,13 +1,14 @@
 # ADR 0105: A frame as text without a GPU
 
 - **Date:** 2026-12-26
-- **Status:** Proposed
+- **Status:** Accepted
+- **Accepted:** 2026-12-26, by the user, with all recommendations
 - **Builds on:** [ADR 0013](0013-pictures-of-play.md), [ADR 0036](0036-ui-stage-transforms-canvas-and-fx.md), [ADR 0060](0060-kept-meshes-values-of-a-frame-and-stretch.md), [ADR 0084](0084-headless-replay.md)
 
-## Open questions
+## Questions answered on 2026-12-26
 
-1. Should `frame` report everything that **could** be seen, including things behind a wall? We recommend yes. Label the bounds and tint as estimates of what the picture will show. Use a PNG to settle occlusion, lighting and final color.
-2. Where should the first version run? We recommend a fresh game or a recorded take. Both work on a machine without a GPU. A live query can follow if replay costs too much.
+1. Should `frame` report everything that **could** be seen, including things behind a wall? Yes. Label the bounds and tint as estimates of what the picture will show. Use a PNG to settle occlusion, lighting and final color.
+2. Where should the first version run? Use a fresh game or a recorded take. Both work on a machine without a GPU. A live query can follow if replay costs too much.
 
 ## Context
 
@@ -64,3 +65,9 @@ For example, the first row above appears in the JSON report’s `rows` array as 
 
 - A tiny object crossing the near plane can yield huge or nonfinite numbers. Clip first, check all inputs and results for finiteness and fail on invalid geometry. Return a `core.Diagnostic` with code, path, expected, actual, did_you_mean and fix for invalid arguments, bad data or missing bounds. Never reuse an earlier frame.
 - Four panes over a large crowd can swamp the CLI. Stream rows from the runner in bounded batches, draining them incrementally in the CLI. Spool to a temporary file until draw succeeds and remove it on exit. Exit 0 for a complete report, 2 for invalid arguments and 1 for replay, projection or I/O failures. Send diagnostics on stderr if output breaks. Let `--pane N` narrow 3D rows while retaining global UI. Test 100,000 rows for complete counts and order and measure replay time, projection time and peak memory separately.
+
+## As built
+
+### Slice 1
+
+### Slice 2

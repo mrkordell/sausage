@@ -1,14 +1,15 @@
 # ADR 0106: `dvr expect` and `dvr until` on state paths
 
 - **Date:** 2026-12-26
-- **Status:** Proposed
+- **Status:** Accepted
+- **Accepted:** 2026-12-26, by the user, with all recommendations
 - **Built:** no
 - **Builds on:** [ADR 0085](0085-state-inspector.md), [ADR 0057](0057-dev-request-and-reply.md), [ADR 0074](0074-core-and-optional-modules.md)
 
-## Open questions
+## Questions answered on 2026-12-26
 
-1. **May a wait miss a condition that lasts one tick?** Recommend yes. Sample the displayed state without advancing the game. For a particular kept tick, use `expect --at`.
-2. **Should a missing field keep the wait alive?** Recommend failing immediately with the inspector's suggestion. For a list that grows, wait for its `.len` first.
+1. **May a wait miss a condition that lasts one tick?** Yes. Sample the displayed state without advancing the game. For a particular kept tick, use `expect --at`.
+2. **Should a missing field keep the wait alive?** No. Fail immediately with the inspector's suggestion. For a list that grows, wait for its `.len` first.
 
 ## Context
 
@@ -78,3 +79,5 @@ Extend [`dev_proof --state`](../../examples/dev_proof/src/state.blood) to wait f
 - **Large case.** Even one field of 600 actors costs a whole state transfer. Measure bytes, wait latency and impact on play in the existing crowd proof before tuning the polling interval. The backoff limits repeat work, though one slow read can still consume the deadline.
 
 ## As built
+
+### Slice 1
