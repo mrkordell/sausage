@@ -552,6 +552,9 @@ test "a Blood that is started from here goes by the pin of its folder" {
         let cmd = blood_command(["check"].to_vec(), "game")
         let env = cmd.env ?? []
         assert cmd.cwd == "game" && cmd.args == ["check"].to_vec() && env.len() == 2 && env.contains("PATH=/bin") && env.contains("BLOOD_CPU=generic")
+        // What ships is for the same processors, whoever builds it.
+        let ship = ship_command(["build"].to_vec())
+        assert ship.args == ["build"].to_vec() && (ship.env ?? []) == ["PATH=/bin"].to_vec()
     }
 }
 

@@ -77,6 +77,14 @@ pub fn blood_command(move args: Vec<str>, dir: str = "") -> std.sys.Command need
     cmd
 }
 
+/// The same for a program that ships. It is built for Blood's own choice of processor, which is x86-64-v3 (AVX2) on x86-64 and the
+/// M1 on a Mac, and not for what BLOOD_CPU says in the shell of whoever builds it.
+pub fn ship_command(move args: Vec<str>) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = blood_command(move args)
+    cmd.env = .Some([e.clone() for e in cmd.env ?? [] if !e.starts_with("BLOOD_CPU=")])
+    cmd
+}
+
 priv fn probe_tool(name: str, arg: str, required: bool) -> ToolCheck needs { std.sys.Process, std.sys.Env } {
     let cmd = if name == "blood" { blood_command([]) } else { std.sys.command(name) }
     cmd.args.push(arg.clone())
@@ -123,8 +131,11 @@ priv fn run_doctor(json_out: bool) -> u8 needs { std.sys.Process, std.sys.Env, s
 pub fn run_blood(verb: str, move args: Vec<str>) -> CommandReport needs { std.sys.Process, std.sys.Env } fails { core.Diagnostic } { run_blood_in("", verb, move args)? }
 
 /// The same in the folder of a workspace, as Blood takes the one it is started in.
-pub fn run_blood_in(dir: str, verb: str, move args: Vec<str>) -> CommandReport needs { std.sys.Process, std.sys.Env } fails { core.Diagnostic } {
-    let out = try { std.sys.Process.run_status(blood_command(move args, dir))? } catch { e => fail core.Diagnostic {
+pub fn run_blood_in(dir: str, verb: str, move args: Vec<str>) -> CommandReport needs { std.sys.Process, std.sys.Env } fails { core.Diagnostic } { report_of(verb, blood_command(move args, dir))? }
+
+/// The same for a command of `blood_command` or `ship_command`.
+pub fn report_of(verb: str, cmd: std.sys.Command) -> CommandReport needs { std.sys.Process } fails { core.Diagnostic } {
+    let out = try { std.sys.Process.run_status(cmd)? } catch { e => fail core.Diagnostic {
         code: "cli.tool_missing", path: e.path, message: "failed to launch 'blood'",
         fix: "install Blood and put it on PATH; it gets the version that workspace.blood names by itself",
     } }
@@ -205,6 +216,8 @@ pub fn main() -> u8 {
             }
             return 0u8
         }
+
+        if is_version(pos[0]) { return run_version(pos[1..], json_out) }
 
         // `sausage help dev` and `sausage dev --help` say the same.
         let asked = pos.len() > 1 && (pos[0] == "help" || pos[1..].any({ a => is_help(a) }))

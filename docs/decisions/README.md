@@ -110,6 +110,6 @@ How to write one is in [ADR 0092](0092-how-we-write-adrs.md); begin with [TEMPLA
 | [0101](0101-hot-state-save-and-load.md) | `core.HotState` Owns Binary Save and Load | Accepted | all |
 | [0102](0102-external-history.md) | Rewinding a game with external state | Accepted | 0/5 |
 | [0103](0103-fixed-windows-and-visible-pane.md) | Fixed windows and the visible pane of a UI stage | Proposed | yes |
-| [0104](0104-releases-versioning-and-installation.md) | Releases, Versioning, and Toolchain Installation | Accepted | 0/4 |
+| [0104](0104-releases-versioning-and-installation.md) | Releases, Versioning, and Toolchain Installation | Accepted | 1/4 |
 | [0105](0105-frame-projection.md) | A frame as text without a GPU | Accepted | 0/2 |
 | [0106](0106-state-predicates.md) | `dvr expect` and `dvr until` on state paths | Accepted | no |

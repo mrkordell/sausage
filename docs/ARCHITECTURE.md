@@ -103,9 +103,14 @@ Lessons from the early prototypes (Blood `0.0.19`) that govern Sausage's design:
 To raise it, keep the old version number for `--from`. If the installed Blood is the target version, `BLOOD_TOOLCHAIN=local` lets it run in a workspace that still pins the old one.
 
 1. In the root, run `blood toolchain install X.Y.Z`, `blood toolchain use X.Y.Z` and `blood pkg update`, as `package.lock` pins Blood's own packages to the same version. Preview the bundled migrations with `blood rewrite --to X.Y.Z --from OLD`. Review the diff and repeat with `--apply --allow-dirty`. Then run `blood check` and `blood build packages/cli -o build/sausage`.
+   `bun tools/release.ts bump X.Y.Z`, with the version that `VERSION` has already, then writes the new pin into the CLI.
 2. In `games/ragball`, `examples/fireflies`, `examples/sandbox_nav` and `examples/sandbox_scene`, run `blood toolchain use X.Y.Z`, `../../build/sausage sync` and `blood pkg update`. Repeat both rewrite commands with one `--in DIR` per game source directory to exclude generated files under `.sausage`. In `examples/dev_proof/fixture` only change the pin. Check its migrations in a synced copy.
 3. Write `packages/core/licenses/blood.txt` again, out of the licences in `~/.blood/toolchains/vX.Y.Z`.
 4. Run all of the checks in [AGENTS.md](../AGENTS.md). The tests of `packages/cli` name a game or a licence that was forgotten.
+
+### 3.2 The version of the engine
+
+`VERSION` holds it, as three numbers. `bun tools/release.ts bump X.Y.Z` writes it there, into each `packages/*/package.blood` and into `packages/cli/src/version.blood`, and `bun tools/release.ts check` says where they differ. Right after the tag `vX.Y.Z`, `main` gets the next version, as the check refuses one that is released from another commit. `sausage --version` tells it, with `-dev` for a program built in a checkout ([ADR 0104](decisions/0104-releases-versioning-and-installation.md)).
 
 ---
 
@@ -225,7 +230,7 @@ The CLI supports both the standard engine commands and game-specific development
    | `sausage edit place\|move\|set\|clear\|dup\|delete\|reparent\|batch\|undo\|redo` | Changes a scene in its text file, by the `doc_rev` of the last answer. Whatever stops it, the file has its old text or its new one, and one change can be taken back while later ones stay. With `--look OUT.png --frame affected` or `--wait`, the answer also says whether the running game has it, with a picture ([ADR 0093](decisions/0093-visual-editor.md)). |
    | `sausage pack plan` | Says which asset goes into which content pack, and by which rule. `inspect` and `diff` look into packs, and `sausage pack MOD_FOLDER` makes a mod ([ADR 0089](decisions/0089-content-packs-vfs-and-streaming.md)). |
    | `sausage check` | Cooks metadata if stale, runs `blood check`, verifies ring rules (no dev imports in `app`; `caps: []` and no `ffi` or `allow_ffi` in what `sausage dev` reloads, see [ADR 0099](decisions/0099-one-reader-of-packs.md); no `std.perf`, `std.sync` or `effort` in `sim/`, in the packages that `[targets] rules` names and in the game's own packages that these use, but in their tests, see [ADR 0100](decisions/0100-jobs-and-effort-budgeting.md)). In the engine's folder it says the same of Ring 0. |
-   | `sausage build [--release]` | Builds the **clean ship binary** (`app/`) and its content packs beside it, `<name>.packs/`; `--single-file` puts them into it. Never links `bridge`, `observe` debug UI, or `dev/`. |
+   | `sausage build [--release]` | Builds the **clean ship binary** (`app/`) and its content packs beside it, `<name>.packs/`; `--single-file` puts them into it. On x86-64 the program is for x86-64-v3 (AVX2), whatever `BLOOD_CPU` says. Never links `bridge`, `observe` debug UI, or `dev/`. |
    | `sausage run [-- ...]` | Cooks + builds + launches the game. |
    | `sausage test [-k FILTER] [--tag T]` | Builds the **dev binary** (with 3-way build-hash stamp + `bridge`), sets `BLOOD_NO_VERDICT_CACHE=1` for integration tests, and runs all tests (Ring 0 pure + Ring 1 mock + native headless/rendered). |
    | `sausage dev` | *(Built so far: code reload, see [ADR 0008](decisions/0008-build-run-dev.md), textures, meshes and shaders in place, see [ADR 0017](decisions/0017-asset-files.md), and `sausage loop`, see [ADR 0010](decisions/0010-record-and-loop.md).)* Watches source/assets/shaders; hot-reloads data/shaders in place, or warm-restarts Blood code while snapshotting and restoring both Blood state *and* Jolt physics state over the bridge. |

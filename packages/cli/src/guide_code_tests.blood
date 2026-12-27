@@ -100,7 +100,7 @@ test "each command in the first topics is one of sausage's, and each topic they 
         for line in text.lines() {
             if !line.starts_with("  sausage ") { continue }
             let verb = line.trim().split(" ")[1]
-            assert VERBS.any({ v => v == verb })
+            assert is_version(verb) || VERBS.any({ v => v == verb })
         }
     }
 }

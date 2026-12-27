@@ -2,7 +2,7 @@
 // `Host` and `Guest` join these parts: the heads of host.blood and guest.blood show how a game uses them.
 Package {
     name: "netcode"
-    version: "0.1.0"
+    version: "0.0.1"
     src: "src"
     caps: []
     deps: [
