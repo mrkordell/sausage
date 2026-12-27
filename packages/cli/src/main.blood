@@ -217,6 +217,8 @@ pub fn main() -> u8 {
             return 0u8
         }
 
+        if is_version(pos[0]) { return run_version(pos[1..], json_out) }
+
         // `sausage help dev` and `sausage dev --help` say the same.
         let asked = pos.len() > 1 && (pos[0] == "help" || pos[1..].any({ a => is_help(a) }))
         if pos[0] == "help" && pos.len() > 1 { pos = pos[1..].to_vec() }

@@ -27,6 +27,12 @@ run = "bun test ./tools/check_adrs.test.ts"
 covers = ["tools/check_adrs.ts", "tools/check_adrs.test.ts", "tools/lib"]
 
 [[check]]
+id = "release-versions"
+about = "The versions of the engine and of Blood are checked and raised in all files at once (ADR 0104)"
+run = "bun test ./tools/release.test.ts"
+covers = ["tools/release.ts", "tools/release.test.ts", "tools/lib"]
+
+[[check]]
 id = "build-deps-voice"
 about = "libopus builds from its pinned sources, for games with voice (ADR 0075)"
 run = "bun tools/build_deps.ts --with voice"

@@ -3,7 +3,7 @@
 // `Player.load` needs assets and a renderer too.
 Package {
     name: "fx"
-    version: "0.1.0"
+    version: "0.0.1"
     src: "src"
     deps: [
         Dep { name: "core", source: .Path { path: "../core" } }
