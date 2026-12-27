@@ -49,6 +49,8 @@ test.each([
   ["package.lock", GOOD["package.lock"].replace('"b2"', '"c3"'), "package color is of commit c3"],
   ["packages/core/licenses/blood.txt", "Blood 0.0.23\n", "it is of Blood 0.0.23"],
   ["workspace.blood", "Workspace {}\n", "pins no version of Blood"],
+  ["tools/release/Dockerfile", "FROM x\nARG BLOOD=0.0.23\n", "it fetches Blood 0.0.23, not 0.0.24"],
+  [".github/workflows/release.yml", "env:\n  BLOOD: 0.0.23\n", "it fetches Blood 0.0.23, not 0.0.24"],
 ])("%s that is wrong is the one error", (path, text, words) => {
   const errors = check(repo({ [path]: text }));
   expect(errors).toHaveLength(1);

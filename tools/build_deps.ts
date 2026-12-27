@@ -27,8 +27,9 @@ const VENDOR = join(ROOT, "vendor");
 const BUILD = join(VENDOR, "build");
 const INSTALL = join(VENDOR, "install");
 
-// Blood links against the MSVC ABI on Windows, so MinGW's gcc cannot build these there.
-const [CC, CXX, AR] = WINDOWS ? ["clang-cl", "clang-cl", "llvm-ar"] : ["gcc", "g++", "ar"];
+// Blood links against the MSVC ABI on Windows, so MinGW's gcc cannot build these there. Elsewhere CC and CXX choose, as the
+// container for releases does: the g++ of Debian 11 is too old for Jolt.
+const [CC, CXX, AR] = WINDOWS ? ["clang-cl", "clang-cl", "llvm-ar"] : [process.env.CC || "gcc", process.env.CXX || "g++", "ar"];
 
 const libName = (name: string) => (WINDOWS ? `${name}.lib` : `lib${name}.a`);
 const installed = (lib: string) => join(INSTALL, "lib", lib);

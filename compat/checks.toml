@@ -33,6 +33,27 @@ run = "bun test ./tools/release.test.ts"
 covers = ["tools/release.ts", "tools/release.test.ts", "tools/lib"]
 
 [[check]]
+id = "release-package"
+about = "An archive of the engine is packed, installed into an empty folder, and makes games that are tested, built, played and reloaded (ADR 0104)"
+run = "bun tools/release.ts package --dirty --out build/release-check --verify --any-glibc"
+covers = ["packages", "shaders", "docs/UPGRADE.md", "docs/skill", "tools/release.ts", "tools/release", "tools/fixtures", "tools/lib"]
+minutes = 20
+env.SAUSAGE_HOME = ""
+
+[[check]]
+id = "release-files"
+about = "The archives and the list of releases are written the same on each machine, and only as the installers take them (ADR 0104)"
+run = "bun test ./tools/package.test.ts"
+covers = ["tools/package.test.ts", "tools/lib", "workspace.blood"]
+
+[[check]]
+id = "install-script"
+about = "install.sh and install.ps1 install a release from a site and from files, beside each other and after being cut off, and refuse a bad one (ADR 0104)"
+run = "bun test ./tools/install_script.test.ts ./tools/install_ps1.test.ts"
+covers = ["tools/install", "tools/install_script.test.ts", "tools/install_ps1.test.ts", "tools/lib", "packages/cli/src/install.blood", "packages/cli/src/release.blood"]
+env.SAUSAGE_HOME = ""
+
+[[check]]
 id = "toolchain-dispatch"
 about = "An installed sausage hands a game over to the release that it pins, with its arguments, signals and exit code (ADR 0104)"
 run = "bun test ./tools/dispatch.test.ts"
