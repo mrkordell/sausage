@@ -88,7 +88,8 @@ pub fn Pens.let_go(mut p: Pens, mut out: ui.DrawList) {
     p.waits = false
 }
 
-priv fn Pens.read(mut p: Pens, words: str) -> Vec<u8> {
+/// The bytes of a text. Give them back as `line`, so that the next takes no memory.
+pub fn Pens.read(mut p: Pens, words: str) -> Vec<u8> {
     let line = std.mem.take(mut p.line)
     line.clear()
     for i in 0..words.len() { line.push(words.byte(i)) }

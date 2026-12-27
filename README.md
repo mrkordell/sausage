@@ -108,6 +108,7 @@ sausage guide spine       # what is in it: a title, a round, a pause, options an
 sausage dev               # play; every edit you save reloads the code, and the game goes on where it was. The bar below says what it is doing; F1 collapses it
 sausage loop record       # from another terminal, or F5 in the game: then `play` repeats it while you edit, `stop` ends it
 sausage ask "Jump late"   # for agents: whoever plays shows it, and the agent gets the recording, repeating in the game
+sausage say "It clips here" --arrow 0.6,0.4,0.5,0.5   # words and drawings for whoever plays; --wait gets the reply
 sausage look              # a picture of the running game, in .sausage/dev/look.png, and a warning of surfaces that flicker
 sausage request --hold {go:menu}   # hand the running game a request in its own words: hold, edit, step, look
 sausage x                 # the game's own tools, from its dev/; `sausage x jump` runs one

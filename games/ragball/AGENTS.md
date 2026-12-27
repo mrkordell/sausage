@@ -21,4 +21,6 @@ sausage look                                                # a picture of the g
 ```
 
 Look at the pictures these name; they show what numbers do not. `ask` needs a `sausage dev` with a window; if none runs, ask the user to start it. More: `sausage guide ask`.
+
+To tell the player something, or to point at a place in the picture, use `sausage say "It clips the wall here" --at TICK --arrow 0.6,0.4,0.5,0.5`. With `--wait` you get their reply. More: `sausage guide say`.
 A rule that must stay true belongs in a test in `sim/` or `tests/`.

@@ -223,6 +223,10 @@ pub struct Kept {
     /// The deck, over that, and how much of the lower edge a game has to keep clear of for it, in pixels.
     pub deck: ui.DrawList = ui.DrawList.new()
     pub covered: f32 = 0.0f32
+    /// Whether the keyboard writes into the deck, and what the game wants of text meanwhile.
+    pub deck_types: bool = false
+    pub game_types: bool = false
+    pub game_types_at: core.Rect = core.Rect {}
     /// Whether the screen was drawn to since this was last cleared.
     pub presented: bool = false
     /// Whether the game draws for a picture, which the screen does not show.

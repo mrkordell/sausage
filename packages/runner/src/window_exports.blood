@@ -8,7 +8,11 @@ priv fn is_repeating(ctx: u64) -> bool { std.hot.with_box<Kept, bool>(ctx) { k =
 priv fn is_replaying(ctx: u64) -> bool { std.hot.with_box<Kept, bool>(ctx) { k => k.replaying } }
 
 @export("sausage_runner_text_input")
-pub fn text_input(ctx: u64, on: u32, area: [core.Rect]) { provide { sdl3.Raw } { sdl3.Raw.text_input(handles(ctx).window, on, area) } }
+pub fn text_input(ctx: u64, on: u32, area: [core.Rect]) {
+    // While somebody types into the deck it is only noted, and holds again afterwards.
+    let taken = std.hot.with_box_mut<Kept, bool>(ctx) { mut k => { k.game_types = on != 0u32; k.game_types_at = if area.is_empty() { core.Rect {} } else { area[0] }; k.deck_types } }
+    if !taken { provide { sdl3.Raw } { sdl3.Raw.text_input(handles(ctx).window, on, area) } }
+}
 
 @export("sausage_runner_clipboard_get")
 pub fn clipboard_get(ctx: u64, mut out: [u8]) -> u32 { provide { sdl3.Raw, sdl3.Window(handles(ctx).window) } { platform.Window.get_clipboard(mut out) } }

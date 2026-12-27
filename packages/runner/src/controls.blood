@@ -25,6 +25,7 @@ pub fn Play.take_mouse(mut p: Play, mut input: platform.InputFrame, unclicked: p
     p.deck.bar.pointer = if mine && on_deck { .Some((x, y)) } else { .None }
     // A click elsewhere ends the typing.
     if nav.mouse_clicked && p.state.typing { p.state.typing = false; p.state.stale = true }
+    if nav.mouse_clicked && p.talk.typing && !on_deck { p.talk.typing = false; p.talk.stale = true }
     if !mine { return .None }
     p.deck.pressed = input.seats[0].mouse_down != 0u32
     input.seats[0].mouse_down = 0u32
@@ -52,6 +53,7 @@ pub fn Play.controls(mut p: Play, pressed: u32, mouse: Option<ui.SeatNav>, input
         else if p.dvr.oldest() is .None { p.deck.toggle_tape(p.deck_facts()) }
         else { p.deck.bar.folded = false; stand_still(mut p)? }
     }
+    if pressed & F3 != 0u32 { p.show_me()? }
     p.carry_out_click()?
     // Down on the tape holds the game there, and the shown tick follows until the button is up.
     if p.deck.bar.tape.dragged {
@@ -72,6 +74,8 @@ pub fn Play.controls(mut p: Play, pressed: u32, mouse: Option<ui.SeatNav>, input
             BRACKET_CLOSE => { p.scrub.last = .Some(p.scrub.at) },
             MINUS => p.deck.bar.tape.zoom_by(true),
             EQUALS => p.deck.bar.tape.zoom_by(false),
+            // One that is held down counts once.
+            SPACE | LETTER_L | platform.KEY_ENTER | LETTER_E if k.repeat => (),
             SPACE => p.turn_replay(),
             LETTER_L => p.turn_around(),
             platform.KEY_ENTER | LETTER_E => {

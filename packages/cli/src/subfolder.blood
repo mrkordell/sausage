@@ -22,6 +22,7 @@ priv fn typed_option(words: [str], name: str) -> Typed {
         "--mods" if verb is "dev" | "editor" => .Read,
         "--take" if verb == "test" => .Read,
         "--file" if verb == "edit" => .Read,
+        "--marks" if verb == "say" => .Read,
         "--look" if verb is "edit" | "request" => .Write,
         _ => .No,
     }
@@ -41,7 +42,7 @@ priv fn typed_word(words: [str], word: str, before: str) -> Typed {
 }
 
 /// Options with a value after them that is no path, so that it is not taken for one of the words.
-priv const VALUED: [str; 11] = ["-k", "--timeout", "--width", "--height", "--fps", "--crf", "--find", "--name", "--fov", "--cam", "--formats"]
+priv const VALUED: [str; 21] = ["-k", "--timeout", "--width", "--height", "--fps", "--crf", "--find", "--name", "--fov", "--cam", "--formats", "--at", "--in", "--pen", "--arrow", "--ring", "--box", "--bbox", "--label", "--wait", "--clear"]
 
 /// A path that was typed in `cwd`, for a program that runs elsewhere.
 priv fn typed_path(path: str, cwd: str, how: Typed) -> str needs { std.sys.Fs } {

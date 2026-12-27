@@ -273,7 +273,7 @@ Each slice is complete and leaves `sausage dev` usable. A slice takes out what i
 | 2a | Tape with events, frame cost, clocks, decisions and `This frame`; removes the F8 strip and the F9 HUD | 1 | What `hud_tests.blood` and `dev_proof` say of F8 and F9 holds of the tape, row for row of the table in section 5. 30 s with 32 events a tick are all there; with 96 the tape says how many were lost. The cost is no more than the strip and the HUD now, measured before and after | built |
 | 2b | Watched values from looks and checkpoints; the state tree as a part; removes the F10 panel | 2a | Each dot is the value in `states.jsonl` of the same ticks. What `dev_proof --state` says of F10 holds of the part | built |
 | 2c | Filling in, trail | 2b, takes repeat | A gap for each refusal of `state_after`. State, physics, mixer, loads and checkpoints are the same after filling in as before. A tick that traps on the way leaves a game that plays. A key stops it within one stretch. The trail lies on the watched thing in each viewport | planned |
-| 3a | `say` with words, F3, `Reply` in a line of its own, marks, `--wait` | 1 | A test for each refusal; two agents that wait at once each get their own reply; a late reply; a pin whose past was played over; control characters and 400 letters; `dev_proof --deck`: `Show me`, and the mark lies on the same thing of the picture with the deck collapsed and open; the editor's card in the row | planned |
+| 3a | `say` with words, F3, `Reply` in a line of its own, marks, `--wait` | 1 | A test for each refusal; two agents that wait at once each get their own reply; a late reply; a pin whose past was played over; control characters and 400 letters; `dev_proof --deck`: `Show me`, and the mark lies on the same thing of the picture with the deck collapsed and open; the editor's card in the row | built |
 | 3b | `ask` as a row, and the last 10 s | 1, takes repeat | The checks of ADR 0011 on the row; the last 10 s end in a take that loops, with pictures; each failure before the loop leaves the question open; at the upper edge; pads, also in a game that seats its own | planned |
 | 4 | Drawing and notes; `sausage notes` | 2a, 3a, takes repeat | `dev_proof --deck` draws, undoes, sends; two `sausage notes --wait` at once and one gets it; neither gets a reply; a note cut off while it is written is never seen; `note.json` read back gives the same marks; a note without a take says why | planned |
 | 5 | Console, `sausage console` | 2b, 4 | Every row there is by then runs, from the console and the CLI, with the same answer; two requests typed at once keep their order; completion of paths; the game sees no key typed there and no key stuck | planned |
@@ -385,6 +385,26 @@ The slow frames are those with a look, ten a second. No tick used the heap. Othe
 ### Slice 2c
 
 ### Slice 3a
+
+2026-12-26. `sausage say` is built, with `Show me`, `Reply` and drawings. As planned but for this:
+
+- **The message is in the bar while nothing is open.** With the tape open it has a row of its own right under the bar, 28 units high and 18 more for each further line. A click on words that do not fit, and `Reply`, open that row without the tape. The row gives way before the tape does, but not while somebody types.
+- **F3 does what the message offers:** `Show me`, then `Hide`, and `Reply` where there is nothing to show. The game stays held after `Hide`.
+- **A × puts a message away.** Whoever waits gets `say.dismissed` and exit code 1. Without it a message that wants no answer would stay for ever.
+- **`2 of 3`** goes to the other open messages, as the console with the last 50 is slice 5. A new message does not push away one that is shown, or that somebody answers. When 50 are open the next is refused with `say.too_many`.
+- **The slashes are blue only while the word is `Playing`,** as the table in section 3 has it. Held, they are yellow, and the message has a blue mark of its own. Collapsed, they are blue until somebody has seen the message.
+- **A message about older code is still shown,** with a note that the code is newer. That tick is played again by the new code, so greying it out would take away every message whenever somebody saves.
+- **`Played over` and `No longer kept`** stand where `Show me` was, grey.
+- **While somebody types, the keyboard is the deck's.** What the game asked of text input is noted and holds again afterwards. Enter sends. Escape puts the line away and keeps the draft. F1, or a click on the game, ends typing too.
+- **The editor's notices use the row,** with a yellow mark. With the deck off or collapsed the card of before is there.
+- **With `--deck off`** the terminal of `sausage dev` prints the words, and `say` tells the agent that nobody sees them yet.
+- **A letter that the font lacks is a `?`,** not a box.
+- **`--json --wait` prints one document at the end,** and the id at once on the error stream. The number of an id is enough within one session. `reply_tick` says when the answer was given.
+- **The newest 50 replies are kept** in `.sausage/dev/replies`.
+
+**Measured** in Ragball at 1280 by 720 without a window: with a message in the bar, half of 300 frames spent under 0.05 ms on `ui_overlay`, as without one, and the longest was 0.4 ms. Held with the tape open, laying out the deck took 0.15 to 0.21 ms a frame, and 0.23 to 0.24 ms with a drawing of three marks. These are six frames each. No tick used the heap. The time on the GPU was not measured.
+
+**Checked:** a runner test plays a game in which two agents speak, and somebody shows, hides, answers and dismisses. It has the refusals, a moment that was played over and one that is no longer kept, 50 open messages, and that no key reaches the game or the tape while somebody types. The CLI's tests have two agents who wait at once, a late reply, and one after `sausage dev` started again. The drawing of a held tick in Ragball is the same to the byte with the deck collapsed and open. `dev_proof --deck` has checks for all of this from outside. It was changed for this and not run, as it runs apart from merges. A reply typed by a person in a real window, a density above 1 on a real display, input methods for other scripts, Windows and macOS were not checked.
 
 ### Slice 3b
 

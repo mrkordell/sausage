@@ -13,9 +13,9 @@ priv fn pressing(keycode: u32, mods: u16) -> platform.InputFrame {
     let _ = f.push_key(platform.KeyEvent { keycode, mods, pressed: true })
     f
 }
-priv struct Stage { f: Frames, said: u64, assets: str }
+struct Stage { f: Frames, said: u64, assets: str }
 /// One frame with these commands, and three ticks if the game runs. What the runner said.
-priv fn Stage.go(mut s: Stage, mut p: Play, cmds: [Command], polled: platform.InputFrame, window: sdl3.Session, view: render.Session, world: jolt.World, mixer: audio.Mixer) -> str needs { Raw, host.Raw, host.Outside, sdl3.Raw, jolt.Raw, audio.Raw, platform.Render, platform.Gpu, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { core.Diagnostic, std.sys.IoError } {
+fn Stage.go(mut s: Stage, mut p: Play, cmds: [Command], polled: platform.InputFrame, window: sdl3.Session, view: render.Session, world: jolt.World, mixer: audio.Mixer) -> str needs { Raw, host.Raw, host.Outside, sdl3.Raw, jolt.Raw, audio.Raw, platform.Render, platform.Gpu, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { core.Diagnostic, std.sys.IoError } {
     let _ = heard(s.said)
     for c in cmds { s.f.backlog.push(c.clone()) }
     let from = p.game.tick_count()
@@ -241,6 +241,7 @@ priv fn play_held(mut p: Play, builds: str, said: u64, window: sdl3.Session, vie
     assert !p.scrub.on && master_gain(p) == 0.5f32
 
     use_tape(mut p, mut s, window, view, world, mixer)?
+    use_messages(mut p, mut s, window, view, world, mixer)?
 
     // Also without the editor, a game that a file stopped goes on with the next one, from its last checkpoint.
     let last = as_it_is(p)?

@@ -50,6 +50,10 @@ pub struct DeckView {
     pub from: u64 = 0u64
     pub to: u64 = 0u64
     pub watched: Vec<WatchedView> = []
+    /// What agents said, the message whose drawing is shown, and whether the keyboard is the deck's.
+    pub messages: Vec<MessageView> = []
+    pub showing: str = ""
+    pub typing: bool = false
 }
 /// A watched value: how often it was read in what is kept, and the last of it.
 @derive(std.Json)
@@ -102,7 +106,7 @@ pub fn Play.deck_facts(p: Play) -> deck.Facts {
     let tape = p.tape.view()
     deck.Facts {
         crashed: p.game.is_halted(), refused: p.stale_code || p.stale_assets, editing: p.editing.on, held: p.scrub.on, looping: tape.mode == .Looping, recording: tape.mode == .Recording,
-        asked: p.ask.is_open(), has_past: p.dvr.oldest() is .Some(_), replaying: p.scrub.replays, around: p.scrub.around, tape_at: tape.at, tape_ticks: tape.ticks,
+        asked: p.ask.is_open(), told: if p.deck.bar.size == .Line { p.talk.has_unseen() } else { p.talk.is_open() }, has_past: p.dvr.oldest() is .Some(_), replaying: p.scrub.replays, around: p.scrub.around, tape_at: tape.at, tape_ticks: tape.ticks,
         tick: if p.scrub.on { p.scrub.at } else { p.game.tick_count() }, newest: p.dvr.newest(), fps: p.deck.fps, seconds: p.deck.seconds,
     }
 }
@@ -115,6 +119,9 @@ priv fn Play.deck_words(mut p: Play, f: deck.Facts, told: Told) -> deck.Words {
     if over is .Some(tick) && !p.deck.bar.tape.dragged { return p.words_about(tick, told) }
     if p.stale_code { return deck.Words { said: "The newest code did not build. The last good build plays on, and the terminal has the error.", bad: true } }
     if p.stale_assets { return deck.Words { said: "Files were refused. Those of before are still in use, and the terminal has the error.", bad: true } }
+    if !p.talk.told.is_empty() { return deck.Words { said: p.talk.told.clone() } }
+    // The message of an agent has that place, when it has no row.
+    if p.talk.is_open() && !p.deck.bar.talks_in_row() { return deck.Words {} }
     if !f.held { return deck.Words {} }
     if !p.scrub.said.is_empty() || !p.deck.bar.has_tape { return deck.Words { said: p.scrub.said.clone() } }
     p.words_about(p.scrub.at, told)
@@ -124,6 +131,7 @@ priv fn Play.deck_words(mut p: Play, f: deck.Facts, told: Told) -> deck.Words {
 pub fn Play.show_deck(mut p: Play, mut k: Kept, w: f32, h: f32, density: f32) -> f32 {
     let from = std.perf.now_ns()
     k.deck.clear()
+    p.fill_talk(mut k.deck, w, h, density)
     let f = p.deck_facts()
     p.fill_tape(k.told, f, w, h, density)
     p.fill_state()
@@ -161,7 +169,7 @@ pub fn Play.deck_view(p: Play) -> DeckView {
     if d.has_frame { open.push("frame") }
     if d.has_state { open.push("state") }
     let (from, to) = if d.has_tape { (d.tape.from, d.tape.to) } else { (0u64, 0u64) }
-    DeckView { size: d.shown(f).name(), open, from, to, watched: [watched_view(w) for w in d.tape.watched], state: f.state().word(), slashes: f.slashes(), height: d.area.h, inset, mouse: p.deck.mouse, us: p.deck.us }
+    DeckView { size: d.shown(f).name(), open, from, to, watched: [watched_view(w) for w in d.tape.watched], messages: p.talk.view(), showing: p.talk.shown_id(), typing: p.talk.typing || p.state.typing, state: f.state().word(), slashes: f.slashes(), height: d.area.h, inset, mouse: p.deck.mouse, us: p.deck.us }
 }
 
 /// Whether the mouse is the runner's in this frame, for what lies at (x, y).
@@ -196,6 +204,7 @@ pub fn Play.carry_out_click(mut p: Play) needs { Raw, host.Raw, host.Outside, au
         .Channel(c) => std.hot.with_box_mut<Kept, ()>(p.ctx) { mut k => k.told.channels.set(c, !k.told.channels.is_on(c)) },
         .Level => { p.deck.level = next_level(p.deck.level) },
         .Letters => { p.text = if p.text == .Compact { .Normal } else { .Compact } },
+        .ShowMe | .Reply | .Send | .Dismiss | .OpenWords | .OtherMessage | .Pin(_) => p.use_talk(does)?,
         .Seek(tick) => p.look_at_tick(tick)?,
         .Drag(tick) => { p.look_at_tick(tick)?; p.deck.bar.tape.dragged = true },
         .Before => p.look_at_tick(p.dvr.newest() - std.num.min(p.dvr.newest(), 60u64))?,
