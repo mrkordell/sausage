@@ -9,8 +9,10 @@ pub struct Project {
     pub id: str = "game"
     /// `[project] version`, as 1.0.0. Empty: none is said, which will do until the game has packs or mods.
     pub version: str = ""
-    /// The engine checkout, relative to the project.
+    /// The engine checkout, relative to the project. It or the version is given, or neither.
     pub engine: str = ""
+    /// The release of the engine, as 0.0.1.
+    pub engine_version: str = ""
     /// The package with `main`.
     pub ship: str = "app"
     /// The package `sausage dev` reloads.
@@ -80,11 +82,17 @@ pub fn parse_project(text: str, dir: str) -> Project fails { core.Diagnostic } {
         }
     }
     let name = manifest_text(doc, path, "project", "name")? ?? "game"
+    let engine = manifest_text(doc, path, "engine", "path")? ?? ""
+    let engine_version = manifest_text(doc, path, "engine", "version")? ?? ""
+    if !engine.is_empty() && !engine_version.is_empty() {
+        fail core.Diagnostic { code: "project.engine_both", path, field: "engine", message: "the engine is either a release or a checkout", expected: "version or path", actual: "both", fix: "keep one of them. To try a checkout for once, use --engine PATH" }
+    }
+    if !engine_version.is_empty() { engine_version = check_version(engine_version, path, "engine.version")? }
     Project {
         dir: dir.clone(), version, content,
         id: cook.read_game_id(manifest_text(doc, path, "project", "id")?, name, path)?,
         name,
-        engine: manifest_text(doc, path, "engine", "path")? ?? "",
+        engine, engine_version,
         state: manifest_text(doc, path, "targets", "state")? ?? "${game}.GameState",
         show, frame,
         request: function_of(manifest_text(doc, path, "targets", "request")? ?? "", game, path, "request", "on_request")?,
@@ -104,7 +112,7 @@ priv fn check_tables(doc: toml.Value, path: str) fails { core.Diagnostic } {
     for e in entries {
         let (keys, example): (Vec<str>, str) = match e.key {
             "project" => (["name", "version", "id"], "name = \"game\""),
-            "engine" => (["path"], "path = \"../sausage\""),
+            "engine" => (["version", "path"], "version = \"${ENGINE_VERSION}\""),
             "targets" => (["ship", "game", "state", "show", "request", "seat", "frame", "schema", "editor", "rules"], "game = \"game\""),
             "dev" => (["perf", "dvr", "panels", "commands"], "lines such as dvr = { seconds = 30 }"),
             // `read_content` and `read_shader_formats` look at these themselves.

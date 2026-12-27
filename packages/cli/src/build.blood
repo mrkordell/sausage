@@ -58,11 +58,11 @@ priv struct PkgSource { path: str = "", url: str = "" }
 priv struct PkgInfo { source: PkgSource = PkgSource {}, cache_path: str = "", deps: Vec<str> = [], error: str = "" }
 
 /// The ship package and all it depends on.
-priv fn shipped_packages(dir: str, ship: str) -> Vec<Shipped> needs { std.sys.Process, std.sys.Env } fails { core.Diagnostic } { reached_packages(dir, [ship.clone()].to_vec())? }
+priv fn shipped_packages(dir: str, ship: str) -> Vec<Shipped> needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { core.Diagnostic } { reached_packages(dir, [ship.clone()].to_vec())? }
 
 /// These packages and all they depend on, as Blood itself resolves them, without those in `leave_out`. Tests' dependencies are not
 /// among them.
-pub fn reached_packages(dir: str, from: Vec<str>, leave_out: Vec<str> = []) -> Vec<Shipped> needs { std.sys.Process, std.sys.Env } fails { core.Diagnostic } {
+pub fn reached_packages(dir: str, from: Vec<str>, leave_out: Vec<str> = []) -> Vec<Shipped> needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { core.Diagnostic } {
     let found = [Shipped { name: n.clone(), chain: n.clone() } for n in from]
     let i = 0u64
     while i < found.len() {

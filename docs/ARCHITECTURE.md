@@ -112,6 +112,13 @@ To raise it, keep the old version number for `--from`. If the installed Blood is
 
 `VERSION` holds it, as three numbers. `bun tools/release.ts bump X.Y.Z` writes it there, into each `packages/*/package.blood` and into `packages/cli/src/version.blood`, and `bun tools/release.ts check` says where they differ. Right after the tag `vX.Y.Z`, `main` gets the next version, as the check refuses one that is released from another commit. `sausage --version` tells it, with `-dev` for a program built in a checkout ([ADR 0104](decisions/0104-releases-versioning-and-installation.md)).
 
+**Which engine a game gets:** `[engine] version = "X.Y.Z"` in its `sausage.toml` is a release, in `~/.sausage/toolchains/vX.Y.Z` (`%LOCALAPPDATA%\Programs\Sausage` on Windows, or `SAUSAGE_DIR`), and `path = "../sausage"` is a checkout. For a release, `sausage` hands the whole command line over to that release's own program. These go before the game's file, in this order:
+
+- **`--engine PATH`, then `SAUSAGE_HOME`:** an engine's folder.
+- **`SAUSAGE_TOOLCHAIN`:** a version, or `local` for the program that was called.
+
+An engine of another version than the program is refused (`toolchain.version_mismatch`): use the `build/sausage` of that checkout. `SAUSAGE_OFFLINE=1` also keeps Blood off the network.
+
 ---
 
 ## 4. Workspace & Repository Layout

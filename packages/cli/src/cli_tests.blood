@@ -544,7 +544,7 @@ test "every game in this repository has the engine's version of Blood" {
 }
 
 test "a Blood that is started from here goes by the pin of its folder" {
-    provide { std.sys.Env.Test } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test } {
         std.sys.Env.Test.set("PATH", "/bin")
         std.sys.Env.Test.set("BLOOD_CPU", "generic")
         // What `blood run` and `blood test` hand on when they went by a pin.

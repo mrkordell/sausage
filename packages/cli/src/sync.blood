@@ -43,25 +43,6 @@ pub fn join_path(base: str, rel: str) -> str {
 /// Whether anything is at `path`, a broken link included.
 pub fn file_exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
-/// Resolve the Sausage engine checkout directory: `--engine` > `$SAUSAGE_HOME` > `sausage.toml` `[engine] path`.
-pub fn resolve_engine_root(project_dir: str, cli_override: str) -> str needs { std.sys.Fs, std.sys.Env } fails { core.Diagnostic } {
-    if cli_override.len() > 0 { return cli_override.clone() }
-    if std.sys.Env.var_non_empty("SAUSAGE_HOME") is .Some(env_path) {
-        return move env_path
-    }
-    let manifest = join_path(project_dir, "sausage.toml")
-    if file_exists(manifest) {
-        let p = load_project(project_dir)?
-        if p.engine.len() > 0 { return join_path(project_dir, p.engine) }
-    }
-    fail core.Diagnostic {
-        code: "sync.no_engine_source",
-        path: manifest,
-        message: "cannot locate Sausage engine source for sync",
-        fix: "pass --engine <path>, set SAUSAGE_HOME, or add `[engine] path = \"../sausage\"` to sausage.toml",
-    }
-}
-
 /// Every engine package but this tool and the cooker, which only this tool uses, by name.
 priv fn engine_packages(root: str) -> Vec<str> needs { std.sys.Fs } fails { core.Diagnostic, std.sys.IoError } {
     let names = Vec.new<str>()
