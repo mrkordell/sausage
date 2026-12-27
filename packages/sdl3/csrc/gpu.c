@@ -80,12 +80,13 @@ struct SgGpu {
     uint32_t driver; // SG_DRIVER_*
     char passed[384]; // why the drivers tried before it are not there; empty when the first one opened
     uint32_t present_mode;
-    bool present_mode_waits; // for the acquired image to be shown
+    bool present_mode_waits; // until the pending frame ends
     bool swapchain_broken;   // a frame failed, so it may be gone or keep an image for ever; made anew before the next one
     Table tables[SG_KIND_COUNT];
 
-    Texture screen; // headless: a real texture; windowed: the image acquired by begin_screen
-    SDL_GPUCommandBuffer *acquired;
+    Texture screen; // windowed: valid only between begin_screen and submit
+    SDL_GPUTexture *private_screen; // owned across Vulkan frames, even when screen.gpu is NULL
+    SDL_GPUCommandBuffer *frame_cmd;
 
     SDL_GPUTransferBuffer *upload;
     size_t upload_capacity;
@@ -415,9 +416,9 @@ void sg_gpu_hold_pipelines(SgGpu *g, bool on) {
 bool sg_gpu_resize_headless(SgGpu *g, uint32_t width, uint32_t height) {
     if (!g || !g->dev || g->window || width == 0 || height == 0 || width > 16384 || height > 16384)
         return sg_fail("gpu.bad_size", "cannot resize headless screen to %ux%u", width, height);
-    if (g->acquired) {
-        SDL_SubmitGPUCommandBuffer(g->acquired);
-        g->acquired = NULL;
+    if (g->frame_cmd) {
+        SDL_SubmitGPUCommandBuffer(g->frame_cmd);
+        g->frame_cmd = NULL;
     }
     if (g->screen.desc.width != width || g->screen.desc.height != height) {
         SDL_GPUTexture *next = SDL_CreateGPUTexture(g->dev, &(SDL_GPUTextureCreateInfo){
@@ -578,7 +579,7 @@ void sg_gpu_destroy(SgGpu *g) {
     if (g->dev) {
         stop_workers(g); // what waits is not begun any more; `drop_job` finds the rest as they were left
         for (Job *j = g->jobs; j; j = j->other) j->state = JOB_ENDED;
-        if (g->acquired) SDL_SubmitGPUCommandBuffer(g->acquired); // an acquired image cannot be cancelled
+        if (g->frame_cmd) SDL_SubmitGPUCommandBuffer(g->frame_cmd); // an acquired image cannot be cancelled
         SDL_WaitForGPUIdle(g->dev);
         for (uint32_t kind = 0; kind < SG_KIND_COUNT; ++kind)
             for (uint32_t i = 0; i < g->tables[kind].count; ++i)
@@ -587,6 +588,7 @@ void sg_gpu_destroy(SgGpu *g) {
         SDL_ReleaseGPUTransferBuffer(g->dev, g->upload);
         while (g->staging.count) forget_oldest(g);
         SDL_ReleaseGPUTransferBuffer(g->dev, g->staging.buffer);
+        SDL_ReleaseGPUTexture(g->dev, g->private_screen);
         if (g->window) SDL_ReleaseWindowFromGPUDevice(g->dev, g->window);
         else SDL_ReleaseGPUTexture(g->dev, g->screen.gpu);
         SDL_DestroyGPUDevice(g->dev);
@@ -631,7 +633,7 @@ bool sg_gpu_set_present_mode(SgGpu *g, uint32_t mode) {
     const uint32_t old = g->present_mode;
     g->present_mode = mode;
     // This makes a new swapchain, which must not happen while an image of the old one is being drawn to.
-    g->present_mode_waits = g->acquired != NULL;
+    g->present_mode_waits = g->frame_cmd != NULL;
     if (g->present_mode_waits || apply_present_mode(g)) return true;
     g->present_mode = old;
     return false;
@@ -989,26 +991,59 @@ static void keep_empty(SgGpu *g) {
     g->swapchain_broken = SDL_strncmp(why, "vk", 2) == 0 && !SDL_strstr(why, "SURFACE_LOST");
 }
 
+// Match the swapchain format used by screen pipelines. SDL defers destruction until all submitted users finish.
+// Leave cycling off: ordered copies and draws can reuse this one allocation even with several frames in flight.
+static bool begin_private_screen(SgGpu *g) {
+    if (SDL_GetWindowFlags(g->window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) return true;
+    int w, h;
+    if (!SDL_GetWindowSizeInPixels(g->window, &w, &h)) return gpu_fail("gpu.frame_failed");
+    if (w <= 0 || h <= 0) return true;
+    const uint32_t width = (uint32_t)w, height = (uint32_t)h;
+    if (!g->private_screen || width != g->screen.desc.width || height != g->screen.desc.height) {
+        SDL_GPUTexture *next = SDL_CreateGPUTexture(g->dev, &(SDL_GPUTextureCreateInfo){
+            .type = SDL_GPU_TEXTURETYPE_2D, .format = g->screen_format,
+            .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+            .width = width, .height = height, .layer_count_or_depth = 1, .num_levels = 1,
+        });
+        if (!next) return gpu_fail("gpu.no_screen");
+        SDL_ReleaseGPUTexture(g->dev, g->private_screen);
+        g->private_screen = next;
+        g->screen.desc.width = width;
+        g->screen.desc.height = height;
+    }
+    g->frame_cmd = SDL_AcquireGPUCommandBuffer(g->dev);
+    if (!g->frame_cmd) return gpu_fail("gpu.frame_failed");
+    g->screen.gpu = g->private_screen;
+    return true;
+}
+
 SgScreenSize sg_gpu_begin_screen(SgGpu *g) {
     bool failed = false;
-    if (g->window && !g->acquired) {
+    if (g->window && !g->frame_cmd) {
         g->screen.gpu = NULL;
         uint32_t w = 0, h = 0;
         // SDL asks for the next image even when it could not make a swapchain in place of an old one, and the driver crashes.
-        const bool there = !g->swapchain_broken || SDL_SetGPUSwapchainParameters(g->dev, g->window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, PRESENT_MODES[g->present_mode]);
-        g->acquired = there ? SDL_AcquireGPUCommandBuffer(g->dev) : NULL;
-        failed = !g->acquired || !SDL_WaitAndAcquireGPUSwapchainTexture(g->acquired, g->window, &g->screen.gpu, &w, &h);
+        if (g->swapchain_broken && !apply_present_mode(g)) {
+            gpu_fail("gpu.frame_failed");
+            return (SgScreenSize){ g->screen.desc.width, g->screen.desc.height, false, true };
+        }
+        if (g->driver == SG_DRIVER_VULKAN) {
+            failed = !begin_private_screen(g);
+            return (SgScreenSize){ g->screen.desc.width, g->screen.desc.height, g->screen.gpu != NULL, failed };
+        }
+        g->frame_cmd = SDL_AcquireGPUCommandBuffer(g->dev);
+        failed = !g->frame_cmd || !SDL_WaitAndAcquireGPUSwapchainTexture(g->frame_cmd, g->window, &g->screen.gpu, &w, &h);
         g->swapchain_broken = failed;
         if (failed) {
             gpu_fail("gpu.frame_failed");
-            if (g->acquired) SDL_CancelGPUCommandBuffer(g->acquired);
-            g->acquired = NULL;
+            if (g->frame_cmd) SDL_CancelGPUCommandBuffer(g->frame_cmd);
+            g->frame_cmd = NULL;
         } else if (g->screen.gpu) {
             g->screen.desc.width = w;
             g->screen.desc.height = h;
         } else { // minimised
-            SDL_SubmitGPUCommandBuffer(g->acquired);
-            g->acquired = NULL;
+            SDL_SubmitGPUCommandBuffer(g->frame_cmd);
+            g->frame_cmd = NULL;
             keep_empty(g);
         }
     }
@@ -1247,20 +1282,51 @@ static bool run_pass(SgGpu *g, SDL_GPUCommandBuffer *cmd, const SgFrame *f, size
     return ok;
 }
 
+// Only the acquiring command buffer may write the image, and once acquired it must be submitted.
+// The window can change size between graph construction and this last command.
+static bool finish_private_screen(SgGpu *g, SDL_GPUCommandBuffer *cmd, bool *empty) {
+    SDL_GPUTexture *image = NULL;
+    uint32_t w, h;
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, g->window, &image, &w, &h))
+        return gpu_fail("gpu.frame_failed");
+    const uint32_t width = g->screen.desc.width, height = g->screen.desc.height;
+    if (!image) {
+        *empty = true;
+    } else if (width == w && height == h && SDL_GetGPUSwapchainTextureFormat(g->dev, g->window) == g->screen_format) {
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_CopyGPUTextureToTexture(copy, &(SDL_GPUTextureLocation){ .texture = g->private_screen },
+            &(SDL_GPUTextureLocation){ .texture = image }, w, h, 1, false);
+        SDL_EndGPUCopyPass(copy);
+    } else {
+        // Recreating the surface can also switch between SDL's RGBA and BGRA formats.
+        SDL_BlitGPUTexture(cmd, &(SDL_GPUBlitInfo){
+            .source = { .texture = g->private_screen, .w = width, .h = height },
+            .destination = { .texture = image, .w = w, .h = h },
+            .load_op = SDL_GPU_LOADOP_DONT_CARE, .filter = SDL_GPU_FILTER_NEAREST,
+        });
+    }
+    return true;
+}
+
 bool sg_gpu_submit(SgGpu *g, const SgFrame *f) {
     g->stats = (SgGpuStats){ .frames = g->stats.frames + 1, .data_words = (uint32_t)f->data_count };
-    SDL_GPUCommandBuffer *cmd = g->acquired ? g->acquired : SDL_AcquireGPUCommandBuffer(g->dev);
+    SDL_GPUCommandBuffer *cmd = g->frame_cmd ? g->frame_cmd : SDL_AcquireGPUCommandBuffer(g->dev);
     if (!cmd) return gpu_fail("gpu.frame_failed");
     memset(g->pushed, 0, sizeof g->pushed);
     if (g->jobs || g->gone_count) tidy(g);
     bool ok = upload(g, cmd, f);
     for (size_t i = 0; i < f->pass_count; ++i) ok = run_pass(g, cmd, f, i) && ok;
+    bool empty = false;
+    const bool acquired = !g->frame_cmd || !g->private_screen || finish_private_screen(g, cmd, &empty);
+    // Even without an image, uploads and offscreen passes belong to this submission.
     const bool ran = SDL_SubmitGPUCommandBuffer(cmd);
     if (!ran) ok = gpu_fail("gpu.frame_failed");
-    if (g->acquired) {
+    if (!acquired) ok = false;
+    if (g->frame_cmd) {
         // The image was not shown and is never given back; once all are gone, the wait for one has no end.
-        g->swapchain_broken = !ran;
-        g->acquired = NULL;
+        g->swapchain_broken = !ran || !acquired;
+        if (ran && empty) keep_empty(g);
+        g->frame_cmd = NULL;
         g->screen.gpu = NULL;
         if (g->present_mode_waits) apply_present_mode(g);
     }
@@ -1269,7 +1335,7 @@ bool sg_gpu_submit(SgGpu *g, const SgFrame *f) {
 
 size_t sg_gpu_read(SgGpu *g, uint32_t id, uint8_t *out, size_t len) {
     const Texture *t = texture_of(g, id);
-    if (id == SG_SCREEN && g->window) return sg_fail("gpu.no_capture", "a window keeps no copy of its frames; draw to a texture instead");
+    if (id == SG_SCREEN && g->window) return sg_fail("gpu.no_capture", "a window is presentation-only; draw to a texture instead");
     if (!t || t->desc.samples != 1 || (id != SG_SCREEN && t->desc.format != SG_FMT_RGBA8 && t->desc.format != SG_FMT_RGBA8_SRGB))
         return sg_fail("gpu.no_capture", "only a live Rgba8 texture can be read");
     const size_t bytes = (size_t)t->desc.width * t->desc.height * 4;

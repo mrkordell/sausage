@@ -267,6 +267,12 @@ not_on.windows = "it replaces malloc with the linker's --wrap"
 not_on.macos = "it replaces malloc with the linker's --wrap"
 
 [[check]]
+id = "vulkan-private-screen"
+about = "Only completed Vulkan frames reach the display (ADR 0108)"
+manual = "Film a Vulkan window with alternating cyan and magenta stripes drawn underneath an opaque bar. With a fixed camera and the same workload, first reproduce the hidden stripes on a direct-rendering build. Verify the covered pixels in both completed frames. On the new build require no stripe detections over at least 300 camera frames and trace the final screen pass before acquisition followed by a single copy or blit. Record driver, compositor, resolution and counts."
+covers = ["packages/sdl3/csrc/gpu.c", "packages/sdl3/tests/lost_windows.c", "tools/build_deps.ts"]
+
+[[check]]
 id = "lost-windows"
 about = "A window whose driver fails, a lost device or surface and a minimised window: no crash, no hang, and a reason"
 run = "bun packages/sdl3/tests/lost_windows.ts"

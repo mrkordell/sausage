@@ -27,7 +27,8 @@ const [exe, faults] = [join(tmp, "lost_windows"), join(tmp, "faults.so")];
 const flags = [CC, "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror"];
 run([...flags, "-shared", "-fPIC", "tests/vulkan_faults.c", "-ldl", "-o", faults], { cwd: PACKAGE });
 const shim = ["sdl3_shim", "window", "pads", "haptics", "storage", "patty", "loader", "gpu"].map((name) => `csrc/${name}.c`);
-run([...flags, "-Wno-unused-parameter", "-Ivendor/include", "-Icsrc", "tests/lost_windows.c", ...shim, "-Lvendor/lib", "-lSDL3", "-lm", "-ldl", "-lpthread", "-o", exe], { cwd: PACKAGE });
+const observe = ["GetWindowSizeInPixels", "BlitGPUTexture", "BeginGPURenderPass", "WaitAndAcquireGPUSwapchainTexture", "CopyGPUTextureToTexture"].map((name) => "-Wl,--wrap=SDL_" + name);
+run([...flags, ...observe, "-Wno-unused-parameter", "-Ivendor/include", "-Icsrc", "tests/lost_windows.c", ...shim, "-Lvendor/lib", "-lSDL3", "-lm", "-ldl", "-lpthread", "-o", exe], { cwd: PACKAGE });
 
 /** The line it prints, or how it died. */
 function told(args: string[], env: Record<string, string>): string {
@@ -42,6 +43,7 @@ function told(args: string[], env: Record<string, string>): string {
 const ALL_WELL = "before 5 0 0 during";
 const EXPECTED: [fault: string, about: string, line: RegExp][] = [
   ["none", "nothing fails", new RegExp(`^${ALL_WELL} 10 0 0 after 10 0 0 -$`)],
+  ["resize", "a size change before acquisition blits the whole frame and then resumes copying", new RegExp(`^${ALL_WELL} 10 0 0 after 10 0 0 -$`)],
   ["minimised", "a window without a size is empty, and is drawn to again when it has one", new RegExp(`^${ALL_WELL} 0 10 0 after 10 0 0 -$`)],
   ["no_rebuild", "a swapchain that cannot be made anew fails the frames until it can", new RegExp(`^${ALL_WELL} 0 0 10 after 10 0 0 gpu.frame_failed$`)],
   ["surface", "a surface that is lost is made anew", new RegExp(`^${ALL_WELL} 0 10 0 after 10 0 0 -$`)],
