@@ -1,12 +1,14 @@
 /** The archives of a release, and what goes into them (ADR 0104). `bun tools/release.ts verify` tries a whole one. Run with `bun test ./tools/package.test.ts`. */
 import { afterAll, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { LIMITS, checked, isPortable, tarGz, zip } from "./lib/archive";
 import { TARGET, archiveName, describe, releaseWorkspace, sha256, ships, vendor } from "./lib/package";
 import { ROOT, WINDOWS } from "./lib/run";
+import { addToSite } from "./lib/site";
 import { isLater, tooNew } from "./lib/verify";
+import { isBefore } from "./lib/versions";
 
 const base = mkdtempSync(join(tmpdir(), "sausage-package-test-"));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -100,6 +102,31 @@ test("the description of a release names every archive, and none of another vers
   expect(readFileSync(join(out, "SHA256SUMS.txt"), "utf8").split("\n").length).toBe(3);
   put(`out/${archiveName("1.2.2", TARGET)}`, "old");
   expect(() => describe(root, out)).toThrow("no archive of 1.2.3");
+});
+
+test("the list of releases only grows, and an older release does not become the latest", () => {
+  const site = join(root, "site");
+  const add = (version: string) => {
+    rmSync(join(root, "out"), { recursive: true, force: true });
+    put("VERSION", `${version}\n`);
+    put(`out/${archiveName(version, TARGET)}`, version);
+    return addToSite(root, join(root, "out"), site);
+  };
+  put("workspace.blood", `Workspace {\n    toolchain: "0.0.24"\n}\n`);
+  put("tools/install/install.sh", "sh");
+  put("tools/install/install.ps1", "ps");
+  for (const c of [["git", "init", "-q"], ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]]) Bun.spawnSync(c, { cwd: root });
+  const stable = () => JSON.parse(readFileSync(join(site, "release/stable.json"), "utf8"));
+  expect(add("0.0.9")).toMatchObject({ version: "0.0.9", sequence: 1 });
+  expect(add("0.0.10")).toMatchObject({ version: "0.0.10", sequence: 2 });
+  put("site/release/stable.json", JSON.stringify({ ...stable(), sequence: 3, revoked_versions: ["0.0.8"] }));
+  add("0.0.7");
+  expect(stable()).toMatchObject({ version: "0.0.10", tag: "v0.0.10", sequence: 4, revoked_versions: ["0.0.8"] });
+  expect(JSON.parse(readFileSync(join(site, "release/versions/v0.0.7.json"), "utf8"))).toMatchObject({ version: "0.0.7", sequence: 4 });
+  expect(() => add("0.0.8")).toThrow("taken back");
+  expect(() => add("0.0.9")).toThrow("out already");
+  expect([stable().sequence, readFileSync(join(site, "install.sh"), "utf8"), existsSync(join(site, "release/versions/v0.0.8.json"))]).toEqual([4, "sh", false]);
+  expect([isBefore("0.0.9", "0.0.10"), isBefore("0.1.0", "0.0.9"), isBefore("1.0.0", "1.0.0")]).toEqual([true, false, false]);
 });
 
 test("what a later glibc brought is found, in programs and in libraries", () => {

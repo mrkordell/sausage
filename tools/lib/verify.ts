@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { mirror } from "./mirror";
 import { TARGET, archiveName, sha256 } from "./package";
-import { ROOT, program } from "./run";
+import { ROOT, WINDOWS, program } from "./run";
 
 type Said = { code: number | null; out: string; err: string };
 
@@ -93,11 +93,17 @@ function expect(right: boolean, message: string): void {
 
 /** Installs the archive with the command that is in it, from a site on this machine, as `sausage toolchain install` does from ours. */
 async function install(c: Clean, archive: string, version: string): Promise<void> {
+  if (WINDOWS) {
+    // Its curl trusts no certificate of ours.
+    const shell = join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0/powershell.exe");
+    await c.must([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(ROOT, "tools/install/install.ps1"), "-Archive", archive, "-Checksums", join(dirname(archive), "SHA256SUMS.txt"), "-NoPathUpdate"], c.base);
+    return;
+  }
   const first = join(c.base, "first");
   mkdirSync(first);
   await c.must(["tar", "-xf", archive, "-C", first], c.base);
   const [name, bytes] = [basename(archive), readFileSync(archive)];
-  const manifest = JSON.stringify({ ...JSON.parse(readFileSync(join(dirname(archive), `v${version}.json`), "utf8")) });
+  const manifest = readFileSync(join(dirname(archive), `v${version}.json`), "utf8");
   const files: Record<string, Uint8Array | string> = {
     "stable.json": manifest, [`versions/v${version}.json`]: manifest, [`v${version}/${name}`]: bytes,
     [`v${version}/SHA256SUMS.txt`]: readFileSync(join(dirname(archive), "SHA256SUMS.txt"), "utf8"),
@@ -123,8 +129,11 @@ async function same(c: Clean, version: string): Promise<void> {
   const synced = JSON.parse(await c.sausage("smoke", "--json", "sync"));
   expect(synced.engine_root === home, `the game has the engine of ${synced.engine_root}`);
   const [a, b] = ["games/smoke", "alone/smoke"].map((g) => tree(join(c.base, g)));
+  // A checkout that nothing was built in, as on the machine that only tries an archive.
+  const bare = !existsSync(join(ROOT, "packages/sdl3/vendor/lib"));
+  if (bare) console.log("SKIPPED whether the native libraries are those of this checkout, which has none");
   // What the two are about, and what only tests the engine.
-  const other = (f: string) => /^\.sausage\/(staged-engine\.json|sync\.lock)$|^\.sausage\/packages\/[^/]+\/tests\//.test(f);
+  const other = (f: string) => (bare && f.includes("/vendor/")) || /^\.sausage\/(staged-engine\.json|sync\.lock)$|^\.sausage\/packages\/[^/]+\/tests\//.test(f);
   // An archive of the container has libraries that another compiler made.
   const built = (f: string) => /^\.sausage\/packages\/[^/]+\/vendor\/lib\//.test(f);
   const differ = [...new Set([...a.keys(), ...b.keys()])].filter((f) => !other(f) && (!a.has(f) || !b.has(f) || (a.get(f) !== b.get(f) && f !== "sausage.toml" && !built(f)))).sort();

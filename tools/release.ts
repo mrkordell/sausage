@@ -7,6 +7,7 @@
  *     bun tools/release.ts package          the archive of this version for this system, in build/release or --out DIR
  *                                           --container builds it in Debian 11, as for a real release on Linux, and tries it there without playing
  *     bun tools/release.ts verify ARCHIVE   install it into an empty folder, and make, test, build and play games with it
+ *     bun tools/release.ts site FOLDER      add the archives in build/release, or --out DIR, to the files of sausage-engine.org in FOLDER
  *
  * VERSION is the source. Right after the tag vX.Y.Z, main gets the next version, so that no checkout passes for a release.
  * See docs/decisions/0104-releases-versioning-and-installation.md.
@@ -17,7 +18,9 @@ import { parseArgs } from "node:util";
 import { inContainer } from "./lib/container";
 import { packageRelease } from "./lib/package";
 import { ROOT, capture, fail } from "./lib/run";
+import { addToSite } from "./lib/site";
 import { verifyRelease } from "./lib/verify";
+import { PLAIN } from "./lib/versions";
 
 const VERSION = "VERSION";
 const CLI = "packages/cli/src/version.blood";
@@ -25,9 +28,9 @@ const WORKSPACE = "workspace.blood";
 const LOCK = "package.lock";
 const LICENSE = "packages/core/licenses/blood.txt";
 
-const DOCKERFILE = "tools/release/Dockerfile";
+/** Files with a version of Blood and its SHA-256. */
+const FETCHED = [["tools/release/Dockerfile", /^ARG BLOOD=(.*)$/m], [".github/workflows/release.yml", /^ {2}BLOOD: (.*)$/m]] as const;
 
-const PLAIN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const ENGINE_LINE = /^(pub const ENGINE_VERSION: str = ")([^"]*)(")/m;
 const BLOOD_LINE = /^(pub const BLOOD_TOOLCHAIN: str = ")([^"]*)(")/m;
 const TOOLCHAIN_LINE = /^(\s*toolchain: ")([^"]*)(")/m;
@@ -70,8 +73,10 @@ export function check(root: string): string[] {
     if (told !== blood) errors.push(`${LICENSE}: it is of Blood ${told ?? "(no version)"}, not ${blood}. Write it again (docs/ARCHITECTURE.md, 3.1)`);
   }
 
-  const image = read(DOCKERFILE).match(/^ARG BLOOD=(.*)$/m)?.[1];
-  if (blood && image !== undefined && image !== blood) errors.push(`${DOCKERFILE}: it has Blood ${image}, not ${blood}. Change the version and its SHA-256`);
+  for (const [path, line] of FETCHED) {
+    const found = read(path).match(line)?.[1];
+    if (blood && existsSync(join(root, path)) && found !== blood) errors.push(`${path}: it fetches Blood ${found ?? "(no version)"}, not ${blood}. Change the version and its SHA-256`);
+  }
 
   const tagged = capture(["git", "rev-parse", "--verify", "--quiet", `refs/tags/v${version}^{commit}`], root);
   if (tagged && tagged !== capture(["git", "rev-parse", "HEAD"], root)) errors.push(`${VERSION}: v${version} is released already, from ${tagged.slice(0, 12)}. Run \`bun tools/release.ts bump\` with the next version`);
@@ -99,8 +104,9 @@ export function bump(root: string, version: string): string[] {
 }
 
 const USAGE = `usage: bun tools/release.ts check | bump X.Y.Z
-       bun tools/release.ts package [--out DIR] [--dirty] [--container]
-       bun tools/release.ts verify ARCHIVE [--any-glibc] [--no-gpu] [--keep]`;
+       bun tools/release.ts package [--out DIR] [--dirty] [--container | --verify [--any-glibc] [--no-gpu]]
+       bun tools/release.ts verify ARCHIVE [--any-glibc] [--no-gpu] [--keep]
+       bun tools/release.ts site SITE_FOLDER [--out DIR]`;
 
 function versions(): void {
   const errors = check(ROOT);
@@ -119,6 +125,14 @@ function wordsOf(args: string[], allowed: Record<string, { type: "string" | "boo
   return fail(USAGE, 2);
 }
 
+const TRY = { "any-glibc": { type: "boolean" }, "no-gpu": { type: "boolean" }, keep: { type: "boolean" } } as const;
+
+async function tryOut(archive: string, values: Record<string, string | boolean | undefined>): Promise<void> {
+  const failed = await verifyRelease(archive, { anyGlibc: values["any-glibc"] === true, keep: values.keep === true, gpu: values["no-gpu"] !== true });
+  if (failed.length) fail(`${failed.length} of the checks failed`);
+  console.log("the archive is good");
+}
+
 async function main(verb: string | undefined, args: string[]): Promise<void> {
   switch (verb) {
     case "check":
@@ -131,18 +145,23 @@ async function main(verb: string | undefined, args: string[]): Promise<void> {
       return main("check", []);
     }
     case "package": {
-      const { values } = wordsOf(args, { out: { type: "string" }, dirty: { type: "boolean" }, container: { type: "boolean" } }, 0);
+      const { values } = wordsOf(args, { out: { type: "string" }, dirty: { type: "boolean" }, container: { type: "boolean" }, verify: { type: "boolean" }, ...TRY }, 0);
       versions();
       const out = resolve(String(values.out ?? join(ROOT, "build/release")));
       if (values.container) return inContainer(ROOT, out);
       const made = packageRelease(ROOT, out, values.dirty === true);
-      return console.log(`${made.path}\n${made.files} files, ${(made.size / 1e6).toFixed(1)} MB, sha256 ${made.sha256}`);
+      console.log(`${made.path}\n${made.files} files, ${(made.size / 1e6).toFixed(1)} MB, sha256 ${made.sha256}`);
+      return values.verify ? tryOut(made.path, values) : undefined;
     }
     case "verify": {
-      const { values, given } = wordsOf(args, { "any-glibc": { type: "boolean" }, "no-gpu": { type: "boolean" }, keep: { type: "boolean" } }, 1);
-      const failed = await verifyRelease(resolve(given[0]), { anyGlibc: values["any-glibc"] === true, keep: values.keep === true, gpu: values["no-gpu"] !== true });
-      if (failed.length) fail(`${failed.length} of the checks failed`);
-      return console.log("the archive is good");
+      const { values, given } = wordsOf(args, TRY, 1);
+      return tryOut(resolve(given[0]), values);
+    }
+    case "site": {
+      const { values, given } = wordsOf(args, { out: { type: "string" } }, 1);
+      versions();
+      const now = addToSite(ROOT, resolve(String(values.out ?? join(ROOT, "build/release"))), resolve(given[0]));
+      return console.log(`the latest release is ${now.version}, and the list has number ${now.sequence}`);
     }
     default:
       fail(USAGE, 2);
