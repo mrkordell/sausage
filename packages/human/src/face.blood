@@ -35,6 +35,10 @@ priv fn eye_marks(mut b: geo.MeshBuilder, style: Eyes, mood: Mood, side: i32) fa
             if style == .Bright { oval(mut b, pupil.add(mm(11, -12, 12)), 6, 6, 3, slope, GLINT)? }
         }
     }
+}
+
+priv fn brow(mut b: geo.MeshBuilder, style: Eyes, mood: Mood, side: i32) fails { core.Diagnostic } {
+    let wide = mood == .Shocked || mood == .Panic
     let tilt = match mood { .Focused => 16i32, .Panic => -14, .Silly => side * 10, _ => 0 }
     let y = if wide { 239i32 } else if mood == .Focused { 209 } else { 229 }
     ink(mut b, [mm(side * 68, y - tilt, 214), mm(side * 101, y + 5, 209), mm(side * 135, y + tilt, 199)],
@@ -70,18 +74,23 @@ pub fn Landmarks.expression(p: Landmarks, mood: Mood, blink: bool = false) -> ge
     let b = geo.MeshBuilder.new()
     for side in [-1i32, 1i32] {
         eye_marks(mut b, face.eyes, if blink { .Blink } else { mood }, side)?
+        brow(mut b, face.eyes, if blink { .Blink } else { mood }, side)?
         if face.blush { oval(mut b, mm(side * 162, 110, 194), 32, 14, 5, 0.49f32 * side.to_f32(), BLUSH)? }
     }
-    if face.nose == .Button {
-        sculpt(mut b, core.V3 {}, UP, 5u8, 16u32, 0.96f32, [
-            (102, 17, 14, 225, SKIN), (111, 32, 26, 229, SKIN), (127, 37, 32, 230, SKIN),
-            (145, 30, 22, 225, SKIN), (153, 15, 13, 221, SKIN),
-        ])?
-    } else if face.nose == .Round {
-        oval(mut b, mm(0, 133, 226), 42, 36, 42, 0.0f32, SKIN)?
-    }
+    nose_mesh(mut b, face.nose)?
     mouth(mut b, mood)?
     b.regroup(.Bare)
     b.transform(core.Mat4.from_transform(core.Transform { pos: p.chin, scale: head_size(p.spec) }))?
     b
+}
+
+priv fn nose_mesh(mut b: geo.MeshBuilder, nose: Nose) fails { core.Diagnostic } {
+    if nose == .Button {
+        sculpt(mut b, core.V3 {}, UP, 5u8, 16u32, 0.96f32, [
+            (102, 17, 14, 225, SKIN), (111, 32, 26, 229, SKIN), (127, 37, 32, 230, SKIN),
+            (145, 30, 22, 225, SKIN), (153, 15, 13, 221, SKIN),
+        ])?
+    } else if nose == .Round {
+        oval(mut b, mm(0, 133, 226), 42, 36, 42, 0.0f32, SKIN)?
+    }
 }

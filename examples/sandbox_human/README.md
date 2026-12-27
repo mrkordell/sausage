@@ -516,3 +516,19 @@ Each command that runs the lab writes `build/collection.png`. The sheet shows th
 5. **Animate.** The merged body works with the usual rig. If you swap hands or expressions by rebuilding `landmarks.grip_body(false)`, it remembers the reserved parts. Keep your own fitted layers and merge or draw them again. Remap any separately drawn palette parts with `plain_uv` if they share the printed material. Check both sides in motion and inspect the final merged mesh with `human.inspect`.
 
 These are code-first recipes. A game can keep its own catalog next to its character files. Adding a game ID to the built-in TOML wearable list will produce an unknown-item diagnostic.
+
+### Build a face on your own rig
+
+Use [HeadPart](../../packages/human/src/head_parts.blood) for a single skull, ear, hair style, eye, brow, cheek, nose or mouth. The same builders drive the full figure. With no mount, the chin is at the origin and +X is the character’s left. `part.anchor(spec)` gives the scaled pivot in metres. A mount moves that pivot to the given position and applies its rotation and scale there. Disabled parts yield empty meshes.
+
+```blood
+let spec = human.Spec { face: human.Face { mood: .Blink } }
+let eye = human.HeadPart.Eye(.Left)
+let mount = core.Transform.from_pos(core.V3.new(0.104f32, 0.19f32, 0.23f32))
+let lid = eye.build(spec, 2u8, .Some(mount))?
+let smile = human.FaceStroke { lift: 0.008f32, tilt: 0.004f32 }
+let mouth = smile.build(core.Transform.from_pos(core.V3.new(0.0f32, 0.08f32, 0.22f32)), 2u8)?
+lid.merge(mouth)
+```
+
+Parts keep the human palette UVs. Use `set_color` or `write_color` for vertex paint. Apply the head’s bind transform to the merged mesh before encoding it with the joint count of the target rig. Cache expressions when the character loads. A blink can replace only the eyes and leave the mouth alone.

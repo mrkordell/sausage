@@ -2,6 +2,15 @@ namespace human
 
 /// Soft jaw, wide cheeks, flatter brow and a crown tucked into a folded cap.
 priv fn head(mut b: geo.MeshBuilder, chin: core.V3, spec: Spec, covered: bool = false) fails { core.Diagnostic } {
+    skull_mesh(mut b, chin, spec)?
+    for side in [-1i32, 1i32] {
+        if spec.crown != .Bob || spec.ears != .Round { ear_mesh(mut b, chin, spec, side)? }
+        side_lock(mut b, chin, spec, side)?
+    }
+    crown_mesh(mut b, chin, spec, covered)?
+}
+
+priv fn skull_mesh(mut b: geo.MeshBuilder, chin: core.V3, spec: Spec) fails { core.Diagnostic } {
     let jaw = if spec.head == .Square { 222i32 } else if spec.head == .Oval { 184i32 } else { 212i32 }
     let cheek = if spec.head == .Square { 256i32 } else { 248i32 }
     sculpt(mut b, chin, UP, 5u8, 36u32, 0.82f32, [
@@ -10,23 +19,30 @@ priv fn head(mut b: geo.MeshBuilder, chin: core.V3, spec: Spec, covered: bool = 
         (214, 272, 228, -10, SKIN), (267, 267, 228, -13, SKIN), (326, 253, 222, -17, SKIN),
         (381, 222, 198, -21, SKIN), (430, 144, 137, -23, SKIN), (448, 57, 63, -24, SKIN),
     ])?
-    for side in [-1i32, 1i32] {
-        if spec.ears == .Round && spec.crown != .Bob {
-            sculpt(mut b, chin.add(mm(side * 268, 147, -18)), UP, 5u8, 16u32, 0.94f32, [
-                (-62, 15, 13, 0, SKIN), (-47, 38, 27, 0, SKIN), (-16, 52, 37, 0, SKIN),
-                (16, 55, 38, 0, SKIN), (46, 43, 29, 0, SKIN), (61, 19, 13, 0, SKIN),
-            ])?
-        } else if spec.ears == .Pointed {
-            sculpt(mut b, chin.add(mm(side * 248, 144, -20)), mm(side * 97, 75, -17), 5u8, 18u32, 0.97f32, [
-                (-26, 37, 21, 0, SKIN), (13, 65, 38, 0, SKIN), (49, 53, 32, 0, SKIN),
-                (93, 34, 24, 0, SKIN), (134, 16, 13, 0, SKIN), (147, 6, 6, 0, SKIN),
-            ])?
-        }
-        if spec.crown == .Bare { continue }
-        sculpt(mut b, chin.add(mm(side * 248, 238, 48)), UP, 5u8, 16u32, 0.85f32, [
-            (-64, 17, 28, -12, HAIR), (-43, 30, 44, -9, HAIR), (9, 37, 66, 0, HAIR), (88, 27, 53, -5, HAIR),
+}
+
+priv fn ear_mesh(mut b: geo.MeshBuilder, chin: core.V3, spec: Spec, side: i32) fails { core.Diagnostic } {
+    if spec.ears == .Round {
+        sculpt(mut b, chin.add(mm(side * 268, 147, -18)), UP, 5u8, 16u32, 0.94f32, [
+            (-62, 15, 13, 0, SKIN), (-47, 38, 27, 0, SKIN), (-16, 52, 37, 0, SKIN),
+            (16, 55, 38, 0, SKIN), (46, 43, 29, 0, SKIN), (61, 19, 13, 0, SKIN),
+        ])?
+    } else if spec.ears == .Pointed {
+        sculpt(mut b, chin.add(mm(side * 248, 144, -20)), mm(side * 97, 75, -17), 5u8, 18u32, 0.97f32, [
+            (-26, 37, 21, 0, SKIN), (13, 65, 38, 0, SKIN), (49, 53, 32, 0, SKIN),
+            (93, 34, 24, 0, SKIN), (134, 16, 13, 0, SKIN), (147, 6, 6, 0, SKIN),
         ])?
     }
+}
+
+priv fn side_lock(mut b: geo.MeshBuilder, chin: core.V3, spec: Spec, side: i32) fails { core.Diagnostic } {
+    if spec.crown == .Bare { return }
+    sculpt(mut b, chin.add(mm(side * 248, 238, 48)), UP, 5u8, 16u32, 0.85f32, [
+        (-64, 17, 28, -12, HAIR), (-43, 30, 44, -9, HAIR), (9, 37, 66, 0, HAIR), (88, 27, 53, -5, HAIR),
+    ])?
+}
+
+priv fn crown_mesh(mut b: geo.MeshBuilder, chin: core.V3, spec: Spec, covered: bool) fails { core.Diagnostic } {
     if spec.crown == .Bare { return }
     // A tied style gathers hair down to the nape under the top knot.
     if spec.crown is .Bun | .Ponytail | .Braids {
