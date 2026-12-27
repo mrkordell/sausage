@@ -14,6 +14,11 @@ pub struct Layer {
 pub fn Layer.clear(mut l: Layer) { l.quads.clear(); l.glyphs.clear() }
 pub fn Layer.fill(mut l: Layer, r: core.Rect, c: ui.Color) { l.quads.push(quad(r.x, r.y, r.w, r.h, c)) }
 
+priv fn quad(x: f32, y: f32, w: f32, h: f32, c: ui.Color) -> platform.UiQuad { platform.UiQuad { x, y, w, h, r: c.r, g: c.g, b: c.b, a: c.a } }
+priv fn inside(r: core.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+/// How many letters fit.
+priv fn letters(px: f32, cell: f32) -> u64 { std.num.max(0.0f32, px / cell).to_u64() }
+
 /// A pen, and the measures that everything in a panel follows from.
 pub struct Ink {
     pub font: Option<ui.Mono> = .None

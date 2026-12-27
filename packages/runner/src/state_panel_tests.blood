@@ -316,12 +316,8 @@ test "the state panel beside the timeline and the numbers of a frame" {
                     s.watch("actors[17].mood")
                     if name == "find" { s.set_find("[1 pos.x"); s.typing = true } else { for path in ["hero", "hero.pos", "actors", "actors[1]"] { s.folds.turn(path) } }
                     let bottom = 720.0f32
-                    if name != "live" {
-                        let strip = Strip { shown: true }
-                        strip.draw(some_play(), DvrView { newest: 300u64, at: 200u64, paused: true }, "", 1280.0f32, 720.0f32, ink, mut kept.layers[0])
-                        bottom = strip.top(720.0f32)
-                    }
-                    s.draw(1280.0f32, bottom, ink, mut kept.layers[2])
+                    if name != "live" { bottom -= 141.0f32 }
+                    s.draw(1280.0f32, bottom, ink, mut kept.layers[0])
                     let ctx = std.hot.box_new(move kept)
                     defer std.hot.box_drop<Kept>(ctx)
                     assert present(ctx) && present(ctx)
@@ -336,3 +332,7 @@ test "the state panel beside the timeline and the numbers of a frame" {
         }
     }
 }
+
+/// The box of a glyph has room around its letter for the distances.
+priv fn is_in(l: Layer, w: f32, h: f32) -> bool { quads_in(l.quads, w, h) && l.glyphs.all({ g => g.x >= -8.0f32 && g.y >= -8.0f32 && g.x + g.w <= w + 8.0f32 && g.y + g.h <= h + 8.0f32 }) }
+priv fn quads_in(quads: [platform.UiQuad], w: f32, h: f32) -> bool { quads.all({ q => q.x >= -1.0f32 && q.y >= -1.0f32 && q.x + q.w <= w + 1.0f32 && q.y + q.h <= h + 1.0f32 && std.f32.is_finite(q.x + q.y + q.w + q.h) }) }

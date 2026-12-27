@@ -209,7 +209,7 @@ pub struct Dev {
     pub runner: u64 = 0u64
 }
 
-/// `sausage dev [--jsonl] [--headless] [--fixed-window] [--timeline] [--edit] [--perf CHANNELS] [--dvr SECONDS] [--text SIZE] [--mods DIR] [--simulate-missing PACKS]` (`--stop`: stop.blood): runs the game and reloads it on every edit. Returns the exit code.
+/// `sausage dev [--jsonl] [--headless] [--fixed-window] [--timeline] [--edit] [--perf CHANNELS] [--dvr SECONDS] [--text SIZE] [--deck SIZE] [--mods DIR] [--simulate-missing PACKS]` (`--stop`: stop.blood): runs the game and reloads it on every edit. Returns the exit code.
 pub fn run_dev(p: Project, engine: str, setup: cook.Setup, args: [str], json_out: bool) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     let d = Dev { dir: p.dir.clone(), engine: engine.clone(), args: DevArgs { json: json_out }, art: Art { setup: setup.clone() } }
     let code = try {
@@ -465,7 +465,7 @@ priv fn Dev.on_event(mut d: Dev, line: str) needs { std.sys.Fs, std.sys.Stdio, s
 /// A runner's event for people.
 priv fn tell(e: RunnerEvent, editor: bool, ms: u64) -> str {
     match e.event {
-        "started" => "playing; save an edit to reload, ${if editor { "F4 opens the game's editor, " } else { "" }}F5 records, repeats and stops, F8 goes back in time, F9 shows what it costs, F10 its state; close the window to end",
+        "started" => "playing; save an edit to reload, ${if editor { "F4 opens the game's editor, " } else { "" }}F5 records, repeats and stops, F8 holds it and goes back in time, F9 opens the tape of the last seconds, F10 shows its state; close the window to end",
         "reloaded" => {
             let out = if e.report.ok { "reloaded in ${ms} ms at tick ${e.report.tick}" } else { "reload refused; the game goes on without the edit" }
             for x in e.report.added { out.push("\n  added ${x}") }

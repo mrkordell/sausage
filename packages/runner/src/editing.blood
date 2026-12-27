@@ -15,7 +15,7 @@ priv const UNDO_LAST: [str; 5] = ["edit", "undo", "--tx", "last", "--json"]
 /// The runner's keys by where they are, and what each does.
 priv const TAKEN: [(u16, str, str); 8] = [
     (58u16, "F1", "collapses the deck"),
-    (61u16, "F4", "opens the game's editor"), (62u16, "F5", "records and repeats"), (63u16, "F6", "answers `sausage ask`"), (64u16, "F7", "answers `sausage ask`"), (65u16, "F8", "shows the timeline"), (66u16, "F9", "shows what the game costs"),
+    (61u16, "F4", "opens the game's editor"), (62u16, "F5", "records and repeats"), (63u16, "F6", "answers `sausage ask`"), (64u16, "F7", "answers `sausage ask`"), (65u16, "F8", "holds the game"), (66u16, "F9", "opens the tape"),
     (67u16, "F10", "shows the state"),
 ]
 
@@ -125,7 +125,7 @@ pub fn Play.switch_editing(mut p: Play, on: bool) needs { Raw, host.Raw, host.Ou
     p.editing.doc_rev = ""
     p.editing.panel = p.panel.shown
     p.panel.shown = false
-    p.strip.shown = false
+    p.scrub.replays = false
     if !p.scrub.on { p.editing.gain = p.hush_editing() }
 }
 /// The game goes on, or stands still in its past as before. What was pressed in the viewport is not for it: see `Play.frame`.
@@ -134,7 +134,6 @@ priv fn Play.close_editing(mut p: Play) needs { Raw, audio.Raw, sdl3.Raw, std.sy
     p.free_cursor()
     if p.editing.typing { sdl3.Raw.text_input(window_of(p), 0u32, []); p.editing.typing = false }
     p.unhush_editing()
-    p.strip.shown = p.strip.pinned || p.scrub.on
     p.panel.shown = p.editing.panel
     p.editing.hand = .None
     p.editing.typed = []
@@ -181,9 +180,9 @@ priv fn held_back(cmd: str) -> core.Diagnostic {
 }
 /// The function keys that are left. Those of recordings, the timeline and the state panel do nothing while the editor is open.
 pub fn Play.hold_keys(mut p: Play, pressed: u32) -> u32 {
-    if !p.editing.on || pressed & (F5 | F6 | F7 | F8 | F10) == 0u32 { return pressed }
-    p.notice(["F5 to F8 and F10 are for a game that plays. F4 leaves the editor."])
-    pressed & F9
+    if !p.editing.on || pressed & (F5 | F6 | F7 | F8 | F9 | F10) == 0u32 { return pressed }
+    p.notice(["F5 to F10 are for a game that plays. F4 leaves the editor."])
+    0u32
 }
 
 /// A game may press a button with a key that the runner takes. Then the key does both, which nobody would guess. It is told once.

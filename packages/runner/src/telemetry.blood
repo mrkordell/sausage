@@ -127,6 +127,24 @@ pub fn PerfRing.line(r: PerfRing, tick: u64, channels: observe.Channels) -> Opti
     .Some(out)
 }
 
+/// The spans of a tick, those around others first.
+pub fn PerfRing.spans(r: PerfRing, tick: u64) -> Vec<platform.SpanSample> {
+    let i = r.place(tick) ?? return []
+    let n = r.slots[i].spans.to_u64()
+    [r.slots[i].span[n - 1u64 - j] for j in 0..n]
+}
+/// What a span usually took, of the ticks up to that one in which it ran: the middle one of a hundred of the last ten seconds.
+pub fn PerfRing.usual(r: PerfRing, tick: u64, channel: u16, span: u16) -> u32 {
+    let some: Vec<u32> = []
+    for i in 0u64..100u64 {
+        if i * 6u64 > tick { break }
+        let us = r.us(tick - i * 6u64, channel, span)
+        if us > 0u32 { some.push(us) }
+    }
+    some.sort()
+    if some.is_empty() { 0u32 } else { some[some.len() / 2u64] }
+}
+
 /// Forgets what came after `tick`.
 pub fn PerfRing.cut(mut r: PerfRing, tick: u64) { for s in mut r.slots { if s.tick > tick { s.tick = 0u64 } } }
 
@@ -375,6 +393,11 @@ priv fn note_counters(ctx: u64, tick: u64, channel_id: u16, values: [(u16, f32)]
     std.hot.with_box_mut<Kept, ()>(ctx) { mut k => if !k.replaying { for (metric_id, value) in values { k.told.counter(tick, platform.CounterSample { channel_id, metric_id, value }) } } }
 }
 priv fn is_recording(ctx: u64, channel: u16) -> bool { std.hot.with_box<Kept, bool>(ctx) { k => k.told.at != 0u64 && !k.replaying && k.told.channels.is_on(channel) } }
+
+/// What of the measurements is shown: nothing, the tape, or the tape with `This frame`. The words are those of the panel that
+/// was there before the deck, and `sausage perf hud` still takes them.
+@derive(Copy, Eq, std.Json)
+pub enum HudMode { Off, Compact, Expanded }
 
 /// For state.json. `dropped` did not fit into one tick, and `lost_events` were pushed out by newer ones.
 @derive(std.Json)

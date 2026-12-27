@@ -37,10 +37,6 @@ priv fn busy_play() -> Told {
     }
     t
 }
-/// The box of a glyph has room around its letter for the distances.
-priv fn is_in(l: Layer, w: f32, h: f32) -> bool { quads_in(l.quads, w, h) && l.glyphs.all({ g => g.x >= -8.0f32 && g.y >= -8.0f32 && g.x + g.w <= w + 8.0f32 && g.y + g.h <= h + 8.0f32 }) }
-priv fn quads_in(quads: [platform.UiQuad], w: f32, h: f32) -> bool { quads.all({ q => q.x >= -1.0f32 && q.y >= -1.0f32 && q.x + q.w <= w + 1.0f32 && q.y + q.h <= h + 1.0f32 && std.f32.is_finite(q.x + q.y + q.w + q.h) }) }
-
 test "a place in the measurements belongs to one tick" {
     let r = PerfRing.new(10u64)
     r.start(5u64)
@@ -89,103 +85,90 @@ test "64 different counters and spans fit into a tick, and one more is counted a
     assert t.dropped == 4u64
 }
 
-priv fn said(line: Vec<(str, ui.Color)>) -> str { std.text.join([x.0.clone() for x in line], " ") }
-
-test "the compact line has the numbers, and a dash for what does not record" {
+test "this frame has what the tick was made of, what is usual, the gauges and the log up to there" {
     let t = some_play()
-    assert said(compact_line(t, 300u64)) == " 60 fps  9.1 ms  sim  2.4  phys  1.8  rnd  4.2    0 allocs  9 ch"
-    t.channels.set(2u16, false)
-    assert said(compact_line(t, 200u64)) == " 60 fps 42.0 ms  sim 32.0  phys    -  rnd  4.2    3 allocs  8 ch"
-    assert compact_line(t, 300u64)[0].1 == bright() && compact_line(t, 200u64)[0].1 == alarm() && compact_line(t, 200u64)[10].1 == ui.Color.gold()
+    let f = this_frame(t, 200u64, .Info, .Normal)
+    assert f.us == 36_200u32 && f.allocations == 3u64 && f.level == "Log: info and up" && f.more == 0u64
+    // All that the panel of before had: each part with its time, and the one that took too long.
+    for (name, us, usual) in [("frame.frame_total", 42_000u32, 9100u32), ("sim.game_tick", 32_000u32, 2400u32), ("physics.jolt_step", 30_000u32, 1800u32), ("render.game_draw", 4200u32, 4200u32)] { let s = [(s.us, s.usual) for s in f.spans if s.name == name]; assert s == [(us, usual)].to_vec() }
+    assert [(l.tick.clone(), l.level.clone(), l.said.clone(), l.warns) for l in f.logs] == [("200", "warn", "500 bodies", true)].to_vec()
+    assert f.gauges.any({ g => g.channel == "frame" && g.name == "fps" && g.value == "60" && !g.warns }) && f.gauges.any({ g => g.channel == "allocs" && g.value == "3" && g.warns })
+    // Nothing of what comes later, nor of what is below the level.
+    assert this_frame(t, 199u64, .Info, .Normal).logs.is_empty() && this_frame(t, 300u64, .Error, .Normal).logs.is_empty() && this_frame(t, 300u64, .Info, .Normal).allocations == 0u64
+    assert [s.id for s in f.switches] == t.channels.known() && f.switches.all({ s => s.on })
+    // More than fit: the longest, and those around them come first.
+    let many = with_metrics(64u64)
+    many.span(5u64, platform.SpanSample { channel_id: 1u16, duration_us: 900u32 }, false)
+    let g = this_frame(many, 5u64, .Info, .Compact)
+    assert g.spans.len() == 7u64 && g.more == 57u64 && g.gauges.len() == 64u64 && g.letters == "Panels: compact"
+    assert this_frame(Told.none(), 5u64, .Info, .Normal).spans.is_empty()
+    let l = platform.LogLevel.Info
+    for want in [platform.LogLevel.Warn, .Error, .Debug, .Info] { l = next_level(l); assert l == want }
 }
 
-test "the perf HUD stays in the window, and its buttons are where they are drawn" {
-provide { std.sys.SystemFs } {
-    let t = some_play()
-    let h = PerfHud.new()
-    let all = pens()?
-    for ink in mut all { for (w, height) in [(1280.0f32, 720.0f32), (640.0f32, 480.0f32)] {
-        ink.fit(w, 1.0f32, .Normal)
-        let out = Layer {}
-        h.mode = .Compact
-        h.draw(t, 300u64, w, height, ink, .Normal, mut out)
-        let few = out.quads.len() + out.glyphs.len()
-        assert few > 20 && is_in(out, w, height) && !h.has(20.0f32, 20.0f32)
-        out.clear()
-        h.mode = .Expanded
-        h.draw(t, 300u64, w, height, ink, .Normal, mut out)
-        assert is_in(out, w, height) && out.quads.len() + out.glyphs.len() > few * 2 && h.has(20.0f32, 20.0f32) && !h.has(w - 2.0f32, height - 2.0f32)
-        // Every channel has a button that says so.
-        let panel = ui.hash_key(ui.hash_key(1u64, "perf"), "panel")
-        for c in t.channels.known() {
-            let .Some((x, y, bw, bh)) = h.view.find_rect(ui.hash_key(ui.hash_key(panel, "channels"), "channel ${c}")) else { assert false; return }
-            assert h.click(ui.SeatNav { active: true, mouse_x: x + bw / 2.0f32, mouse_y: y + bh / 2.0f32, mouse_clicked: true }) == [c.to_u32()]
+/// A runner that tells of `t`, and does not draw.
+priv fn watching(ctx: u64) -> Play needs { Raw, host.Raw } {
+    let p = Play { game: host.Session.empty(table(ctx), "of the tests"), ctx, state_file: "", headless: true }
+    p.deck.bar.size = .Open
+    p.dvr.head = 300u64
+    p
+}
+priv fn fill(mut p: Play, t: Told, w: f32 = 1280.0f32) { p.fill_tape(t, p.deck_facts(), w, 720.0f32, 1.0f32) }
+
+test "the tape has all events of 30 seconds with 32 in each tick, and says how many of 96 are gone" {
+    provide { std.sys.Host, Raw, sdl3.Raw, host.Raw, std.Unsafe } {
+        let window = sdl3.Session.open_without_gpu("test", 64u32, 64u32)?
+        defer window.close()
+        let ctx = std.hot.box_new(Kept { handles: Handles { window: window.handle } })
+        defer std.hot.box_drop<Kept>(ctx)
+        let p = watching(ctx)
+        p.dvr.head = 1800u64
+        for _ in 0..3 { p.deck.bar.tape.zoom_by(true) }
+        for (each, lost) in [(32u64, 0u64), (96u64, 1800u64 * 64u64)] {
+            let t = Told.new(1u64, observe.Channels {}, 1800u64)
+            for tick in 1u64..=1800u64 { t.perf.start(tick); for _ in 0..each { t.note(tick, "event:ai@1=x") } }
+            p.deck.filled = Filled {}
+            fill(mut p, t)
+            assert p.deck.bar.has_tape && p.deck.bar.tape.from == 1u64 && p.deck.bar.tape.lost == lost
+            for tick in 1u64..=1800u64 { assert p.deck.bar.tape.cost(tick).events.to_u64() == each }
+            if lost > 0u64 { assert p.deck.bar.tape.lost_to >= 1199u64 && p.deck.bar.tape.lost_to <= 1201u64 }
         }
-        assert h.click(ui.SeatNav { active: true, mouse_x: w - 2.0f32, mouse_y: height - 2.0f32, mouse_clicked: true }).is_empty()
-        for (key, button) in [("level", LEVEL_BUTTON), ("size", SIZE_BUTTON)] {
-            if button == SIZE_BUTTON && ink.font is .None { continue }
-            let .Some((x, y, _, _)) = h.view.find_rect(ui.hash_key(ui.hash_key(panel, "settings"), key)) else { assert false; return }
-            assert h.click(ui.SeatNav { active: true, mouse_x: x + 2.0f32, mouse_y: y + 2.0f32, mouse_clicked: true }) == [button]
-        }
-    } }
-    assert last_logs(t, 300u64, .Info) == [Logged { tick: 200u64, level: .Warn, said: "500 bodies" }] && last_logs(t, 199u64, .Info).is_empty() && last_logs(t, 300u64, .Error).is_empty()
-    assert longest_spans(t, 200u64)[0].name == "frame.frame_total"
-}
+    }
 }
 
-test "the strip has the ticks in order, and says what is under the pointer" {
-provide { std.sys.SystemFs } {
-    let t = some_play()
-    let s = Strip { shown: true }
-    let d = DvrView { oldest: 0u64, newest: 300u64, at: 300u64 }
-    let out = Layer {}
-    let all = pens()?
-    for ink in mut all { for (w, h) in [(1280.0f32, 720.0f32), (640.0f32, 200.0f32)] {
-        out.clear()
-        ink.fit(w, 1.0f32, .Normal)
-        s.draw(t, d, "", w, h, ink, mut out)
-        assert out.quads.len() + out.glyphs.len() > 60 && is_in(out, w, h) && s.has(w / 2.0f32, h - 3.0f32) && !s.has(w / 2.0f32, 3.0f32)
-        let before = 0u64
-        for x in 0u64..w.to_u64() { let at = s.tick_at(x.to_f32()) ?? 0u64; assert at >= before && at >= 1u64 && at <= 300u64; before = at }
-        assert before == 300u64
-        for tick in [1u64, 150u64, 299u64] { assert s.tick_at(s.x(tick) + 0.1f32) == .Some(tick) }
-    } }
-    let ink = Ink {}
-    ink.fit(1280.0f32, 1.0f32, .Normal)
-    assert s.tell(t, 200u64) == "200  hero: active 11/30  cue:explosion  42.0 ms" && s.tell(t, 75u64) == "75  hero: active 6/30  9.1 ms"
-    // Zoomed in, a tick that is out of sight comes into it.
-    for _ in 0..9 { s.zoom_by(false) }
-    s.draw(t, DvrView { paused: true, at: 20u64, in_tick: .Some(10u64), ..d }, "saved here", 1280.0f32, 720.0f32, ink, mut out)
-    assert s.from <= 20u64 && s.to >= 20u64 && s.to - s.from + 1u64 == 75u64
-    assert Strip {}.tick_at(5.0f32) is .None
-    // The first frame of a game has nothing to show, and that is fine.
-    let empty = Strip { shown: true }
-    out.clear()
-    empty.draw(Told.none(), DvrView {}, "", 1280.0f32, 720.0f32, ink, mut out)
-    assert is_in(out, 1280.0f32, 720.0f32)
-}
-}
-
-test "events are a track of the strip, and take no room from the marks" {
-provide { std.sys.SystemFs } {
-    let (t, plain) = (busy_play(), some_play())
-    assert t.timeline.len() == plain.timeline.len() && t.events.len() == 241u64 * 22u64 + 14u64 && t.perf.events(200u64) == 36u32 && t.perf.events(59u64) == 0u32
-    let s = Strip { shown: true }
-    let out = Layer {}
-    let all = pens()?
-    for ink in mut all { for (w, h) in [(1280.0f32, 720.0f32), (640.0f32, 480.0f32), (640.0f32, 200.0f32), (320.0f32, 240.0f32)] { for paused in [false, true] {
-        out.clear()
-        ink.fit(w, 1.0f32, .Normal)
-        s.draw(t, DvrView { newest: 300u64, at: 200u64, paused }, "", w, h, ink, mut out)
-        assert quads_in(out.quads, w, h)
-    } } }
-    // The marks are as they were, and the tick says how many events it had.
-    assert s.lanes.lanes == observe.lanes(plain.records(0u64, 300u64), 1u64, 300u64).lanes
-    assert s.tell(t, 100u64) == "100  hero: active 31/30  22 events: ai@1 state=pursue target=1 dist=15.2, ai@2 state=pursue target=2 dist=15.2, ai@3 state=pursue target=3 dist=15.2, ...  9.1 ms" || s.tell(t, 100u64).contains("  22 events: ai@1 state=")
-    // What came after a tick is forgotten with the rest.
-    t.cut(150u64)
-    assert t.events.len() == 91u64 * 22u64 && t.perf.events(200u64) == 0u32 && t.all(150u64, 999u64).len() == 22
-}
+test "the tape tells of a tick, follows the newest, and forgets what a game went back from" {
+    provide { std.sys.Host, Raw, sdl3.Raw, host.Raw, std.Unsafe } {
+        let window = sdl3.Session.open_without_gpu("test", 64u32, 64u32)?
+        defer window.close()
+        let ctx = std.hot.box_new(Kept { handles: Handles { window: window.handle } })
+        defer std.hot.box_drop<Kept>(ctx)
+        let (p, t, plain) = (watching(ctx), busy_play(), some_play())
+        assert t.timeline.len() == plain.timeline.len() && t.events.len() == 241u64 * 22u64 + 14u64 && t.perf.events(200u64) == 36u32 && t.perf.events(59u64) == 0u32
+        fill(mut p, plain)
+        assert p.words_about(200u64, plain).said == "200  hero: active 11/30  cue:explosion  42.0 ms" && p.words_about(75u64, plain).said == "75  hero: active 6/30  9.1 ms"
+        assert p.deck.bar.tape.cost(200u64).us == 36_200u32 && p.deck.bar.tape.cost(199u64).us == 6600u32
+        // Events are a row of their own, and the marks are as they were.
+        p.deck.filled = Filled {}
+        fill(mut p, t)
+        assert p.deck.bar.tape.lanes.lanes == observe.lanes(plain.records(0u64, 300u64), 1u64, 300u64).lanes
+        assert p.words_about(100u64, t).said.contains("  22 events: ai@1 state=")
+        // As it plays on, a line is added, and nothing is looked at twice but the newest.
+        p.dvr.head = 301u64
+        t.perf.start(301u64)
+        t.span(301u64, platform.SpanSample { channel_id: 1u16, duration_us: 700u32 }, false)
+        fill(mut p, t)
+        assert p.deck.bar.tape.cost(301u64).us == 700u32 && p.deck.filled.costs_from == 1u64 && p.deck.filled.costs_to == 301u64
+        // What came after a tick is forgotten with the rest.
+        t.cut(150u64)
+        p.dvr.head = 150u64
+        fill(mut p, t)
+        assert t.events.len() == 91u64 * 22u64 && t.perf.events(200u64) == 0u32 && t.all(150u64, 999u64).len() == 22
+        assert p.deck.bar.tape.cost(200u64).us == 0u32 && p.deck.filled.costs_to == 150u64 && p.deck.bar.tape.lanes.to == 150u64
+        t.perf.start(151u64)
+        p.dvr.head = 151u64
+        fill(mut p, t)
+        assert p.deck.bar.tape.cost(151u64).us == 0u32
+    }
 }
 
 /// Tells of a decision, as a game's tick does.
@@ -221,20 +204,28 @@ provide { std.sys.SystemFs } {
     }
     assert t.pick(observe.TimelineFilter { tag: observe.DECISION, actor: "7", from: 60u64, to: 260u64 }).len() == 2
 
-    // Standing still, the strip has them, whoever changed last first.
-    let (s, out) = (Strip { shown: true }, Layer {})
-    let all = pens()?
-    for ink in mut all { for (w, h) in [(1920.0f32, 1080.0f32), (1280.0f32, 720.0f32), (640.0f32, 480.0f32), (320.0f32, 240.0f32)] {
-        out.clear()
-        ink.fit(w, 1.0f32, .Normal)
-        s.draw(t, DvrView { newest: 300u64, at: 212u64, paused: true }, "", w, h, ink, mut out)
-        assert quads_in(out.quads, w, h)
-    } }
-    let rows = chosen_rows(s.chosen, 212u64)
-    assert rows[0] == "in force" && rows[1] == "  1 chose way179 about 2: it is time, 33 ago" && rows.len() == MOST_ROWS && rows[MOST_ROWS - 1u64] == "  and 9 more: sausage dvr timeline --at 212"
-    t.cut(100u64)
-    s.draw(t, DvrView { newest: 100u64, at: 100u64, paused: true }, "", 1280.0f32, 720.0f32, Ink {}, mut out)
-    assert s.chosen.all({ r => r.tick <= 100u64 }) && chosen_rows([], 5u64).is_empty()
+    // Whoever changed last comes first, and those that find no place are counted.
+    let rows = chosen_rows(t.in_force(212u64), 212u64)
+    assert rows[0] == "1 chose way179 about 2: it is time, 33 ago" && rows.len() == 16u64 && chosen_rows([], 5u64).is_empty()
+    provide { Raw, sdl3.Raw, host.Raw, std.Unsafe } {
+        let window = sdl3.Session.open_without_gpu("test", 64u32, 64u32)?
+        defer window.close()
+        let ctx = std.hot.box_new(Kept { handles: Handles { window: window.handle } })
+        defer std.hot.box_drop<Kept>(ctx)
+        let p = watching(ctx)
+        p.scrub = Scrub { on: true, at: 212u64 }
+        fill(mut p, t)
+        assert p.deck.bar.tape.has_chosen && p.deck.bar.tape.chosen == rows && p.deck.bar.tape.chosen_all == 23u64
+        // Before the first decision the list is empty, and keeps its place.
+        p.scrub.at = 1u64
+        fill(mut p, t)
+        assert p.deck.bar.tape.has_chosen && p.deck.bar.tape.chosen.is_empty() && p.deck.bar.tape.chosen_all == 0u64
+        t.cut(100u64)
+        p.dvr.head = 100u64
+        p.scrub.at = 100u64
+        fill(mut p, t)
+        assert p.deck.bar.tape.chosen_all == t.in_force(100u64).len() && p.deck.bar.tape.chosen_all > 0u64
+    }
 }
 }
 
@@ -258,16 +249,6 @@ test "a timeline says what it no longer has" {
     assert t.all(42u64, 100u64).len() == 59u64 * 33u64
 }
 
-test "gauges stand in rows by their channel, none wider than the panel" {
-    let t = some_play()
-    for i in 0u16..12u16 { t.counter(300u64, platform.CounterSample { channel_id: 3u16, metric_id: i, value: 1234.5f32 }) }
-    let rows = gauge_rows(t, 300u64)
-    assert rows.len() > 2 && rows[0][0] == "frame   " && rows[0][1] == "fps" && rows[0][2] == "60"
-    for r in rows { let n = 0u64; for x in r { n += x.len() }; assert n + r.len() - 1u64 <= WIDE && r.len() % 2u64 == 1u64 }
-    // What goes on in the next row names its channel once.
-    assert [1u8 for r in rows if r[0] == "render  "].len() == 1 && [1u8 for r in rows if r[0] == "        "].len() > 0
-}
-
 test "panels write as large as asked, and as the display wants" {
 provide { std.sys.SystemFs } {
     assert ui.read_text_size("")? == .Normal && ui.read_text_size(" Compact ")? == .Compact && ui.read_text_size("16")? == .Px { px: 16u32 } && ui.read_text_size("16 px")? == .Px { px: 16u32 }
@@ -286,46 +267,39 @@ provide { std.sys.SystemFs } {
 }
 
 /// Needs a Vulkan driver, a software one will do. Set SAUSAGE_PANELS to a folder to look at them.
-test "a panel hides the game's text, and is hidden by the next" {
-    provide { std.sys.Host, sdl3.Raw } {
+test "the open deck hides the game's text, and is hidden by nothing" {
+    provide { std.sys.Host, sdl3.Raw, Raw, host.Raw, std.Unsafe } {
         let window = sdl3.Session.open("test", 1280u32, 720u32, true)?
         defer window.close()
         provide { sdl3.Gpu(window.handle) } {
             let view = render.Session.open(render.Look {})?
             defer view.close()
             provide { render.Live(view.handle) } {
-                let input = platform.InputFrame { view_w: 1280u32, view_h: 720u32 }
-                let ink = Ink { font: .Some(load_font("packages/runner/font/overlay.font")?.0) }
-                let (t, hud) = (some_play(), PerfHud.new())
-                t.counter(300u64, platform.CounterSample { channel_id: 3u16, metric_id: 3u16, value: 312.0f32 })
-                t.counter(300u64, platform.CounterSample { channel_id: 2u16, metric_id: 0u16, value: 512.0f32 })
-                hud.mode = .Expanded
-                for (size, name) in [(ui.TextSize.Normal, "normal"), (.Compact, "compact"), (.Normal, "events")] {
-                    if name == "events" {
-                        t = busy_play()
-                        t.cut(200u64)
-                        for actor in 1u32..=5u32 { decided(mut t, 200u64, observe.Decision { actor, choice: "pursue", reason: "it is nearest", target: .Some(actor + 1u32) }) }
+                for name in ["live", "held", "crashed"] {
+                    let kept = Kept { handles: Handles { view: view.handle, window: window.handle }, input: platform.InputFrame { view_w: 1280u32, view_h: 720u32 } }
+                    kept.told = if name == "live" { some_play() } else { busy_play() }
+                    if name == "held" {
+                        kept.told.cut(200u64)
+                        for actor in 1u32..=9u32 { decided(mut kept.told, 200u64, observe.Decision { actor, choice: "pursue", reason: "it is nearest", target: .Some(actor + 1u32) }) }
                     }
-                    ink.fit(1280.0f32, 1.0f32, size)
-                    let kept = Kept { handles: Handles { view: view.handle }, input }
-                    let strip = Strip { shown: true }
-                    strip.draw(t, DvrView { oldest: 0u64, newest: 300u64, at: 200u64, paused: true }, "", 1280.0f32, 720.0f32, ink, mut kept.layers[0])
-                    hud.draw(t, 300u64, 1280.0f32, 720.0f32, ink, size, mut kept.layers[1])
-                    Ask { message: "Jump over the first gap, and show me where it goes wrong" }.card(TapeView {}, 1280.0f32, 720.0f32, ink, mut kept.layers[2])
+                    kept.told.counter(300u64, platform.CounterSample { channel_id: 3u16, metric_id: 3u16, value: 312.0f32 })
                     // A game that fills the window with green text.
                     let white = platform.Render.load_rgba([0u8, 200u8, 0u8, 255u8], 1u32, false)
                     kept.frame.extras.glyphs.push(platform.GlyphQuad { w: 1280.0f32, h: 720.0f32, tex: white.raw })
                     let ctx = std.hot.box_new(move kept)
                     defer std.hot.box_drop<Kept>(ctx)
+                    let p = watching(ctx)
+                    p.deck.bar.pens = load_pens("packages/runner/font")?
+                    p.deck.bar.with_frame = name != "crashed"
+                    if name == "held" { p.scrub = Scrub { on: true, at: 200u64, first: .Some(150u64), last: .Some(230u64) } }
+                    let tall = std.hot.with_box_mut<Kept, f32>(ctx) { mut k => p.show_deck(mut k, 1280.0f32, 720.0f32, 1.0f32) }
+                    assert tall >= if name == "crashed" { 141.0f32 } else { 317.0f32 }
                     assert present(ctx) && present(ctx)
                     let rgba = window.read_pixels()
-                    // Neither the game's green in the panel, nor the strip's text in the card.
-                    let (r, seen) = (hud.panel, 0u64)
-                    for y in r.y.to_u64() + 4u64..(r.y + r.h).to_u64() - 4u64 { for x in r.x.to_u64() + 1u64..(r.x + r.w).to_u64() - 1u64 { if at(rgba, x, y)[0] < 10u8 && at(rgba, x, y)[1] > 60u8 { seen += 1 } } }
-                    assert seen == 0 && at(rgba, 1270u64, 10u64) == [0u8, 200u8, 0u8]
-                    let edge = ((1280.0f32 - 64.0f32 * ink.cell) / 2.0f32 + ink.cell).to_u64()
-                    for y in 690u64..700u64 { assert at(rgba, edge, y)[0] < 60u8 && at(rgba, edge, y)[1] < 60u8 }
-                    if std.sys.Env.var_non_empty("SAUSAGE_PANELS") is .Some(dir) { std.sys.Fs.write_atomic("${dir}/panels_${name}.png", observe.Canvas { width: 1280u32, height: 720u32, rgba: rgba.clone() }.encode_png()?.into_vec())? }
+                    let (top, seen) = ((720.0f32 - tall).to_u64(), 0u64)
+                    for y in top..720u64 { for x in 0u64..1280u64 { if at(rgba, x, y)[0] < 10u8 && at(rgba, x, y)[1] > 60u8 { seen += 1 } } }
+                    assert seen == 0 && at(rgba, 1270u64, 10u64) == [0u8, 200u8, 0u8] && at(rgba, 640u64, top - 1u64) == [0u8, 200u8, 0u8]
+                    if std.sys.Env.var_non_empty("SAUSAGE_PANELS") is .Some(dir) { std.sys.Fs.write_atomic("${dir}/deck_${name}.png", observe.Canvas { width: 1280u32, height: 720u32, rgba: rgba.clone() }.encode_png()?.into_vec())? }
                 }
             }
         }

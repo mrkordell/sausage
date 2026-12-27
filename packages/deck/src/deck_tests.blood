@@ -2,7 +2,7 @@ namespace deck
 
 priv fn drawn(mut d: Deck, f: Facts, said: str = "", w: f32 = 1280.0f32, h: f32 = 720.0f32, density: f32 = 1.0f32) -> ui.DrawList {
     let out = ui.DrawList.new()
-    d.draw(f, said, false, w, h, density, mut out)
+    d.draw(f, Words { said: said.clone() }, w, h, density, mut out)
     out
 }
 priv fn actions(d: Deck) -> Vec<Action> { [h.1 for h in d.hits] }
@@ -27,16 +27,28 @@ test "each state has its word and its colour, and the first that holds is shown"
 }
 
 test "a size is read as it is meant, and an unknown one is told what there is" {
-    for (given, want) in [("bar", Size.Bar), (" Line ", .Line), ("collapsed", .Line), ("OFF", .Off), ("open", .Bar)] { assert read_size(given)? == want }
+    for (given, want) in [("bar", Size.Bar), (" Line ", .Line), ("collapsed", .Line), ("OFF", .Off), ("open", .Open)] { assert read_size(given)? == want }
     let d = try { let _ = read_size("bra")?; core.Diagnostic {} } catch { d => d }
     assert d.code == "deck.bad_size" && d.did_you_mean == "bar" && d.actual == "bra"
 }
 
-test "the picture keeps at least 240 units, and only the bar covers any of a game's edge" {
-    let u = Units.of(1.0f32)
-    assert Size.Bar.within(272.0f32, u) == .Bar && Size.Bar.within(271.0f32, u) == .Line && Size.Line.within(59.0f32, u) == .Off && Size.Off.within(900.0f32, u) == .Off
-    assert Size.Bar.within(300.0f32, Units.of(2.0f32)) == .Line && Size.Bar.within(0.0f32 / 0.0f32, u) == .Off
-    assert Size.Bar.covers(Units.of(1.5f32)) == 48.0f32 && Size.Line.covers(u) == 0.0f32 && Size.Off.covers(u) == 0.0f32
+/// The size there is of one that was asked for, in a window that high, and what a game is told of it.
+priv fn fits(size: Size, h: f32, density: f32 = 1.0f32, f: Facts = Facts {}) -> (Size, f32) {
+    let d = Deck { size }
+    let got = d.layout(f, 1280.0f32, h, density)
+    (got, d.covers)
+}
+
+test "the picture keeps at least 240 units, and only the bar and what is under it cover any of a game's edge" {
+    assert fits(.Bar, 272.0f32) == (Size.Bar, 32.0f32) && fits(.Bar, 271.0f32) == (Size.Line, 0.0f32) && fits(.Line, 59.0f32) == (Size.Off, 0.0f32) && fits(.Off, 900.0f32) == (Size.Off, 0.0f32)
+    assert fits(.Bar, 300.0f32, 2.0f32).0 == .Line && fits(.Bar, 0.0f32 / 0.0f32).0 == .Off && fits(.Bar, 720.0f32, 1.5f32) == (Size.Bar, 48.0f32)
+    // The bar, a ruler of 20, events 30, cost 34 and one clock 18, with a line above each lane and 4 below.
+    assert fits(.Open, 720.0f32) == (Size.Open, 141.0f32) && fits(.Open, 381.0f32) == (Size.Open, 141.0f32) && fits(.Open, 380.0f32) == (Size.Bar, 32.0f32) && fits(.Open, 260.0f32).0 == .Line
+    // `This frame` goes before the tape does, and an error has a row of its own.
+    let d = Deck { size: .Open, with_frame: true }
+    assert d.layout(Facts {}, 1280.0f32, 720.0f32, 1.0f32) == .Open && d.has_frame && d.covers == 317.0f32
+    assert d.layout(Facts {}, 1280.0f32, 556.0f32, 1.0f32) == .Open && !d.has_frame && d.has_tape
+    assert fits(.Bar, 720.0f32, 1.0f32, Facts { crashed: true }) == (Size.Open, 169.0f32)
     assert Units.of(0.0f32 / 0.0f32).by == 1.0f32 && Units.of(9.0f32).by == 4.0f32
     let d = Deck { size: .Bar }
     let _ = drawn(mut d, Facts {})
@@ -45,7 +57,7 @@ test "the picture keeps at least 240 units, and only the bar covers any of a gam
     assert drawn(mut d, Facts {}).cmds.is_empty() && !d.has(3.0f32, 700.0f32) && d.press(3.0f32, 700.0f32) is .None
 }
 
-test "what is drawn stays inside of the bar, in windows of every width and state" {
+test "what is drawn stays inside of the deck, in windows of every width and state" {
     let d = Deck { size: .Bar }
     d.mini.newest = 5000u64
     for g in 200u64..=333u64 { d.mini.note(g, (g * 97u64 % 20000u64).to_u32()) }
@@ -54,11 +66,11 @@ test "what is drawn stays inside of the bar, in windows of every width and state
             for f in [Facts { has_past: true, fps: 60.0f32 }, Facts { held: true, has_past: true, tick: 4000u64, newest: 5000u64 }, Facts { looping: true, has_past: true, tape_ticks: 900u64, seconds: 1.3f32 }, Facts { editing: true }, Facts { crashed: true, has_past: true }] {
                 let h = 700.0f32 * density
                 let list = drawn(mut d, f, "a message of some length that a narrow window has to cut", w * density, h, density)
-                let (top, right) = (h - 32.0f32 * density, w * density)
+                let (top, right, bar) = (d.area.y, w * density, d.row.y + 16.0f32 * density)
                 for q in list.quads { if q.xf == core.Transform2D.identity() { assert q.rect.y >= top && q.rect.y + q.rect.h <= h && q.rect.x >= 0.0f32 } }
                 // Buttons do not lie on each other, and the ways out are always there.
                 for i in 0..d.hits.len() { for j in 0..i { let (a, b) = (d.hits[i].0, d.hits[j].0); assert a.x + a.w <= b.x + 0.5f32 || b.x + b.w <= a.x + 0.5f32 } }
-                assert d.press(right - 4.0f32, h - 4.0f32) == .Some(.Collapse) && d.press(2.0f32, h - 4.0f32) == .Some(.Collapse)
+                assert top >= h - 172.0f32 * density && d.press(right - 4.0f32, bar) == .Some(.Collapse) && d.press(2.0f32, bar) == .Some(.Collapse)
                 assert actions(d).contains(if f.editing { .Editor } else { .Hold })
             }
         }
@@ -82,13 +94,13 @@ test "a narrow bar drops the keys, then the small tape, then the numbers, then i
 test "clicks mean what the button says, and one that cannot be used means nothing" {
     let d = Deck { size: .Bar }
     let _ = drawn(mut d, Facts { has_past: true })
-    assert actions(d) == [Action.Collapse, .Hold, .Record, .Perf, .State, .Collapse].to_vec()
+    assert actions(d) == [Action.Collapse, .Hold, .Record, .Tape, .State, .Collapse].to_vec()
     let _ = drawn(mut d, Facts { has_past: true, asked: true })
     assert !actions(d).contains(.Record)
     let _ = drawn(mut d, Facts { has_past: true, held: true })
-    assert actions(d) == [Action.Collapse, .Hold, .Back, .Forward, .Record, .Save, .Perf, .State, .Collapse].to_vec()
+    assert actions(d) == [Action.Collapse, .Hold, .Back, .Replay, .Forward, .Loop, .Record, .Save, .Tape, .State, .Collapse].to_vec()
     let _ = drawn(mut d, Facts { editing: true, has_past: true })
-    assert actions(d) == [Action.Collapse, .Editor, .Perf, .Collapse].to_vec()
+    assert actions(d) == [Action.Collapse, .Editor, .Collapse].to_vec()
     // Without a past there is nothing to hold.
     let _ = drawn(mut d, Facts {})
     assert !actions(d).contains(.Hold) && d.mini_at.w == 0.0f32
@@ -112,17 +124,18 @@ test "collapsed it is one line of slashes, and moves only while a recording repe
 }
 
 @budget(max_heap_allocs: 0)
-priv fn frame(mut d: Deck, f: Facts, said: str, mut out: ui.DrawList) { out.clear(); d.draw(f, said, true, 1280.0f32, 720.0f32, 1.0f32, mut out) }
+priv fn frame(mut d: Deck, f: Facts, words: Words, mut out: ui.DrawList) { out.clear(); d.draw(f, words, 1280.0f32, 720.0f32, 1.0f32, mut out) }
 
 test "a frame in which only numbers change takes no memory" {
     let fixed = [text.FontMetrics.fixed(0.4f32) for _ in 0..4]
     let d = Deck { size: .Bar, pens: Pens { fonts: move fixed } }
     let out = ui.DrawList.new()
+    let words = Words { said: "Tick 1234 went wrong", bad: true }
     for held in [false, true] {
         for pass in 0u64..3u64 {
             let f = Facts { has_past: true, held, tick: 1000u64 + pass, newest: 2000u64 + pass * 7u64, fps: 60.0f32 - pass.to_f32(), seconds: pass.to_f32() }
             // The first pass finds its room.
-            if pass == 0u64 { out.clear(); d.draw(f, "Tick 1234 went wrong", true, 1280.0f32, 720.0f32, 1.0f32, mut out) } else { frame(mut d, f, "Tick 1234 went wrong", mut out) }
+            if pass == 0u64 { out.clear(); d.draw(f, words, 1280.0f32, 720.0f32, 1.0f32, mut out) } else { frame(mut d, f, words, mut out) }
             assert !out.glyphs.is_empty() && !out.quads.is_empty()
         }
     }

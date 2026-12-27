@@ -50,10 +50,12 @@ test "the game is told of what the bar covers, and its view, window and picture 
         let p = Play { game: host.Session.empty(table(ctx), "of the tests"), ctx, state_file: "", headless: true }
         let facts = [platform.HostFacts {}]
         let before = std.json.encode(window.window_state())
-        for (size, density, covers) in [(deck.Size.Bar, 1.0f32, 32.0f32), (.Bar, 1.5f32, 48.0f32), (.Line, 1.0f32, 0.0f32), (.Off, 1.0f32, 0.0f32), (.Bar, 1.0f32, 32.0f32)] {
+        for (size, density, covers) in [(deck.Size.Bar, 1.0f32, 32.0f32), (.Bar, 1.5f32, 48.0f32), (.Line, 1.0f32, 0.0f32), (.Off, 1.0f32, 0.0f32), (.Bar, 1.0f32, 32.0f32), (.Open, 1.0f32, 169.0f32), (.Bar, 1.0f32, 32.0f32)] {
             p.deck.bar.size = size
+            // A session without a game has stopped, which would open the tape, and has a row that says why.
+            p.deck.bar.folded = true
             let tall = std.hot.with_box_mut<Kept, f32>(ctx) { mut k => p.show_deck(mut k, 1280.0f32, 720.0f32, density) }
-            assert tall == size.tall(deck.Units.of(density))
+            assert tall == if size == .Line { 6.0f32 } else { covers }
             window.pretend_host(.None)
             host_facts(ctx, mut facts)
             assert facts[0] == told_host(ctx) && facts[0].safe_insets == platform.SafeInsets { bottom: covers, ..facts[0].safe_insets } && p.deck_view().inset == covers
@@ -73,16 +75,23 @@ test "the deck begins as it was left, and a word on the command line goes first"
         d.begin("", false, "dev")?
         assert d.bar.size == .Bar
         std.sys.Fs.make_dir_all("dev")?
-        d.fold()
+        d.fold(deck.Facts {})
         assert d.bar.size == .Line
         let again = DeckPart {}
         again.begin("", false, "dev")?
         assert again.bar.size == .Line
+        // With the tape, and what a frame is made of.
+        again.toggle_tape(deck.Facts {})
+        again.bar.with_frame = true
+        again.keep()
+        let third = DeckPart {}
+        third.begin("", false, "dev")?
+        assert third.bar.size == .Open && third.bar.with_frame && third.frees == false && again.frees
         let asked = DeckPart {}
         asked.begin("off", false, "dev")?
         assert asked.bar.size == .Off
         // F1 brings it, whatever was asked for.
-        asked.fold()
+        asked.fold(deck.Facts {})
         assert asked.bar.size == .Bar
         for broken in ["", "{", "{\"size\":\"huge\"}", "{\"size\":4}"] {
             std.sys.write_text("dev/deck.json", broken)?

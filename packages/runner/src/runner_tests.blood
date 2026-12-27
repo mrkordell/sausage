@@ -1021,15 +1021,15 @@ test "paired surfaces keep their ids when either shader file changes" {
     }
 }
 
-test "the mouse that the timeline takes presses nothing the game bound to it, and a key still does" {
+test "the mouse that the tape takes presses nothing the game bound to it, and a key still does" {
     provide { std.sys.Host, Raw, sdl3.Raw, host.Raw, std.Unsafe } {
         let window = sdl3.Session.open_without_gpu("test", 64u32, 64u32)?
         defer window.close()
         let ctx = std.hot.box_new(Kept { handles: Handles { window: window.handle } })
         defer std.hot.box_drop<Kept>(ctx)
         let p = Play { game: host.Session.empty(table(ctx), "of the tests"), ctx, state_file: "", headless: true }
-        // The pointer drags along the strip.
-        p.strip.dragged = true
+        // The pointer drags along the tape.
+        p.deck.bar.tape.dragged = true
         provide { sdl3.Input(window.handle) } {
             platform.Input.bind_keys([platform.KeyBinding.mouse_button(platform.MOUSE_LEFT, platform.BTN_SOUTH | platform.BTN_EAST), platform.KeyBinding.key(44u16, platform.BTN_SOUTH)])?
             window.pretend(.Click { buttons: platform.MOUSE_LEFT })
