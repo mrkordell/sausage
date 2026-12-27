@@ -14,28 +14,32 @@
     let along = vec2i(how.along);
     let low = vec2i(ceil(floor(max(frame.viewport.zw, vec2f(0.0))) / how.texel));
     let high = min(vec2i(ceil(floor(frame.viewport.zw + frame.viewport.xy) / how.texel)), vec2i(textureDimensions(found))) - 1;
-    var s: array<vec4f, 7>;
-    var near: array<f32, 7>; // one over the distance, which is even along a flat surface
-    for (var i = 0; i < 7; i++) {
-        s[i] = textureLoad(found, clamp(px + along * (i - 3), low, high), 0);
-        near[i] = 1.0 / unpack_metres(s[i].zw);
-    }
-    let here = near[3];
-    let a = here - near[2];
-    let b = near[4] - here;
+    let s3 = textureLoad(found, clamp(px, low, high), 0);
+    let s2 = textureLoad(found, clamp(px - along, low, high), 0);
+    let s4 = textureLoad(found, clamp(px + along, low, high), 0);
+    let here = 1.0 / unpack_metres(s3.zw);
+    let near2 = 1.0 / unpack_metres(s2.zw);
+    let near4 = 1.0 / unpack_metres(s4.zw);
+    let a = here - near2;
+    let b = near4 - here;
     let lean = select(b, a, abs(a) < abs(b));
-    var sum = vec3f(0.0);
-    for (var i = 0; i < 7; i++) {
-        // 1 2 3 4 3 2 1: each of the four that look in different ways counts the same.
-        let part = f32(4 - abs(i - 3));
-        let off = abs(near[i] - here - lean * f32(i - 3));
-        let same = saturate(2.0 - off / (here * 0.01 + abs(lean) * 0.5));
-        sum += vec3f(s[i].xy, 1.0) * (part * same);
+    let inv_tol = 1.0 / (here * 0.01 + abs(lean) * 0.5);
+    var sum = vec3f(s3.xy, 1.0) * 4.0;
+    sum += vec3f(s2.xy, 1.0) * (3.0 * saturate(2.0 - abs(near2 - here + lean) * inv_tol));
+    sum += vec3f(s4.xy, 1.0) * (3.0 * saturate(2.0 - abs(near4 - here - lean) * inv_tol));
+    for (var k = 2; k <= 3; k++) {
+        let part = f32(4 - k);
+        let sn = textureLoad(found, clamp(px - along * k, low, high), 0);
+        let sp = textureLoad(found, clamp(px + along * k, low, high), 0);
+        let near_n = 1.0 / unpack_metres(sn.zw);
+        let near_p = 1.0 / unpack_metres(sp.zw);
+        sum += vec3f(sn.xy, 1.0) * (part * saturate(2.0 - abs(near_n - here + lean * f32(k)) * inv_tol));
+        sum += vec3f(sp.xy, 1.0) * (part * saturate(2.0 - abs(near_p - here - lean * f32(k)) * inv_tol));
     }
     var out = sum.xy / sum.z;
     if how.along.y > 0.5 {
         let fade = 1.0 - smoothstep(how.fade_from, how.fade_to, 1.0 / here);
         out.x = saturate(1.0 - how.amount * fade * (1.0 - pow(saturate(out.x), how.power)));
     }
-    return vec4f(out, s[3].zw);
+    return vec4f(out, s3.zw);
 }

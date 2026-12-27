@@ -31,24 +31,22 @@ fn occlusion_at(world: vec3f) -> vec2f {
     if wide < 1.5 && same_surface(mine, near + dot(slope, vec2f(own) + 0.5 - px), room) > 0.5 {
         return mine.xy;
     }
-    // Where it shows another thing, at an edge or at half the size, those around that lie on this surface tell.
+    // Where it shows another thing, at an edge or at half the size, gather the 2x2 neighbourhood on this surface.
     let base = floor(at);
     let f = at - base;
-    var sum = vec3f(1e-3);
-    for (var y = -1; y <= 2; y++) {
-        for (var x = -1; x <= 2; x++) {
-            let texel = vec2i(base) + vec2i(x, y);
-            if any(texel < low) || any(texel > high) {
-                continue;
-            }
-            let apart = abs(vec2f(f32(x), f32(y)) - f);
-            // Between the four around it, as a sampler would, and with a little of the next ones for when all four are lost.
-            let even = max(1.0 - apart, vec2f(0.0));
-            let close = even.x * even.y + 0.01 * max(0.0, 2.0 - apart.x) * max(0.0, 2.0 - apart.y);
+    var sum = vec3f(0.0);
+    for (var y = 0; y <= 1; y++) {
+        let wy = select(1.0 - f.y, f.y, y == 1);
+        for (var x = 0; x <= 1; x++) {
+            let texel = clamp(vec2i(base) + vec2i(x, y), low, high);
+            let wx = select(1.0 - f.x, f.x, x == 1);
             let s = textureLoad(occlusion_map, texel, 0);
             let same = same_surface(s, near + dot(slope, vec2f(texel) * wide + 0.5 - px), room);
-            sum += vec3f(s.xy, 1.0) * (close * same);
+            sum += vec3f(s.xy, 1.0) * (wx * wy * same);
         }
+    }
+    if sum.z <= 1e-4 {
+        return mine.xy;
     }
     return sum.xy / sum.z;
 }
