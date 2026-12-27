@@ -36,6 +36,9 @@ pub struct Pens {
     priv squares: Vec<platform.UiQuad> = []
     /// The bytes of a text, as reading a `str` whole would copy it anew each time.
     priv line: Vec<u8> = []
+    /// Letters that wait until the shapes under them are all there: each change from one to the other is a draw call.
+    priv waiting: Vec<platform.GlyphQuad> = []
+    priv waits: bool = false
 }
 
 /// In the order of `Face`. Their textures have to be loaded.
@@ -73,8 +76,16 @@ pub fn Pens.write(mut p: Pens, face: Face, line: [u8], x: f32, mid: f32, px: f32
     p.glyphs.clear()
     // Barlow and OpenMono have capitals 0.7 em high.
     let end = ui.emit_line(p.fonts[face.at()], line, x, std.f32.round(mid + 0.35f32 * px), px, color, mut p.glyphs)
-    for g in p.glyphs { out.add_glyph(g) }
+    if p.waits { for g in p.glyphs { p.waiting.push(g) } } else { for g in p.glyphs { out.add_glyph(g) } }
     end
+}
+
+/// From here on letters wait, until `let_go` puts them over all that was drawn since.
+pub fn Pens.wait(mut p: Pens) { p.waits = true }
+pub fn Pens.let_go(mut p: Pens, mut out: ui.DrawList) {
+    for g in p.waiting { out.add_glyph(g) }
+    p.waiting.clear()
+    p.waits = false
 }
 
 priv fn Pens.read(mut p: Pens, words: str) -> Vec<u8> {

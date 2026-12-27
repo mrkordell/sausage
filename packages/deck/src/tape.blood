@@ -75,6 +75,8 @@ pub struct Tape {
     pub lanes: observe.TimelineView = observe.TimelineView {}
     /// What a tick usually costs, in microseconds.
     pub usual: u32 = 0u32
+    /// The most in sight.
+    priv most: Cost = Cost {}
     priv zoom: u64 = ZOOM
     priv px: u32 = 1u32
     priv per: u64 = 1u64
@@ -99,15 +101,16 @@ pub fn Tape.note(mut t: Tape, c: Cost) {
     if t.costs.is_empty() { t.costs = Vec.filled<Cost>(MOST_ZOOM * 2u64, Cost {}) }
     t.costs[c.tick % (MOST_ZOOM * 2u64)] = c
     if c.events > 0u32 { t.has_events = true }
+    t.most = Cost { tick: 0u64, us: std.num.max(t.most.us, c.us), events: std.num.max(t.most.events, c.events) }
 }
 /// What a tick cost. Nothing for one that is not known.
 pub fn Tape.cost(t: Tape, tick: u64) -> Cost {
     if t.costs.is_empty() || tick > t.newest { return Cost { tick } }
-    let c = t.costs[tick % (MOST_ZOOM * 2u64)]
-    if c.tick == tick { c } else { Cost { tick } }
+    let i = tick % (MOST_ZOOM * 2u64)
+    if t.costs[i].tick == tick { t.costs[i] } else { Cost { tick } }
 }
 
-/// Takes in what happened between `from` and `to`, with what went on when that began.
+/// Takes in all that happened up to `to`, and sorts what is of it in sight.
 pub fn Tape.read(mut t: Tape, records: [observe.TimelineRecord]) {
     t.lanes = observe.lanes(records, t.from, std.num.max(t.from, std.num.min(t.to, t.newest)))
     t.flags = []
@@ -137,6 +140,8 @@ pub fn Tape.read(mut t: Tape, records: [observe.TimelineRecord]) {
     t.rows = std.num.max(t.rows, std.num.min(MOST_ROWS, above + ends.len()))
     t.clocks = clocks_of(records, t.to)
     t.clock_rows = std.num.max(t.clock_rows, std.num.clamp(t.clocks.len(), 1u64, MOST_CLOCKS))
+    t.most = Cost { tick: 0u64 }
+    for tick in t.from..=std.num.max(t.from, std.num.min(t.to, t.newest)) { let c = t.cost(tick); t.most.us = std.num.max(t.most.us, c.us); t.most.events = std.num.max(t.most.events, c.events) }
     // The middle one of some that are spread over all in sight.
     let some: Vec<u32> = []
     let step = std.num.max(1u64, (t.to - t.from + 1u64) / 200u64)
@@ -266,6 +271,7 @@ priv fn rule(t: Tape, y: f32, u: Units, mut out: ui.DrawList) { fill(mut out, co
 pub fn Tape.paint(mut t: Tape, mut pens: Pens, mut digits: Vec<u8>, pointer: Option<(f32, f32)>, head: core.Color, opens: bool, u: Units, mut out: ui.DrawList) {
     let (r, a, one) = (t.whole, t.area, u.px(1.0f32))
     fill(mut out, r, WELL)
+    pens.wait()
     let (names, reads, end) = (r.x + u.px(12.0f32), a.x + a.w + u.px(8.0f32), a.x + a.w)
     let now = if t.held { t.at } else { t.newest }
 
@@ -311,6 +317,8 @@ pub fn Tape.paint(mut t: Tape, mut pens: Pens, mut digits: Vec<u8>, pointer: Opt
         y += tall
     }
 
+    pens.let_go(mut out)
+
     // Where the mouse is, and then where the game is.
     if pointer is .Some((px, py)) && inside(a, px, py) {
         if t.tick_at(px) is .Some(tick) {
@@ -333,7 +341,7 @@ pub fn Tape.paint(mut t: Tape, mut pens: Pens, mut digits: Vec<u8>, pointer: Opt
             turned(mut out, core.V2.new(mid, r.y + u.px(9.0f32)), 7.07f32 * u.by, 7.07f32 * u.by, 45.0f32, head)
         } else { fill(mut out, core.Rect.new(x + t.px.to_f32(), r.y + u.px(14.0f32), one, r.h - u.px(14.0f32)), OFF) }
     }
-    if t.beside { decisions(t, mut pens, mut digits, u, mut out) }
+    if t.beside { pens.wait(); decisions(t, mut pens, mut digits, u, mut out); pens.let_go(mut out) }
 }
 
 /// How long ago, in steps that leave room for their words.
@@ -367,15 +375,18 @@ priv fn events(t: Tape, mut pens: Pens, mut digits: Vec<u8>, y: f32, now: u64, u
     let row = y + u.px(FLAGS_TALL)
     if t.has_events {
         // Against the most that is in sight.
-        let most = 1u32
-        for tick in t.from..=std.num.min(t.to, t.newest) { most = std.num.max(most, t.cost(tick).events) }
-        let (room, tick) = (u.px(ROW_TALL - 3.0f32), t.from)
-        while tick <= t.to && tick <= t.newest {
+        let most = std.num.max(1u32, t.most.events)
+        let (room, tick, last) = (u.px(ROW_TALL - 3.0f32), t.from, std.num.min(t.to, t.newest))
+        let (from, was, floor) = (0.0f32, 0.0f32, row + u.px(ROW_TALL - 2.0f32))
+        while tick <= last {
             let here = 0u32
-            for k in tick..tick + t.per { here = std.num.max(here, t.cost(k).events) }
-            if here > 0u32 { let h = std.num.max(u.px(1.0f32), std.f32.round(room * here.to_f32() / most.to_f32())); fill(mut out, core.Rect.new(t.x(tick), row + u.px(ROW_TALL - 2.0f32) - h, t.bar_wide(), h), OFF) }
+            for k in tick..tick - tick % t.per + t.per { here = std.num.max(here, t.cost(k).events) }
+            let h = if here > 0u32 { std.num.max(u.px(1.0f32), std.f32.round(room * here.to_f32() / most.to_f32())) } else { 0.0f32 }
+            let x = t.x(tick)
+            if h != was { fill(mut out, core.Rect.new(from, floor - was, x - from, was), OFF); from = x; was = h }
             tick += t.per - tick % t.per
         }
+        fill(mut out, core.Rect.new(from, floor - was, std.num.max(from, t.x(last) + t.px.to_f32()) - from, was), OFF)
         if t.lost > 0u64 && t.lost_to >= t.from {
             // Not empty, but unknown.
             let wide = std.num.min(end, t.x(std.num.min(t.lost_to, t.to)) + t.px.to_f32()) - a.x
@@ -448,8 +459,7 @@ priv fn cost(t: Tape, mut pens: Pens, mut digits: Vec<u8>, y: f32, now: u64, poi
     turned(mut out, core.V2.new(at.x - by, at.y), long, thin, 45.0f32 * turn, DIM)
     turned(mut out, core.V2.new(at.x + by, at.y), long, thin, -45.0f32 * turn, DIM)
 
-    let (most, last) = (0u32, std.num.min(t.to, t.newest))
-    for tick in t.from..=std.num.max(t.from, last) { most = std.num.max(most, t.cost(tick).us) }
+    let (most, last) = (t.most.us, std.num.min(t.to, t.newest))
     let top = TOPS[TOPS.len() - 1u64]
     for i in 0..TOPS.len() { let x = TOPS[TOPS.len() - 1u64 - i]; if x >= most { top = x } }
     digits.clear()
@@ -460,16 +470,24 @@ priv fn cost(t: Tape, mut pens: Pens, mut digits: Vec<u8>, y: f32, now: u64, poi
     put(" ms", mut digits)
     let _ = pens.write(.Label, digits, names, y + tall * 0.73f32, u.px(SMALL_PX), DIM, mut out)
 
+    // Neighbours of one height are one shape.
     let (room, floor, tick) = (tall - u.px(6.0f32), y + tall - u.px(2.0f32), t.from)
+    let (from, was, colour, gap) = (0.0f32, 0.0f32, OFF, t.px >= 4u32)
     while tick <= last {
         let us = 0u32
-        for k in tick..tick - tick % t.per + t.per { let c = t.cost(k); us = std.num.max(us, c.us) }
-        if us > 0u32 {
-            let h = std.num.max(u.px(1.0f32), std.f32.round(room * std.num.min(us, top).to_f32() / top.to_f32()))
-            fill(mut out, core.Rect.new(t.x(tick), floor - h, t.bar_wide(), h), if us > BUDGET_US { YELLOW } else if t.usual > 0u32 && us > t.usual + t.usual / 2u32 + 300u32 { INK } else { OFF })
+        if t.per == 1u64 { us = t.cost(tick).us } else { for k in tick..tick - tick % t.per + t.per { us = std.num.max(us, t.cost(k).us) } }
+        let h = if us > 0u32 { std.num.max(u.px(1.0f32), std.f32.round(room * std.num.min(us, top).to_f32() / top.to_f32())) } else { 0.0f32 }
+        let c = if us > BUDGET_US { YELLOW } else if t.usual > 0u32 && us > t.usual + t.usual / 2u32 + 300u32 { INK } else { OFF }
+        let x = t.x(tick)
+        if gap || h != was || h > 0.0f32 && c != colour {
+            fill(mut out, core.Rect.new(from, floor - was, if gap { t.bar_wide() } else { x - from }, was), colour)
+            from = x
+            was = h
+            colour = c
         }
         tick += t.per - tick % t.per
     }
+    fill(mut out, core.Rect.new(from, floor - was, if gap { t.bar_wide() } else { t.x(last) + t.px.to_f32() - from }, was), colour)
     if top >= BUDGET_US { fill(mut out, core.Rect.new(a.x, floor - std.f32.round(room * BUDGET_US.to_f32() / top.to_f32()), a.w, u.px(1.0f32)), DIM) }
 
     // While the game runs, the most of half a second, so that one can read it.

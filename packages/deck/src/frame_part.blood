@@ -54,6 +54,25 @@ priv fn milliseconds(mut d: Deck, before: str, us: u32, end: f32, mid: f32, u: U
     let _ = d.pens.write(.Code, d.digits, end - wide, mid, u.px(SMALL_PX), c, mut out)
 }
 
+/// Draws it as before while nothing about it is new.
+priv fn show_frame(mut d: Deck, u: Units, mut out: ui.DrawList) {
+    let over: Option<Action> = .None
+    if d.pointer is .Some(p) { for h in d.drawn_hits { if inside(h.0, p.0, p.1) { over = .Some(h.1) } } }
+    let key = DrawnFor { edition: d.edition, at: d.frame_at, by: u.by, over }
+    if d.drawn_for != key {
+        let (list, hits) = (std.mem.replace(mut d.drawn, ui.DrawList.new()), std.mem.take(mut d.hits))
+        list.clear()
+        d.pens.wait()
+        paint_frame(mut d, key.at, u, mut list)
+        d.pens.let_go(mut list)
+        d.drawn = move list
+        d.drawn_hits = std.mem.replace(mut d.hits, move hits)
+        d.drawn_for = key
+    }
+    out.append(d.drawn)
+    for h in d.drawn_hits { d.hits.push(h) }
+}
+
 priv fn paint_frame(mut d: Deck, r: core.Rect, u: Units, mut out: ui.DrawList) {
     let part = std.mem.replace(mut d.frame, FramePart {})
     fill(mut out, r, GROUND)

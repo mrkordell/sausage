@@ -145,7 +145,7 @@ test "a tick that took longer than a frame has is yellow in its place, and event
     let all = painted(mut d, Facts {})
     // Every tick has its events.
     let row = d.tape.whole.y + 21.0f32 + 17.0f32
-    for tick in d.tape.from..=300u64 { assert has_colour(all, OFF, core.Rect.new(d.tape.x(tick), row, 1.0f32, 13.0f32)) }
+    for tick in d.tape.from..=300u64 { let x = d.tape.x(tick); assert all.quads.any({ q => q.fill == OFF && q.rect.y >= row && q.rect.y < row + 13.0f32 && q.rect.x <= x && q.rect.x + q.rect.w > x }) }
     let few = all.quads.len()
     d.tape.lost = 1280u64
     d.tape.lost_to = 41u64
@@ -165,7 +165,7 @@ test "what a frame was made of stays in its place, and every channel has a switc
     for (w, density) in [(400.0f32, 1.0f32), (640.0f32, 1.0f32), (800.0f32, 1.0f32), (1280.0f32, 1.0f32), (1920.0f32, 1.5f32)] {
         let fixed = [text.FontMetrics.fixed(0.4f32) for _ in 0..4]
         let d = Deck { size: .Open, with_frame: true, pens: Pens { fonts: move fixed } }
-        d.frame = made_of()
+        d.tell_frame(made_of())
         let l = painted(mut d, Facts {}, w * density, 720.0f32 * density, density)
         assert d.has_frame && stays_in(l, d.area)
         for a in [Action.Channel(0u16), .Channel(5u16), .Channel(8u16), .Level, .Letters] {
@@ -199,7 +199,7 @@ test "with the tape and what a frame was made of, only numbers that change take 
     let d = some(300u64)
     d.pens = Pens { fonts: move fixed }
     d.with_frame = true
-    d.frame = made_of()
+    d.tell_frame(made_of())
     let out = ui.DrawList.new()
     let words = Words { said: "35  hero: active", code: true }
     let _ = d.layout(Facts {}, 1280.0f32, 720.0f32, 1.0f32)

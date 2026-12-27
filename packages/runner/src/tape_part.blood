@@ -15,6 +15,11 @@ pub struct Filled {
     priv costs_from: u64 = 1u64
     priv costs_to: u64 = 0u64
     priv read_for: ReadFor = ReadFor {}
+    /// The records of the timeline from `gone` on, and how many it had been given and its edition by then.
+    priv records: Vec<observe.TimelineRecord> = []
+    priv gone: u64 = 0u64
+    priv pushed: u64 = 0u64
+    priv edition: u64 = 0u64
     priv chosen_for: ChosenFor = ChosenFor {}
     /// `chosen_for` without its tick, for whether anybody ever decided.
     priv past: ChosenFor = ChosenFor {}
@@ -22,6 +27,23 @@ pub struct Filled {
     /// The last line about a tick, and what it is about.
     priv about: ReadFor = ReadFor {}
     priv line: str = ""
+}
+
+/// Reads what the timeline has got since, and forgets what it has no more. Reading all of it each time took longer than drawing.
+priv fn follow_told(mut f: Filled, told: Told) {
+    let pushed = told.timeline.len() + told.timeline.lost
+    let more = pushed - std.num.min(pushed, f.pushed)
+    // Something was cut off as well, or it is another one.
+    if f.pushed == 0u64 || pushed < f.pushed || told.edition - std.num.min(told.edition, f.edition) != more || more > told.timeline.len() {
+        f.records = told.records(0u64, 0xFFFF_FFFF_FFFF_FFFEu64)
+        f.gone = 0u64
+    } else {
+        for i in told.timeline.len() - more..told.timeline.len() { f.records.push(record_of(told.timeline.at(i))) }
+        f.gone = f.records.len() - std.num.min(f.records.len(), told.timeline.len())
+        if f.gone > told.timeline.len() + 64u64 { f.records = f.records[f.gone..].to_vec(); f.gone = 0u64 }
+    }
+    f.pushed = pushed
+    f.edition = told.edition
 }
 
 /// What running and drawing a tick took on the processor.
@@ -55,12 +77,9 @@ pub fn Play.fill_tape(mut p: Play, told: Told, f: deck.Facts, w: f32, h: f32, de
     let key = ReadFor { edition: told.edition, from, to }
     let was = p.deck.filled.read_for
     if key != was && (dvr.paused || to / 6u64 != was.to / 6u64 || to < was.to) {
-        let before = told.records(0u64, to)
-        let records = observe.going_on(before, from)
-        // An area that somebody was in by then has a length here, as a window has.
-        for r in before { if r.kind == .Area && r.tick < from { records.push(r.clone()) } }
-        for r in told.records(from, to) { records.push(r.clone()) }
-        p.deck.bar.tape.read(records)
+        follow_told(mut p.deck.filled, told)
+        let gone = p.deck.filled.gone
+        p.deck.bar.tape.read(p.deck.filled.records[gone..])
         p.deck.filled.read_for = key
     }
     if p.deck.bar.has_frame { p.fill_frame(told, dvr) }
@@ -107,7 +126,7 @@ priv fn Play.fill_frame(mut p: Play, told: Told, dvr: DvrView) {
     let key = FrameFor { tick, mask: told.channels.mask, level: rank(p.deck.level), compact: p.text == .Compact, edition: if dvr.paused { told.edition } else { 0u64 } }
     if p.deck.filled.frame_for == key { return }
     p.deck.filled.frame_for = key
-    p.deck.bar.frame = this_frame(told, tick, p.deck.level, p.text)
+    p.deck.bar.tell_frame(this_frame(told, tick, p.deck.level, p.text))
 }
 
 pub fn this_frame(t: Told, tick: u64, least: platform.LogLevel, size: ui.TextSize) -> deck.FramePart {

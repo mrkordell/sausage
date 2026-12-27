@@ -109,6 +109,9 @@ pub enum Action {
     Letters
 }
 
+@derive(Copy, Eq)
+priv struct DrawnFor { edition: u64 = 0xFFFF_FFFF_FFFF_FFFFu64, at: core.Rect = core.Rect {}, by: f32 = 0.0f32, over: Option<Action> = .None }
+
 /// Where the deck was drawn last, and what it is told of between frames.
 pub struct Deck {
     /// What somebody chose. What there is of it now is `shown`.
@@ -126,7 +129,12 @@ pub struct Deck {
     pub has_tape: bool = false
     pub has_frame: bool = false
     pub tape: Tape = Tape {}
-    pub frame: FramePart = FramePart {}
+    priv frame: FramePart = FramePart {}
+    /// `This frame` as it was drawn last with its buttons, and what for: it has the most letters, and changes the least often.
+    priv drawn: ui.DrawList = ui.DrawList.new()
+    priv drawn_hits: Vec<(core.Rect, Action)> = []
+    priv drawn_for: DrawnFor = DrawnFor {}
+    priv edition: u64 = 0u64
     /// Where the pointer is, when it is the deck's.
     pub pointer: Option<(f32, f32)> = .None
     pub mini: Mini = Mini {}
@@ -199,6 +207,9 @@ pub fn Deck.layout(mut d: Deck, f: Facts, w: f32, h: f32, density: f32) -> Size 
     if d.has_tape { d.tape.place(core.Rect.new(0.0f32, top + first + words, wide, tape), u) } else { d.tape.close() }
     size
 }
+
+/// What the shown tick was made of.
+pub fn Deck.tell_frame(mut d: Deck, move part: FramePart) { d.frame = move part; d.edition += 1u64 }
 
 /// What a click there means, or none when nothing is there.
 pub fn Deck.press(d: Deck, x: f32, y: f32) -> Option<Action> {

@@ -22,7 +22,9 @@ pub fn Deck.draw(mut d: Deck, f: Facts, words: Words, w: f32, h: f32, density: f
     if d.has_tape {
         d.tape.paint(mut d.pens, mut d.digits, d.pointer, if f.crashed && !f.held { RED } else { YELLOW }, d.has_frame, u, mut out)
     }
-    if d.has_frame { let at = d.frame_at; paint_frame(mut d, at, u, mut out) }
+    if d.has_frame { show_frame(mut d, u, mut out) }
+    d.pens.wait()
+    defer d.pens.let_go(mut out)
     let row = d.words_at.h > 0.0f32
     if row { d.draw_words(words, u, mut out) }
     let said = if row { "" } else { words.said }

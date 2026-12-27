@@ -164,6 +164,12 @@ test "the tape tells of a tick, follows the newest, and forgets what a game went
         fill(mut p, t)
         assert t.events.len() == 91u64 * 22u64 && t.perf.events(200u64) == 0u32 && t.all(150u64, 999u64).len() == 22
         assert p.deck.bar.tape.cost(200u64).us == 0u32 && p.deck.filled.costs_to == 150u64 && p.deck.bar.tape.lanes.to == 150u64
+        // Read bit by bit it is as if it were read at once, also when older records are pushed out.
+        for i in 0u64..20_000u64 {
+            t.note(151u64, "mark:m${i}")
+            if i % 700u64 == 0u64 || i > 19_990u64 { follow_told(mut p.deck.filled, t); let gone = p.deck.filled.gone; assert p.deck.filled.records[gone..].to_vec() == t.records(0u64, 999u64) }
+        }
+        t.cut(150u64)
         t.perf.start(151u64)
         p.dvr.head = 151u64
         fill(mut p, t)
