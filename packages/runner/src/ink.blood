@@ -68,21 +68,8 @@ pub fn faint() -> ui.Color { ui.Color.rgb(0.50f32, 0.55f32, 0.64f32) }
 pub fn alarm() -> ui.Color { ui.Color.rgb(1.0f32, 0.45f32, 0.40f32) }
 pub fn fine() -> ui.Color { ui.Color.rgb(0.35f32, 0.80f32, 0.45f32) }
 
-// -------- columns --------
+// -------- numbers --------
 
-/// The text in exactly `cells` letters of ASCII, cut or filled up on the right.
-pub fn on_left(text: str, cells: u64) -> str {
-    let out = observe.short(text, cells)
-    while out.len() < cells { out.push(" ") }
-    out
-}
-/// Filled up on the left, for numbers. What is longer stays whole.
-pub fn on_right(text: str, cells: u64) -> str {
-    let out = ""
-    for _ in std.num.min(text.len(), cells)..cells { out.push(" ") }
-    out.push(text)
-    out
-}
 /// One digit after the point, and none when it is a zero in a large number.
 pub fn amount(x: f32) -> str {
     let s = observe.tenths(x)

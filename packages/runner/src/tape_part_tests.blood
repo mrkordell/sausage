@@ -268,7 +268,7 @@ provide { std.sys.SystemFs } {
         ink.fit(1280.0f32, density, size)
         assert ink.cell == cell && ink.line > cell * 2.0f32 && ink.line < cell * 2.4f32
     }
-    assert on_right("7", 3u64) == "  7" && on_right("12345", 3u64) == "12345" && on_left("ab", 4u64) == "ab  " && on_left("abcdef", 4u64) == "abcd" && amount(512.0f32) == "512" && amount(9.1f32) == "9.1"
+    assert amount(512.0f32) == "512" && amount(9.1f32) == "9.1"
 }
 }
 
