@@ -115,3 +115,87 @@ test "the ball around a mesh on a sheared joint holds every vertex" {
     let b = ball_of(m, platform.DrawMesh { stretch_x: 2.0f32 }, [platform.JointMatrix { xy: 1.0f32, yy: 0.25f32 }])
     assert b.w >= 2.0f32 * core.V3.new(std.f32.sqrt(2.0f32), 0.25f32 / std.f32.sqrt(2.0f32), 0.0f32).len()
 }
+
+priv fn shadow_passes(s: Session) -> (u32, u32) {
+    let count = 0u32
+    let clears = 0u32
+    for p in s.describe().passes {
+        if p.name == "shadow" {
+            count += 1u32
+            if p.depth_load == .Clear { clears += 1u32 }
+        }
+    }
+    (count, clears)
+}
+
+test "far cascades are cached across frames, survive small camera motion, and invalidate on large motion or kept changes" {
+    let probe = std.hot.box_new<gpu.ProbeState>(gpu.ProbeState {})
+    defer std.hot.box_drop<gpu.ProbeState>(probe)
+    provide { gpu.Probe(probe) } {
+        let s = Session.open(Look {})?
+        defer s.close()
+        provide { Live(s.handle) } {
+            let mesh = platform.Render.load_mesh(triangle().view_of()).raw
+            let material = platform.Render.add_material(platform.MaterialDesc {}).raw
+            // Large static kept part spanning the far cascades (~90 m ahead of both camera positions).
+            let far_kept = platform.Render.keep_meshes(
+                [platform.KeptMesh { pos_x: -5.0f32, pos_z: -90.0f32 }, platform.KeptMesh { pos_x: 45.0f32, pos_z: -90.0f32 }],
+                [platform.KeptPart { mesh, material, first: 0u32, count: 2u32 }],
+                platform.PosesId {},
+            )
+            let world = platform.Environment { shadows: platform.Shadows { distance: 150.0f32 } }
+            let base = wide_pane(core.V3.new(0.0f32, 3.0f32, 10.0f32), core.V3 {})
+
+            // Frame 1: uncached -> draws all 4 cascades, clearing the texture on cascade 0.
+            platform.Render.set_frame_look(world, [])
+            platform.Render.set_frame_kept([platform.DrawKept { kept: far_kept.raw }])
+            assert platform.Render.render_frame([base], [], [], [], [], []) && s.last_error() is .None
+            assert shadow_passes(s) == (4u32, 1u32)
+
+            // Frame 2: unchanged -> skips far cascades 2 & 3, and preserves their tiles with Load (no full Clear).
+            platform.Render.set_frame_look(world, [])
+            platform.Render.set_frame_kept([platform.DrawKept { kept: far_kept.raw }])
+            assert platform.Render.render_frame([base], [], [], [], [], []) && s.last_error() is .None
+            assert shadow_passes(s) == (2u32, 0u32)
+
+            // Frame 3: tiny camera shift (well inside 16-texel snap step for cascades 2 & 3) -> still cached.
+            let nudged = wide_pane(core.V3.new(0.05f32, 3.0f32, 10.0f32), core.V3.new(0.05f32, 0.0f32, 0.0f32))
+            platform.Render.set_frame_look(world, [])
+            platform.Render.set_frame_kept([platform.DrawKept { kept: far_kept.raw }])
+            assert platform.Render.render_frame([nudged], [], [], [], [], []) && s.last_error() is .None
+            assert shadow_passes(s) == (2u32, 0u32)
+
+            // Frame 4: large camera shift past snap step -> invalidates far cascades and redraws all 4.
+            let moved = wide_pane(core.V3.new(40.0f32, 3.0f32, 10.0f32), core.V3.new(40.0f32, 0.0f32, 0.0f32))
+            platform.Render.set_frame_look(world, [])
+            platform.Render.set_frame_kept([platform.DrawKept { kept: far_kept.raw }])
+            assert platform.Render.render_frame([moved], [], [], [], [], []) && s.last_error() is .None
+            assert shadow_passes(s) == (4u32, 1u32)
+
+            // Frame 5: steady at moved camera -> cached again (2 passes).
+            platform.Render.set_frame_look(world, [])
+            platform.Render.set_frame_kept([platform.DrawKept { kept: far_kept.raw }])
+            assert platform.Render.render_frame([moved], [], [], [], [], []) && s.last_error() is .None
+            assert shadow_passes(s) == (2u32, 0u32)
+
+            // Frame 6: kept draw changes (no_shadow toggled) -> invalidates far cascades (4 passes).
+            platform.Render.set_frame_look(world, [])
+            platform.Render.set_frame_kept([platform.DrawKept { kept: far_kept.raw, no_shadow: 1u32 }])
+            assert platform.Render.render_frame([moved], [], [], [], [], []) && s.last_error() is .None
+            assert shadow_passes(s) == (4u32, 1u32)
+
+            // Frame 7: steady with no_shadow=1 -> cached again, and since far cascades are empty, cascade 0 can Clear.
+            platform.Render.set_frame_look(world, [])
+            platform.Render.set_frame_kept([platform.DrawKept { kept: far_kept.raw, no_shadow: 1u32 }])
+            assert platform.Render.render_frame([moved], [], [], [], [], []) && s.last_error() is .None
+            assert shadow_passes(s) == (2u32, 1u32)
+
+            // Frame 8: releasing/adding a kept set bumps kept_version -> invalidates far cascades.
+            platform.Render.release_kept(far_kept)
+            platform.Render.set_frame_look(world, [])
+            platform.Render.set_frame_kept([])
+            assert platform.Render.render_frame([moved], [], [], [], [], []) && s.last_error() is .None
+            assert shadow_passes(s) == (4u32, 1u32)
+        }
+    }
+}

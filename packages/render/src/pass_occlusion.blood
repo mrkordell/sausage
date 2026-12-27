@@ -36,10 +36,13 @@ priv fn texels_of(view: [f32; 4], px: u32) -> [f32; 4] {
 priv fn push_occluding(mut g: gpu.Graph, w: platform.Environment, q: platform.RenderQuality, down: bool) -> platform.Words {
     let at = g.data.len()
     let o = w.occlusion
-    let slices = if !wants_occlusion(w, q) { 0.0f32 } else if q.occlusion == .Low { 1.0f32 } else { 2.0f32 }
+    let high = q.occlusion == .High
+    let slices = if !wants_occlusion(w, q) { 0.0f32 } else if high { 2.0f32 } else { 1.0f32 }
+    let steps = if high { 4.0f32 } else { 3.0f32 }
+    let contact_steps = if high { 12.0f32 } else { 4.0f32 }
     for x in [
         o.radius, o.power, o.amount, o.radius * 0.5f32, o.fade_from, o.fade_to, occlusion_px(w, q).to_f32(), slices,
-        4.0f32, if wants_contact(w, q) { w.shadows.contact } else { 0.0f32 }, if q.occlusion == .High { 12.0f32 } else { 8.0f32 }, 0.0f32,
+        steps, if wants_contact(w, q) { w.shadows.contact } else { 0.0f32 }, contact_steps, 0.0f32,
         if down { 0.0f32 } else { 1.0f32 }, if down { 1.0f32 } else { 0.0f32 }, 0.0f32, 0.0f32,
     ] { g.push(x) }
     g.since(at)

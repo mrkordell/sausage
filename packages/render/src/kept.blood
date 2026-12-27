@@ -154,6 +154,7 @@ pub fn Renderer.keep_poses(mut r: Renderer, joints: [platform.JointMatrix], row_
     }
     table.buffer = r.device.buffer(platform.BufferDesc { bytes: table.bytes, usage: platform.BUF_STORAGE }, pose_bytes(joints).view_of())?
     r.poses.push(table)
+    r.sun_shadows.kept_version += 1u64
     platform.PosesId { raw: r.poses.len().to_u32() }
 }
 
@@ -184,6 +185,7 @@ pub fn Renderer.keep_meshes(mut r: Renderer, meshes: [platform.KeptMesh], parts:
     for i in 0..parts.len() { set.parts.push(r.part_of(i, parts[i], meshes, table)?) }
     set.buffer = r.device.buffer(platform.BufferDesc { bytes: set.bytes, usage: platform.BUF_VERTEX }, kept_bytes(meshes).view_of())?
     r.kept.push(move set)
+    r.sun_shadows.kept_version += 1u64
     platform.KeptId { raw: r.kept.len().to_u32() }
 }
 
@@ -301,6 +303,7 @@ pub fn Renderer.release_poses(mut r: Renderer, id: platform.PosesId) needs { pla
     r.device.release_buffer(r.pose_table(id.raw)?.buffer)
     // What it stretched stays, for the balls of sets that still name it.
     r.poses[id.raw.to_u64() - 1].buffer = platform.BufferId {}
+    r.sun_shadows.kept_version += 1u64
 }
 
 /// The place of a live set.
@@ -314,6 +317,7 @@ pub fn Renderer.release_kept(mut r: Renderer, id: platform.KeptId) needs { platf
     let i = r.kept_at(id.raw)?
     r.device.release_buffer(r.kept[i].buffer)
     r.kept[i] = KeptSet {}
+    r.sun_shadows.kept_version += 1u64
 }
 
 // -------- in a frame --------

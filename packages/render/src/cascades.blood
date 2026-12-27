@@ -63,6 +63,73 @@ priv fn cascades_of(pane: platform.Viewport, to_sun: core.V3, s: platform.Shadow
 /// Things up to this much nearer to the sun than what a cascade shows still throw their shadow into it. Depth is even in a
 /// shadow map, and a float is exact to a fraction of a millimetre over this.
 priv const TOWARD_SUN: f32 = 2000.0f32
+/// The sun shadow texture goes after this many frames without shadows.
+priv const SUN_IDLE_FRAMES: u32 = 120u32
+/// Far cascades (`k >= 2`) snap to this many texels so their projection stays fixed across camera motion.
+priv const FAR_SNAP_TEXELS: f32 = 16.0f32
+
+/// Persistent sun shadow texture and per-cascade cache for far cascades (`k >= 2`) in single-pane views.
+pub struct SunShadows {
+    pub texture: platform.TextureId = platform.TextureId {}
+    pub width: u32 = 0u32
+    pub height: u32 = 0u32
+    pub idle: u32 = 0u32
+    /// A frame that draws into the texture has begun, and has not come through.
+    pub unsure: bool = false
+    /// Bumped when kept sets or poses are added or released.
+    pub kept_version: u64 = 0u64
+    pub valid: [bool; 4] = [false; 4]
+    pub non_empty: [bool; 4] = [false; 4]
+    pub draws: [[f32; 16]; 4] = [[0.0f32; 16]; 4]
+    pub kept_hash: [u64; 4] = [0u64; 4]
+    pub kept_ver: [u64; 4] = [0u64; 4]
+}
+
+pub fn SunShadows.forget(mut s: SunShadows) {
+    for i in 0..4 { s.valid[i] = false; s.non_empty[i] = false }
+}
+
+/// Makes or resizes the persistent sun shadow texture when shadows are active, and releases it after idle frames.
+pub fn Renderer.fit_sun_shadow(mut r: Renderer, c: Cascades) -> platform.TextureId needs { platform.Gpu } fails { core.Diagnostic } {
+    if r.sun_shadows.unsure { r.sun_shadows.forget() }
+    r.sun_shadows.unsure = false
+    let wanted = c.count > 0u32
+    r.sun_shadows.idle = if wanted { 0u32 } else { r.sun_shadows.idle + 1u32 }
+    let (w, h) = if wanted { (c.width(), c.height()) } else { (0u32, 0u32) }
+    if r.sun_shadows.texture.valid() && ((wanted && (r.sun_shadows.width != w || r.sun_shadows.height != h)) || r.sun_shadows.idle > SUN_IDLE_FRAMES) {
+        r.device.release_texture(r.sun_shadows.texture)
+        r.sun_shadows.texture = platform.TextureId {}
+        r.sun_shadows.width = 0u32
+        r.sun_shadows.height = 0u32
+        r.sun_shadows.forget()
+    }
+    if wanted && !r.sun_shadows.texture.valid() {
+        r.sun_shadows.forget()
+        r.sun_shadows.texture = r.device.texture(platform.TextureDesc { width: w, height: h, format: DEPTH, usage: platform.TEX_TARGET | platform.TEX_SAMPLED }, [])?
+        r.sun_shadows.width = w
+        r.sun_shadows.height = h
+    }
+    if wanted { r.sun_shadows.texture } else { r.no_shadow }
+}
+
+/// Hash of the kept draw list's shadow-casting identity (sets, part ranges, materials, no_shadow, live).
+pub fn Renderer.kept_shadow_hash(r: Renderer) -> u64 {
+    let h = stir(11u64, r.kept_draws.draws.len().to_u32())
+    for d in r.kept_draws.draws {
+        h = stir(h, d.kept)
+        h = stir(h, d.first_part)
+        h = stir(h, d.part_count)
+        h = stir(h, d.material)
+        h = stir(h, d.no_shadow)
+        h = stir(h, d.live)
+    }
+    h
+}
+
+pub fn mat_eq(a: [f32; 16], b: [f32; 16]) -> bool {
+    for i in 0..16 { if a[i] != b[i] { return false } }
+    true
+}
 
 priv fn split_cascades(pane: platform.Viewport, to_sun: core.V3, s: platform.Shadows, level: platform.Level) -> Cascades {
     let cam = pane.camera
@@ -80,15 +147,19 @@ priv fn split_cascades(pane: platform.Viewport, to_sun: core.V3, s: platform.Sha
     for i in 0..out.count.to_u64() {
         let end = out.ends[i]
         let (ahead, radius) = ball_around(begin, end, slant)
+        let snap = if i >= 2 { FAR_SNAP_TEXELS } else { 1.0f32 }
         // Room at the edge for the filter, so that it never reads the next tile. In fine steps, for a lens that zooms.
-        let room = SHADOW_SIZE.to_f32() / (SHADOW_SIZE.to_f32() - 2.0f32 * (2.0f32 * s.softness + 6.0f32))
+        let margin = 2.0f32 * s.softness + 6.0f32 + 0.5f32 * (snap - 1.0f32)
+        let room = SHADOW_SIZE.to_f32() / (SHADOW_SIZE.to_f32() - 2.0f32 * margin)
         let wide = std.f32.pow(2.0f32, std.f32.ceil(std.f32.log2(std.num.max(radius * room, 0.01f32)) * 32.0f32) / 32.0f32)
         let middle = cam.eye().add(axes.forward.scale(ahead))
         let texel = 2.0f32 * wide / SHADOW_SIZE.to_f32()
         // Turning about a fixed place of the world, and moving in whole texels, a texel always covers the same ground.
         let view = look_from(middle, to_sun, 0.0f32)
-        view[12] = std.f32.round(view[12] / texel) * texel
-        view[13] = std.f32.round(view[13] / texel) * texel
+        let step = texel * snap
+        view[12] = std.f32.round(view[12] / step) * step
+        view[13] = std.f32.round(view[13] / step) * step
+        if i >= 2 { view[14] = std.f32.round(view[14] / step) * step }
         let proj = [0.0f32; 16]
         proj[0] = 1.0f32 / wide
         proj[5] = 1.0f32 / wide
@@ -98,7 +169,11 @@ priv fn split_cascades(pane: platform.Viewport, to_sun: core.V3, s: platform.Sha
         out.draws[i] = mat_mul(proj, view)
         out.to_map[i] = in_tile(out.draws[i], out, i.to_u32())
         out.texels[i] = texel
-        out.middles[i] = middle
+        out.middles[i] = if i >= 2 {
+            core.V3.new(view[0], view[4], view[8]).scale(-view[12])
+                .add(core.V3.new(view[1], view[5], view[9]).scale(-view[13]))
+                .add(core.V3.new(view[2], view[6], view[10]).scale(-view[14]))
+        } else { middle }
         out.radii[i] = wide
         // The next one also has the part in which this one goes over into it.
         begin = end - (end - (if i == 0 { 0.0f32 } else { out.ends[i - 1] })) * s.blend

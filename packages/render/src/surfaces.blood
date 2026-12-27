@@ -214,6 +214,7 @@ pub fn Renderer.reload_surface_vertex(mut r: Renderer, surface: platform.Surface
     errdefer r.device.release_shader(base.vertex)
     let made = build_coats(mut r.device, old.shader, r.samples, base)?
     coats_there(mut r.device, mut made)?
+    r.sun_shadows.forget()
     r.lamp_shadows.forget()
     drop_coats(mut r.device, old)
     r.device.release_shader(old.vertex)
