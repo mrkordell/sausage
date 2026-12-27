@@ -342,7 +342,7 @@ priv fn LampPrints.reaches(p: LampPrints, b: core.V4) -> bool {
 
 /// Draws what has changed in the maps, and gives the texture for the surfaces.
 pub fn Renderer.draw_lamp_maps(mut r: Renderer, joints: [platform.JointMatrix], skinned: [platform.Words; 2]) -> platform.TextureId {
-    if r.lamp_shadows.count == 0 { return r.white }
+    if r.lamp_shadows.count == 0 { return r.no_shadow }
     let tile = lamp_shadow_budget(r.lamp_shadows.level).1
     let p = r.lamp_prints(joints, tile)
     r.lamp_shadows.unsure = true
@@ -515,7 +515,7 @@ priv fn Renderer.draw_lamp_map(mut r: Renderer, m: LampMap, f: u64, area: [f32; 
     }
     for _ in 0..4 { r.graph.data.push(0u32) }
     let view = r.graph.since(at)
-    let maps = Maps { shadow: r.white, occlusion: r.white, sky: r.white, lamps: r.white }
+    let maps = Maps { shadow: r.no_shadow, occlusion: r.white, sky: r.white, lamps: r.no_shadow }
     let texels = area[2]
     r.graph.pass(gpu.Pass { name: "lamp shadow", depth: r.lamp_shadows.texture, view: area, depth_load: .Load })
     r.graph.draw(platform.DrawCall { pipeline: r.pipelines.lamp_clear, count: 3u32 })

@@ -24,6 +24,14 @@ fn sun_visible(world: vec3f, n: vec3f) -> f32 {
     if metres >= reach {
         return 1.0;
     }
+    if frame.shadow.w < 1.5 {
+        let lit = tile_visible_one(0, world, n);
+        let over = 1.0 - (reach - metres) / max(reach * frame.shadow.y, 1e-4);
+        if over <= 0.0 {
+            return lit;
+        }
+        return mix(lit, 1.0, smoothstep(0.0, 1.0, over));
+    }
     let last = i32(frame.shadow.x + 0.5) - 1;
     var i = 0;
     var begin = 0.0;
@@ -46,6 +54,14 @@ fn sun_visible(world: vec3f, n: vec3f) -> f32 {
 
 // The map around what the camera looks at. Nothing outside of it has a shadow.
 fn one_map(world: vec3f, n: vec3f) -> f32 {
+    if frame.shadow.w < 1.5 {
+        let p = frame.cascades[0] * vec4f(world + n * frame.cascade_texels.x * 1.5, 1.0);
+        if any(p.xy < vec2f(0.0)) || any(p.xy > vec2f(1.0)) || p.z > 1.0 {
+            return 1.0;
+        }
+        let clamped = clamp(p.xy, frame.shadow_map.xy * 0.5, vec2f(1.0) - frame.shadow_map.xy * 0.5);
+        return textureSampleCompareLevel(shadow_map, shadow_cmp, clamped, p.z);
+    }
     if frame.shadow.z >= 2.5 {
         return tile_visible(0, world, n);
     }
@@ -69,7 +85,25 @@ fn one_map(world: vec3f, n: vec3f) -> f32 {
     return mix(lit, tile_visible(0, world, n), wider);
 }
 
+// One hardware-bilinear comparison tap inside tile `i`, clamped to the half-texel interior.
+fn tile_visible_one(i: i32, world: vec3f, n: vec3f) -> f32 {
+    let ndl = dot(n, frame.sun_dir.xyz);
+    let out = frame.cascade_texels[i] * 1.5 * sqrt(saturate(1.0 - ndl * ndl));
+    let p = frame.cascades[i] * vec4f(world + n * out, 1.0);
+    let corner = vec2f(f32(i & 1), f32(i >> 1u)) * SHADOW_TILE;
+    let at = p.xy / frame.shadow_map.xy;
+    if any(at < corner) || any(at > corner + SHADOW_TILE) || p.z > 1.0 {
+        return 1.0;
+    }
+    let clamped = clamp(at, corner + 0.5, corner + SHADOW_TILE - 0.5) * frame.shadow_map.xy;
+    return textureSampleCompareLevel(shadow_map, shadow_cmp, clamped, p.z);
+}
+
 fn tile_visible(i: i32, world: vec3f, n: vec3f) -> f32 {
+    // Distant cascades (far cascade on Medium, >72 m cascades on High) use one hardware-bilinear comparison tap.
+    if (frame.shadow.w < 2.5 && i >= 1) || i >= 2 {
+        return tile_visible_one(i, world, n);
+    }
     let soft = shadow_softness();
     // A slanted surface comes nearer to the sun within the filter's reach. Out along its normal it clears that.
     let ndl = dot(n, frame.sun_dir.xyz);

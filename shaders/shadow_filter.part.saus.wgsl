@@ -12,8 +12,8 @@ struct Softness {
 // By Shadows.softness and by RenderQuality.shadows.
 fn shadow_softness() -> Softness {
     let wide = frame.shadow.z + 1.0;
-    // Low 2, Medium 3, High up to 9 taps to a side.
-    let most = select(select(3.0, 2.0, frame.shadow.w < 1.5), f32(MAX_SHADOW_TAPS), frame.shadow.w > 2.5);
+    // Low/Medium 2, High up to 9 taps to a side (Low sun uses a single hardware-bilinear tap).
+    let most = select(2.0, f32(MAX_SHADOW_TAPS), frame.shadow.w > 2.5);
     let taps = clamp(i32(ceil(wide)), 2, i32(most));
     return Softness(min(wide, f32(taps)), taps);
 }
@@ -30,29 +30,33 @@ fn tap_weight(d: f32) -> f32 {
 fn filtered(map: texture_depth_2d, cmp: sampler_comparison, at: vec2f, corner: vec2f, side: f32, texel: vec2f, soft: Softness, z: f32) -> f32 {
     let base = floor(at);
     let f = at - base;
-    var where_x: array<f32, 9>;
-    var where_y: array<f32, 9>;
-    var much_x: array<f32, 9>;
-    var much_y: array<f32, 9>;
-    var sum = vec2f(0.0);
-    for (var k = 0; k < soft.taps; k++) {
-        let first = f32(2 * k + 1 - soft.taps);
-        let d = first - f;
-        let a = vec2f(tap_weight(d.x / soft.reach), tap_weight(d.y / soft.reach));
-        let b = vec2f(tap_weight((d.x + 1.0) / soft.reach), tap_weight((d.y + 1.0) / soft.reach));
-        let both = a + b;
-        let place = clamp(base + first + b / max(both, vec2f(1e-5)), corner, corner + side - 1.0) + 0.5;
-        where_x[k] = place.x * texel.x;
-        where_y[k] = place.y * texel.y;
-        much_x[k] = both.x;
-        much_y[k] = both.y;
-        sum += both;
-    }
+    let inv_reach = 1.0 / soft.reach;
+    let max_pos = corner + side - 1.0;
     var lit = 0.0;
+    var sum_y = 0.0;
+    var sum_x = 0.0;
     for (var y = 0; y < soft.taps; y++) {
+        let first_y = f32(2 * y + 1 - soft.taps);
+        let dy = first_y - f.y;
+        let ay = tap_weight(dy * inv_reach);
+        let by = tap_weight((dy + 1.0) * inv_reach);
+        let wy = ay + by;
+        let py = (clamp(base.y + first_y + by / max(wy, 1e-5), corner.y, max_pos.y) + 0.5) * texel.y;
+        sum_y += wy;
+        var row = 0.0;
+        var row_sum_x = 0.0;
         for (var x = 0; x < soft.taps; x++) {
-            lit += much_x[x] * much_y[y] * textureSampleCompareLevel(map, cmp, vec2f(where_x[x], where_y[y]), z);
+            let first_x = f32(2 * x + 1 - soft.taps);
+            let dx = first_x - f.x;
+            let ax = tap_weight(dx * inv_reach);
+            let bx = tap_weight((dx + 1.0) * inv_reach);
+            let wx = ax + bx;
+            let px = (clamp(base.x + first_x + bx / max(wx, 1e-5), corner.x, max_pos.x) + 0.5) * texel.x;
+            row_sum_x += wx;
+            row += wx * textureSampleCompareLevel(map, cmp, vec2f(px, py), z);
         }
+        lit += wy * row;
+        sum_x = row_sum_x;
     }
-    return lit / (sum.x * sum.y);
+    return lit / (sum_x * sum_y);
 }

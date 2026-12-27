@@ -136,6 +136,8 @@ pub struct Renderer {
     pub repeat: platform.SamplerId = platform.SamplerId {}
     pub nearest_repeat: platform.SamplerId = platform.SamplerId {}
     pub white: platform.TextureId = platform.TextureId {}
+    /// A 1x1 depth texture cleared to 1.0, bound in depth-comparison slots when sun or lamp shadows are absent.
+    pub no_shadow: platform.TextureId = platform.TextureId {}
     pub look: Look = Look {}
     pub light: Light = Light {}
     /// Of the next frame, if the game asked for its own.
@@ -223,6 +225,7 @@ priv fn open_renderer(look: Look) -> Renderer needs { platform.Gpu } fails { cor
     r.repeat = r.device.sampler(platform.SamplerDesc { linear: 1u32, repeat: 1u32 })?
     r.nearest_repeat = r.device.sampler(platform.SamplerDesc { repeat: 1u32 })?
     r.white = r.device.texture(platform.TextureDesc { format: .Rgba8Srgb }, [255u8, 255u8, 255u8, 255u8])?
+    r.no_shadow = r.device.texture(platform.TextureDesc { width: 1u32, height: 1u32, format: DEPTH, usage: platform.TEX_TARGET | platform.TEX_SAMPLED }, [])?
     let _ = r.device.settle(mut r.pipelines.ui[0], true)?
     for shape in [UiShape.Quads, UiShape.Glyphs] {
         let id = r.ui_pipeline(shape, 0u32, 0u64, Layering {})
@@ -733,7 +736,7 @@ priv fn Renderer.draw_flat_depth(mut r: Renderer, w: u32, h: u32, skinned: [plat
         r.graph.pass(gpu.Pass { name: "depth", depth: flat, view: pane.view, clear_depth: 0.0f32, depth_load: if i == 0 { .Clear } else { .Load } })
         if i > 0 { r.graph.draw(platform.DrawCall { pipeline: r.pipelines.far_depth, count: 3u32 }) }
         if r.stats.boxes > 0u32 { r.graph.draw(platform.DrawCall { pipeline: r.pipelines.box_depth, vertex_data: [pane.camera, platform.Words {}, platform.Words {}], ..r.boxes_call() }) }
-        let none = Maps { shadow: r.white, occlusion: r.white, sky: r.white, lamps: r.white }
+        let none = Maps { shadow: r.no_shadow, occlusion: r.white, sky: r.white, lamps: r.no_shadow }
         r.draw_meshes(.Depth, pane.camera, none, skinned)
         r.draw_kept(.Depth, i, .InView, pane.camera, none)
     }
@@ -742,7 +745,7 @@ priv fn Renderer.draw_flat_depth(mut r: Renderer, w: u32, h: u32, skinned: [plat
 
 priv fn Renderer.draw_shadows(mut r: Renderer, i: u64, shadow: platform.TextureId, skinned: [platform.Words; 2]) {
     let pane = r.panes[i]
-    let maps = Maps { shadow, occlusion: r.white, sky: r.white, lamps: r.white }
+    let maps = Maps { shadow, occlusion: r.white, sky: r.white, lamps: r.no_shadow }
     for k in 0u32..pane.cascades.count {
         let sun = pane.suns[k.to_u64()]
         r.graph.pass(gpu.Pass { name: "shadow", depth: shadow, view: pane.cascades.tile(k), depth_load: if k == 0u32 { .Clear } else { .Load } })
@@ -768,7 +771,7 @@ priv fn Renderer.draw_scene(mut r: Renderer, image: platform.TextureId, kind: u6
     r.draw_fights(s, skinned)?
     let samples = r.samples
     let c = r.panes[0].cascades
-    let shadow = if c.count > 0u32 { r.graph.transient(platform.TextureDesc { width: c.width(), height: c.height(), format: DEPTH }) } else { r.white }
+    let shadow = if c.count > 0u32 { r.graph.transient(platform.TextureDesc { width: c.width(), height: c.height(), format: DEPTH }) } else { r.no_shadow }
     let maps = Maps { shadow, occlusion, sky, lamps: r.draw_lamp_maps(joints, skinned) }
     let depth = r.graph.transient(platform.TextureDesc { width: s.scene_w, height: s.scene_h, format: DEPTH, samples })
     let hdr = r.graph.transient(platform.TextureDesc { width: s.scene_w, height: s.scene_h, format: HDR })
