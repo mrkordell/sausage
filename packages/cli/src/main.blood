@@ -441,6 +441,17 @@ pub fn main() -> u8 {
     }
 }
 
+/// The packages from elsewhere that package.lock names, which Blood wants on the machine before it builds, and does not get by itself. There
+/// already, it takes no time. When they do not come the command goes on, as it may need none of them.
+priv fn fetch_packages() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    let r = try { run_blood("pkg", ["pkg", "fetch"].to_vec())? } catch { core.Diagnostic { .. } => return }
+    if r.ok { return }
+    std.sys.Stdio.eprintln(core.Diagnostic {
+        code: "sync.no_packages", severity: "warning", path: "package.lock", message: "Blood could not get the packages that it names: ${"${r.stdout.trim()} ${r.stderr.trim()}".trim()}",
+        fix: "run `blood pkg fetch` here, with a network. It is needed once on each machine",
+    }.format_human())
+}
+
 priv fn maybe_auto_sync(engine_override: str, json_out: bool) -> Option<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
     let has_manifest = try {
         let _ = std.sys.Fs.lstat("sausage.toml")?
@@ -454,6 +465,7 @@ priv fn maybe_auto_sync(engine_override: str, json_out: bool) -> Option<u8> need
         // The other warnings are those of the verbs that they concern. After this one Blood itself may stop at a package.lock of
         // the other version, and that does not say what to do.
         for w in sync_project(".", root)?.warnings { if w.code == OTHER_TOOLCHAIN { std.sys.Stdio.eprintln(w.format_human()) } }
+        fetch_packages()
         .None
     } catch {
         core.Diagnostic { code, severity, path, field, message, expected, actual, did_you_mean, fix } => {

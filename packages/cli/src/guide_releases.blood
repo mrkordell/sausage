@@ -24,7 +24,7 @@ A release that a game names and that is not here:
 
 What is checked: an archive has to have the SHA-256 that both the release's own file and SHA256SUMS.txt say, from two places. One that its makers took back is not installed; one that is here already warns, and runs. Before anything is unpacked, every name in the archive is looked at.
 
-Offline: SAUSAGE_OFFLINE=1, or --offline for install and update. What is installed works without a network, but the first build of a game gets some packages of Blood's own.
+Offline: SAUSAGE_OFFLINE=1, or --offline for install and update. What is installed works without a network, but the first command in a game gets a few packages that Blood needs, once per machine.
 
 Damaged files: `sausage toolchain install ${ENGINE_VERSION} --force` puts the release there anew.
 

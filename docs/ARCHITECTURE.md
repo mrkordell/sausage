@@ -106,7 +106,8 @@ To raise it, keep the old version number for `--from`. If the installed Blood is
    `bun tools/release.ts bump X.Y.Z`, with the version that `VERSION` has already, then writes the new pin into the CLI.
 2. In `games/ragball`, `examples/fireflies`, `examples/sandbox_nav` and `examples/sandbox_scene`, run `blood toolchain use X.Y.Z`, `../../build/sausage sync` and `blood pkg update`. Repeat both rewrite commands with one `--in DIR` per game source directory to exclude generated files under `.sausage`. In `examples/dev_proof/fixture` only change the pin. Check its migrations in a synced copy.
 3. Write `packages/core/licenses/blood.txt` again, out of the licences in `~/.blood/toolchains/vX.Y.Z`.
-4. Run all of the checks in [AGENTS.md](../AGENTS.md). The tests of `packages/cli` name a game or a licence that was forgotten.
+4. Write the version and its SHA-256 into `tools/release/Dockerfile` and `.github/workflows/release.yml`. `bun tools/release.ts check` says when they are forgotten.
+5. Run all of the checks in [AGENTS.md](../AGENTS.md). The tests of `packages/cli` name a game or a licence that was forgotten.
 
 ### 3.2 The version of the engine
 
@@ -122,6 +123,16 @@ To raise it, keep the old version number for `--from`. If the installed Blood is
 **Commands work in any folder of a project.** `sausage` goes to the nearest `sausage.toml` above. Paths that you type count from your own folder.
 
 **Getting releases:** `sausage toolchain install|list|default|use|uninstall` and `sausage update`, which `sausage guide releases` explains. They run the system's `curl`, `tar` and SHA-256 program ([fetch.blood](../packages/cli/src/fetch.blood)), believe an archive only where two lists agree on it ([release.blood](../packages/cli/src/release.blood)), look at every name in it before they unpack it ([archive.blood](../packages/cli/src/archive.blood)), and put it in place with one rename ([install.blood](../packages/cli/src/install.blood)). A release that a game asks for and that is not there is only got after a yes at a terminal, or with `SAUSAGE_TOOLCHAIN_AUTO=1`. There is no public release yet, so for now these commands need `SAUSAGE_RELEASE_URL`.
+
+**Making a release:** say in [UPGRADE.md](UPGRADE.md) what a game has to change, under the new version. Then:
+
+- `bun tools/release.ts package` packs the archive for this system into `build/release`: the command, the packages without their own tests, each native library once, the guides, and the licences. The same files give the same bytes. The native libraries have to be built with `--with voice`.
+- `bun tools/release.ts verify ARCHIVE` installs it into an empty folder, and makes, tests, builds, plays and reloads games with it. It takes about a minute. On Linux it also refuses what needs a later glibc than 2.31, which an archive that is packed on a newer system does: `--any-glibc` leaves that out.
+- `bun tools/release.ts package --container` does both in Debian 11 ([Dockerfile](../tools/release/Dockerfile)), as for a real release on Linux. It takes the commit that is checked out, and plays nothing, as that system's software driver for Vulkan is too old. Run `verify --any-glibc` on the archive outside for that.
+- The tag `vX.Y.Z` starts [release.yml](../.github/workflows/release.yml), which does the same on GitHub, for Windows too. It publishes only when the variable `SAUSAGE_PUBLIC` is `yes` and somebody lets the environment `release` go on. Run by hand, it publishes nothing. The list of releases is kept in the branch `release-site`.
+- To take a release back, add its version to `revoked_versions` in `release/stable.json` on that branch, and raise `sequence` by one.
+
+People without `sausage` install with [install.sh](../tools/install/install.sh) or [install.ps1](../tools/install/install.ps1). These check an archive as `sausage toolchain install` does, and use the same locks. A change to one of the three has to go into all.
 
 An engine of another version than the program is refused (`toolchain.version_mismatch`): use the `build/sausage` of that checkout. `SAUSAGE_OFFLINE=1` also keeps Blood off the network.
 
