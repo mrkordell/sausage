@@ -487,12 +487,12 @@ test "sync copies what changed, drops what the engine dropped, and leaves the re
 test "where links cannot be made, a package gets a copy of its archives that follows the engine's" {
     provide { std.sys.MemFs } {
         let r = SyncReport {}
-        copy_vendor("/engine/net/vendor", "/game/net/vendor", mut r)?
+        copied_vendor(mut r)?
         assert file_exists("/game/net/vendor") && !file_exists("/game/net/vendor/lib")
         put("/engine/net/vendor/lib/enet.lib", "one")?
-        copy_vendor("/engine/net/vendor", "/game/net/vendor", mut r)?
+        copied_vendor(mut r)?
         put("/engine/net/vendor/lib/enet.lib", "two")?
-        copy_vendor("/engine/net/vendor", "/game/net/vendor", mut r)?
+        copied_vendor(mut r)?
         assert std.sys.Fs.read_text("/game/net/vendor/lib/enet.lib")? == "two" && r.copied == 2
     }
 }
@@ -594,4 +594,9 @@ test "a game that ships with Steam is told where libsteam_api goes, until it is 
         std.sys.write_text("/game/build/libsteam_api.so", "the owner's copy")?
         assert steam_note([app, steam], "/game/build/play", .Linux) == ""
     }
+}
+priv fn copied_vendor(mut r: SyncReport) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from = "/engine/net/vendor"
+    let files: Vec<VendorFile> = if file_exists(from) { files_below(from, "")? } else { [] }
+    reconcile(files.view_of(), "/game/net/vendor", true, mut r)?
 }

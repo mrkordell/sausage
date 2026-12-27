@@ -118,6 +118,13 @@ EXPORT size_t sausage_game_blood(uint8_t *out, size_t len) {
     return n;
 }
 #endif
+#ifdef ENGINE
+EXPORT size_t sausage_game_engine(uint8_t *out, size_t len) {
+    size_t n = sizeof ENGINE - 1 < len ? sizeof ENGINE - 1 : len;
+    memcpy(out, ENGINE, n);
+    return n;
+}
+#endif
 EXPORT uint64_t sausage_game_open(uint64_t api) {
 #ifdef TABLE
     if (((const SausageApi *)(uintptr_t)api)->version != TABLE) return UINT64_MAX;

@@ -156,6 +156,11 @@ pub struct Dev {
     pub dir: str = "."
     /// The engine's checkout.
     pub engine: str = ""
+    /// Which one that is, and what sausage.toml said of it at the start: no build goes on with another (staging.blood).
+    pub id: EngineId = EngineId {}
+    pub pin: Option<EnginePin> = .None
+    /// The descriptor of the lock that keeps other engines out of the project.
+    pub session: i32 = -1i32
     pub args: DevArgs = DevArgs {}
     /// The files and folders the game is built from. Anything else in the project may change freely, such as a log.
     pub sources: Vec<str> = ["."]
@@ -198,7 +203,7 @@ pub struct Dev {
 
 /// `sausage dev [--jsonl] [--headless] [--fixed-window] [--timeline] [--edit] [--perf CHANNELS] [--dvr SECONDS] [--text SIZE] [--mods DIR] [--simulate-missing PACKS]` (`--stop`: stop.blood): runs the game and reloads it on every edit. Returns the exit code.
 pub fn run_dev(p: Project, engine: str, setup: cook.Setup, args: [str], json_out: bool) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
-    let d = Dev { dir: p.dir.clone(), engine: engine.clone(), args: DevArgs { json: json_out }, art: Art { setup: setup.clone() } }
+    let d = Dev { dir: p.dir.clone(), engine: engine.clone(), args: DevArgs { json: json_out }, art: Art { setup: setup.clone() }, id: engine_id(engine), pin: pin_now(p.dir) }
     let code = try {
         d.args = parse_dev_args(args, json_out, p.dev)?
         check_dev_mods(p, d.args.mods)?
@@ -214,11 +219,13 @@ pub fn run_dev(p: Project, engine: str, setup: cook.Setup, args: [str], json_out
     }
     std.sys.Fs.remove_tree(join_path(p.dir, LIBS)) ?? ()
     if d.lock >= 0i32 { std.sys.Fs.remove(join_path(p.dir, RUNNER_PID)) ?? (); free_requests(d.lock) }
+    if d.session >= 0i32 { end_session(p.dir, d.session) }
     code
 }
 
 priv fn Dev.run(mut d: Dev, p: Project) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { core.Diagnostic, std.sys.IoError } {
     if missing_dev_archives(p) is .Some(e) { fail e }
+    d.session = begin_session(d.dir, d.id)?
     d.editor.there = !p.editor.is_empty()
     write_glue(p)?
     std.sys.Fs.make_dir_all(join_path(d.dir, REQUESTS))?
@@ -244,7 +251,7 @@ priv fn Dev.run(mut d: Dev, p: Project) -> u8 needs { std.sys.Fs, std.sys.Proces
     let art = d.follow_art()?
     if d.art.fault.is_empty() { art = ""; d.art.sent = 0u64 }
     let cmd = std.sys.command(std.sys.Fs.resolve(program_name(join_path(d.dir, RUNNER)))?)
-    cmd.args = ["--lib", first.clone(), "--blood", by, "--title", p.name.clone(), "--state-file", join_path(d.dir, ".sausage/dev/state.json"), "--assets", d.art.setup.out.clone(), "--font", join_path(d.dir, PANEL_FONT), "--engine", d.engine.clone()]
+    cmd.args = ["--lib", first.clone(), "--blood", by, "--engine-id", d.id.text(), "--title", p.name.clone(), "--state-file", join_path(d.dir, ".sausage/dev/state.json"), "--assets", d.art.setup.out.clone(), "--font", join_path(d.dir, PANEL_FONT), "--engine", d.engine.clone()]
     // For the changes that are made in the game's window. Without it that says so.
     if (try { Option.Some(std.sys.Process.self_path()?) } catch { std.sys.IoError { .. } => Option<str>.None }) is .Some(me) { cmd.args.push("--sausage"); cmd.args.push(me) }
     for x in d.args.pass_on() { cmd.args.push(x.clone()) }
@@ -388,8 +395,14 @@ priv fn Dev.build(mut d: Dev) -> str needs { std.sys.Fs, std.sys.Process, std.sy
     d.behind = true
     d.newest = UNSENT
     let lib = std.path.join(std.sys.Fs.resolve(join_path(d.dir, LIBS))?, "game-${d.builds}${std.os.DLL_SUFFIX}")
+    let other = Option<core.Diagnostic>.None
     let problem = try {
+        // First, as a later engine may have keys that this one does not know.
+        let pin = pin_now(d.dir)
+        if pin is .Some(_) { check_pin(d.pin.clone(), pin.clone())? }
         let p = load_project(d.dir)?
+        check_pin(d.pin.clone(), pin)?
+        check_staged(d.dir, d.id)?
         // The edit may name a package of the engine that the game did not use until now.
         let _ = sync_project(d.dir, d.engine, true)?
         write_glue(p)?
@@ -409,9 +422,9 @@ priv fn Dev.build(mut d: Dev) -> str needs { std.sys.Fs, std.sys.Process, std.sy
         words(r)
     } catch {
         std.sys.IoError { path, kind } => "${path}: ${kind}",
-        e => e.format_human(),
+        e => { if e.code == OTHER_ENGINE { other = .Some(e.clone()) }; e.format_human() },
     }
-    d.outcome = refusal(core.Diagnostic { code: "dev.build_failed", message: problem.clone(), fix: "fix what the compiler names; the game goes on without the edit" })
+    d.outcome = refusal(other ?? core.Diagnostic { code: "dev.build_failed", message: problem.clone(), fix: "fix what the compiler names; the game goes on without the edit" })
     d.say("build_failed", ",\"message\":${std.json.encode(problem)}", "build failed${if d.sent.is_empty() { "" } else { "; the game goes on without the edit" }}\n${problem}")?
     ""
 }

@@ -26,7 +26,7 @@ pub fn project_cook_setup(project: str, engine: str, game: bool = true, schema: 
     if !game { return s }
     if has_shaders(s.source) && engine_formats(engine) is .Some(has) {
         let forced = std.sys.Env.var("SAUSAGE_GPU_DRIVER") ?? ""
-        if driver_without_code(join_path(project, "sausage.toml"), engine, std.os.target(), forced, has, s.formats) is .Some(d) { fail d }
+        if driver_without_code(join_path(project, "sausage.toml"), engine, std.os.target(), forced, has, s.formats, file_exists(join_path(engine, RELEASE_MARK))) is .Some(d) { fail d }
     }
     if s.formats.dxil { s.dxc = find_dxc(engine, s.out)? }
     s
@@ -60,7 +60,7 @@ priv fn has_format(f: cook.Formats, name: str) -> bool { f.names().contains(name
 /// What refuses a game that will run here, if anything: a driver the engine may open whose code the game's shaders lack
 /// (`asked`), or a driver SAUSAGE_GPU_DRIVER asks for whose code either lacks. More formats than that, on either side, are
 /// fine: the engine opens no driver without its own code, and the game's are never read for one it does not open.
-pub fn driver_without_code(manifest: str, engine: str, os: std.os.Os, forced: str, has: cook.Formats, asked: cook.Formats) -> Option<core.Diagnostic> {
+pub fn driver_without_code(manifest: str, engine: str, os: std.os.Os, forced: str, has: cook.Formats, asked: cook.Formats, release: bool = false) -> Option<core.Diagnostic> {
     for (driver, format) in drivers_here(os, forced) {
         let (engine_has, game_has) = (has_format(has, format), has_format(asked, format))
         if game_has && (engine_has || forced.is_empty()) { continue }
@@ -72,7 +72,7 @@ pub fn driver_without_code(manifest: str, engine: str, os: std.os.Os, forced: st
                 code: "shader.formats_differ", path: manifest.clone(), field: "shaders.formats",
                 message: "SAUSAGE_GPU_DRIVER is ${driver}, and the engine's shaders have no code for it: they are cooked to ${std.text.join(has.names(), ", ")}",
                 expected: format.clone(), actual: std.text.join(has.names(), ", "),
-                fix: "in ${engine}, run `bun tools/build_shaders.ts --formats ${std.text.join(with, ",")}`; or unset SAUSAGE_GPU_DRIVER",
+                fix: if release { "unset SAUSAGE_GPU_DRIVER: a release of the engine has no code for that driver; a checkout of it can be given some" } else { "in ${engine}, run `bun tools/build_shaders.ts --formats ${std.text.join(with, ",")}`; or unset SAUSAGE_GPU_DRIVER" },
             })
         }
         let with = asked.names()
@@ -116,12 +116,14 @@ priv fn hex_digit(c: u8) -> Option<u8> {
     if c >= 48u8 && c <= 57u8 { .Some(c - 48u8) } else if c >= 97u8 && c <= 102u8 { .Some(c - 87u8) } else if c >= 65u8 && c <= 70u8 { .Some(c - 55u8) } else { .None }
 }
 
-/// The DXC to use, if there is one: an empty `path` is none.
+/// The DXC to use, if there is one: an empty `path` is none. After SAUSAGE_DXC comes the one beside the installed releases, which
+/// they share, and then that of a checkout.
 pub fn find_dxc(engine: str, out: str) -> cook.Dxc needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { core.Diagnostic } {
     let given = std.sys.Env.var("SAUSAGE_DXC") ?? ""
     // The Windows archive keeps each architecture in a folder of its own.
     let bin = if std.path.host_flavor() is .Windows { "bin/x64" } else { "bin" }
-    let path = if !given.is_empty() { given } else { "${engine}/.local/dxc/${bin}/${program_name("dxc")}" }
+    let shared = "${own_place().install}/tools/dxc/${bin}/${program_name("dxc")}"
+    let path = if !given.is_empty() { given } else if file_exists(shared) { shared } else { "${engine}/.local/dxc/${bin}/${program_name("dxc")}" }
     if given.is_empty() && !file_exists(path) { return cook.Dxc {} }
     cook.find_dxc(path, "${out}/dxc")?
 }

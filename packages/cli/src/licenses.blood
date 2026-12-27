@@ -93,7 +93,7 @@ pub fn licenses_of(project: str, shipped: [Shipped]) -> Licenses needs { std.sys
             l.missing.push(core.Diagnostic {
                 code: "build.missing_license", path: "${folder}/vendor/licenses/${library}.txt", message: "${library} ships with the game, and its licence is not there",
                 expected: "the text that has to come with it", actual: s.chain.clone(),
-                fix: if engines { "in the engine's folder, run ${builds(s.name)}" } else { "put it there, or into the game's folder as licenses/${library}.txt" },
+                fix: if engines { mend_natives(project, s.name) } else { "put it there, or into the game's folder as licenses/${library}.txt" },
             })
         }
     }

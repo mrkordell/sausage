@@ -136,7 +136,7 @@ pub enum VerbClass {
 /// What this program has to know of a command line to hand it over. It is the only part that it reads of one that may be for
 /// a later release.
 @derive(Eq)
-pub struct Glance { pub kind: VerbClass = .Loose, pub engine: str = "", pub json: bool = false, pub dir: str = "" }
+pub struct Glance { pub kind: VerbClass = .Loose, pub engine: str = "", pub json: bool = false, pub dir: str = "", pub stop: bool = false }
 
 pub fn glance(args: [str]) -> Glance {
     let g = Glance {}
@@ -164,6 +164,7 @@ pub fn glance(args: [str]) -> Glance {
         }
     }
     if verb == "sync" && !help { g.dir = second }
+    g.stop = verb == "dev" && stop && !help
     g
 }
 

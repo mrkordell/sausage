@@ -117,6 +117,10 @@ To raise it, keep the old version number for `--from`. If the installed Blood is
 - **`--engine PATH`, then `SAUSAGE_HOME`:** an engine's folder.
 - **`SAUSAGE_TOOLCHAIN`:** a version, or `local` for the program that was called.
 
+**While `sausage dev` runs, its engine stays.** Each sync says in `.sausage/staged-engine.json` which engine it brought, and each `sausage dev` holds a lock in `.sausage/dev/sessions/`. A command that would bring another engine is refused (`sync.dev_running`), a build after another pin too (`dev.other_engine`), and a library of another engine is not loaded (`hot.other_engine`). `sausage dev --stop` ends one of any version.
+
+**Commands work in any folder of a project.** `sausage` goes to the nearest `sausage.toml` above. Paths that you type count from your own folder.
+
 An engine of another version than the program is refused (`toolchain.version_mismatch`): use the `build/sausage` of that checkout. `SAUSAGE_OFFLINE=1` also keeps Blood off the network.
 
 ---

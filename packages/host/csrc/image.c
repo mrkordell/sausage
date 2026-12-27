@@ -265,6 +265,7 @@ typedef struct Image {
     uint32_t (*close)(uint64_t inst);
     /* Which Blood built it. Optional only so that the refusal of one without it can say so. */
     size_t (*blood)(uint8_t *out, size_t out_len);
+    size_t (*engine)(uint8_t *out, size_t out_len);
     /* Optional: a game that takes no requests of `sausage dev` has none. */
     uint64_t (*request)(uint64_t inst, const uint8_t *body, size_t body_len);
     /* Optional: a game without a binding for the visual editor has none (ADR 0093). */
@@ -329,6 +330,7 @@ uint64_t sausage_host_open(const uint8_t *path, size_t path_len) {
     *(void **)&im->read = need(lib, "sausage_game_read", &missing);
     *(void **)&im->close = need(lib, "sausage_game_close", &missing);
     *(void **)&im->blood = symbol(lib, "sausage_game_blood");
+    *(void **)&im->engine = symbol(lib, "sausage_game_engine");
     *(void **)&im->request = symbol(lib, "sausage_game_request");
     *(void **)&im->edit = symbol(lib, "sausage_game_edit");
     *(void **)&im->frame = symbol(lib, "sausage_game_frame");
@@ -353,6 +355,9 @@ size_t sausage_host_error(uint8_t *out, size_t out_len) { return copy_text(g_err
 uint32_t sausage_host_abi(uint64_t h) { return IMAGE(h)->abi(); }
 size_t sausage_host_blood(uint64_t h, uint8_t *out, size_t out_len) {
     return IMAGE(h)->blood ? IMAGE(h)->blood(out, out_len) : 0;
+}
+size_t sausage_host_engine(uint64_t h, uint8_t *out, size_t out_len) {
+    return IMAGE(h)->engine ? IMAGE(h)->engine(out, out_len) : 0;
 }
 uint64_t sausage_host_game_open(uint64_t h, uint64_t api) { return IMAGE(h)->open(api); }
 uint32_t sausage_host_game_load(uint64_t h, uint64_t inst, uint32_t format, const uint8_t *state,

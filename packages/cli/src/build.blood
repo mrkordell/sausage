@@ -107,7 +107,7 @@ pub fn missing_archive(project: str, name: str, path: str) -> Option<core.Diagno
     if !file_exists(vendor) || file_exists("${vendor}/lib") { return .None }
     .Some(core.Diagnostic {
         code: "build.missing_archives", path: std.sys.Fs.read_link(vendor) ?? vendor,
-        message: "the native libraries of ${name} are not built", fix: "in the engine's folder, run ${builds(name)}",
+        message: "the native libraries of ${name} are not built", fix: mend_natives(project, name),
     })
 }
 

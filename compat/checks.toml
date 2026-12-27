@@ -331,6 +331,13 @@ covers = ["examples/dev_proof", "packages/cli", "packages/runner", "packages/hos
 minutes = 2
 
 [[check]]
+id = "dev-proof-engines"
+about = "While `sausage dev` runs, no other engine gets into the project, and it ends from any folder of the project and for any version (ADR 0104)"
+run = "blood run examples/dev_proof -- --engines"
+covers = ["examples/dev_proof", "packages/cli", "packages/runner", "packages/host", "packages/core"]
+minutes = 2
+
+[[check]]
 id = "dev-proof-seats"
 about = "A game that seats its own pads: one table of `sausage pad` steps gives the same seats under `sausage dev` as in its app"
 run = "blood run examples/dev_proof -- --seats"

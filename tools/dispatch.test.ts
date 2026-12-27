@@ -101,3 +101,17 @@ test.skipIf(WINDOWS).each(["SIGTERM", "SIGINT", "SIGHUP"] as const)("a %s sent t
   expect(heard).toContain(signal);
   expect(await child.exited).toBe(43);
 });
+
+test.skipIf(WINDOWS)("a folder below the project's is as good as that, for this engine's own commands", () => {
+  // It is an installed release, so it may not run with a checkout: what it says of that shows which paths it understood.
+  pin("[project]\nname = \"x\"\n");
+  const below = join(game, "sim");
+  mkdirSync(join(below, "engine/packages/core"), { recursive: true });
+  writeFileSync(join(below, "engine/packages/core/package.blood"), "");
+  const r = sausage(["check", "--json", "--engine", "engine"], below);
+  expect(r.code).toBe(2);
+  expect(JSON.parse(r.out)).toMatchObject({ code: "toolchain.version_mismatch", path: join(below, "engine") });
+  expect(JSON.parse(sausage(["check", "--json"], below, { SAUSAGE_HOME: "engine" }).out)).toMatchObject({ code: "toolchain.version_mismatch", path: join(below, "engine") });
+  expect(sausage(["x"], below).out).toBe(sausage(["x"]).out);
+  expect(JSON.parse(sausage(["dev", "--stop", "--json"], below).out)).toMatchObject({ ok: true, stopped: false });
+});
