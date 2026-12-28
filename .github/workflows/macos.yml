@@ -59,10 +59,11 @@ jobs:
           retention-days: 14
       # Also after a failure: until all of this passes on a Mac, that is each run.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ !cancelled() && steps.deps.outputs.cache-hit != 'true' && hashFiles('vendor/install/stamps/opus') != '' }}
+        if: ${{ !cancelled() && steps.deps.outputs.cache-hit != 'true' && hashFiles('vendor/install/stamps/*') != '' }}
         with:
           path: vendor/install
-          key: ${{ steps.deps.outputs.cache-primary-key }}
+          # Opus is the last one. Without it, what is there gets a name that only `restore-keys` finds.
+          key: ${{ steps.deps.outputs.cache-primary-key }}${{ hashFiles('vendor/install/stamps/opus') == '' && format('-part-{0}', github.run_id) || '' }}
       - if: ${{ !cancelled() }}
         run: blood cache prune --max-gb 2 && du -sh ~/.cache/blood
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
