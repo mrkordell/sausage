@@ -1,0 +1,462 @@
+/// Headings, words and figures in the fonts of a theme. A `TypeSpec` is what one text wants on top of its `TextRole`; the
+/// theme stays as it is, and what comes out is a `Style` for any widget:
+///
+///     let title = v.typeset(theme, theme.heading(.Section))
+///     let note = v.typeset(theme, ui.TypeSpec { role: .Small, color: .Some(theme.colors.muted) })
+///     let sum = v.typeset(theme, ui.TypeSpec { role: .Number, scale: 0.8 })
+///     v.text("title", "Totals", title)
+///     v.text("note", "of this round", note)
+///     v.number("a", "1,204", sum, .Fill)      // digits of one width, at the right edge of the column
+///     v.number("b", "11,318", sum, .Fill)
+namespace ui
+
+/// Pixels to an em, as `ThemeTokens.check` allows them.
+priv const TYPE_LEAST: f32 = 1.0f32
+priv const TYPE_MOST: f32 = 1000.0f32
+/// For a role whose own size is none.
+priv const TYPE_FALLBACK: f32 = 20.0f32
+
+/// How deep in a page a heading is.
+@derive(Copy, Eq, std.Json)
+pub enum HeadingLevel {
+    /// In the theme's `title`.
+    Page,
+    /// In its `heading`.
+    Section,
+    /// In its `heading` too, with a size midway between `heading` and `body`.
+    Subsection,
+}
+
+/// How a text differs from its role in the theme. Left out, everything is the role's own.
+@derive(Copy, Eq)
+pub struct TypeSpec {
+    pub role: TextRole = .Body
+    /// Pixels to an em, 1 to 1000. 0 is the role's size.
+    pub size: f32 = 0.0f32
+    /// Times that size, 0.1 to 10, such as the player's wish for larger text. The result stays within 1 to 1000 pixels.
+    pub scale: f32 = 1.0f32
+    /// Instead of the theme's `text`.
+    pub color: Option<Color> = .None
+    /// Instead of the role's outline, glow, shadow and shader, with sizes as they are here. The role's own grow and shrink
+    /// with the letters.
+    pub paint: Option<TextPaint> = .None
+}
+
+/// The heading of a level. For a larger one: `TypeSpec { scale: 1.2, ..theme.heading(.Section) }`.
+pub fn ThemeTokens.heading(t: ThemeTokens, level: HeadingLevel) -> TypeSpec {
+    match level {
+        .Page => TypeSpec { role: .Title },
+        .Section => TypeSpec { role: .Heading },
+        .Subsection => TypeSpec { role: .Heading, size: (t.fonts.heading.size + t.fonts.body.size) * 0.5f32 },
+    }
+}
+
+priv fn type_size_ok(x: f32) -> bool { x >= TYPE_LEAST && x <= TYPE_MOST }
+priv fn type_scale_ok(x: f32) -> bool { x >= 0.1f32 && x <= 10.0f32 }
+
+/// Where a theme file has the role.
+priv fn type_path(role: TextRole) -> str {
+    match role { .Title => "fonts.title", .Heading => "fonts.heading", .Body => "fonts.body", .Small => "fonts.small", .Number => "fonts.number" }
+}
+
+/// As `ThemeTokens.check` allows the parts of a color.
+priv fn type_color_ok(c: Color) -> bool { type_part_ok(c.r) && type_part_ok(c.g) && type_part_ok(c.b) && type_part_ok(c.a) }
+priv fn type_part_ok(x: f32) -> bool { x >= 0.0f32 && x <= 1.0f32 }
+/// The color that was asked for, or the role's where there is none that can be.
+priv fn type_color(asked: Option<Color>, own: Color) -> Color {
+    if asked is .Some(c) { if type_color_ok(c) { return c } }
+    own
+}
+
+/// How many things `type_fault` looks at.
+priv const TYPE_CHECKS: u64 = 5
+
+/// What is wrong with one part of `spec`: its size, scale, color, outline color or shadow color.
+priv fn type_fault(spec: TypeSpec, part: u64) -> Option<core.Diagnostic> {
+    match part {
+        0 => if spec.size != 0.0f32 && !type_size_ok(spec.size) {
+            return .Some(core.Diagnostic { code: "ui.bad_type_size", path: type_path(spec.role), field: "size", message: "text cannot have this size", expected: "${TYPE_LEAST} to ${TYPE_MOST}, or 0 for the size of the role", actual: "${spec.size}", fix: "leave size out for the size of the role" })
+        },
+        1 => if !type_scale_ok(spec.scale) {
+            return .Some(core.Diagnostic { code: "ui.bad_type_scale", path: type_path(spec.role), field: "scale", message: "text cannot be scaled by this", expected: "0.1 to 10", actual: "${spec.scale}", fix: "check what it is computed from, or leave scale out for 1" })
+        },
+        2 => if spec.color is .Some(c) { return type_color_fault(spec.role, "color", c) },
+        3 => if spec.paint is .Some(p) { return type_color_fault(spec.role, "paint.outline", p.outline) },
+        _ => if spec.paint is .Some(p) { return type_color_fault(spec.role, "paint.shadow", p.shadow) },
+    }
+    .None
+}
+priv fn type_color_fault(role: TextRole, field: str, c: Color) -> Option<core.Diagnostic> {
+    if type_color_ok(c) { return .None }
+    .Some(core.Diagnostic { code: "ui.bad_type_color", path: type_path(role), field: field.clone(), message: "a part of this color is out of range", expected: "0 to 1 in each part", actual: "r ${c.r}, g ${c.g}, b ${c.b}, a ${c.a}", fix: "check what it is computed from, or leave it out for the color of the role" })
+}
+
+/// The style of `spec`, with a size, scale or color that cannot be left out.
+priv fn type_style(t: ThemeTokens, spec: TypeSpec, fonts: Fonts) -> Style {
+    let base = t.text(spec.role, fonts)
+    let own = if type_size_ok(base.size) { base.size } else { TYPE_FALLBACK }
+    let asked = if type_size_ok(spec.size) { spec.size } else { own }
+    let size = std.f32.clamp(asked * if type_scale_ok(spec.scale) { spec.scale } else { 1.0f32 }, TYPE_LEAST, TYPE_MOST)
+    let (k, p) = (size / own, base.text_paint)
+    let grown = TextPaint { outline_px: p.outline_px * k, glow_px: p.glow_px * k, shadow_offset: core.V2.new(p.shadow_offset.x * k, p.shadow_offset.y * k), ..p }
+    let paint = if spec.paint is .Some(own_paint) {
+        TextPaint { outline: type_color(.Some(own_paint.outline), p.outline), shadow: type_color(.Some(own_paint.shadow), p.shadow), ..own_paint }
+    } else { grown }
+    Style { size, scale: size * 0.1f32, color: type_color(spec.color, base.color), text_paint: paint, ..base }
+}
+
+/// The style of a text for `View.text`, `Style`-taking controls and `View.number`. With an empty `spec` it is
+/// `t.text(role, fonts)`. Fails on a size, scale or color that cannot be; `View.typeset` tells it and goes on.
+pub fn ThemeTokens.typeset(t: ThemeTokens, spec: TypeSpec, fonts: Fonts) -> Style fails { core.Diagnostic } {
+    for i in 0..TYPE_CHECKS { if type_fault(spec, i) is .Some(d) { fail d } }
+    type_style(t, spec, fonts)
+}
+
+/// The same in the fonts of this view. Each size, scale or color that cannot be is told in `ctx.faults` and is the role's
+/// instead. Call it after `begin`, which clears the faults.
+pub fn View.typeset<Msg: Copy>(mut v: View<Msg>, t: ThemeTokens, spec: TypeSpec) -> Style {
+    for i in 0..TYPE_CHECKS { if type_fault(spec, i) is .Some(d) { tell(mut v.ctx, d) } }
+    type_style(t, spec, v.ctx.fonts)
+}
+
+// -------- figures --------
+
+/// A glyph of a number, with its pen in ems from the start of the line.
+@derive(Copy)
+priv struct NumberGlyph { ch: u32, face: u32, glyph: text.FontGlyph, x: f32 }
+
+priv fn number_digit(ch: u32) -> bool { ch >= 48u32 && ch <= 57u32 }
+
+/// Shows as nothing, which is right for it: a space between groups of digits is no missing sign. As `text.Kit` has it.
+priv fn number_blank(ch: u32) -> bool {
+    ch == 32u32 || ch >= 9u32 && ch <= 13u32 || ch == 0xA0u32 || ch >= 0x2000u32 && ch <= 0x200Bu32 || ch == 0x202Fu32 || ch == 0x205Fu32 || ch == 0x2060u32 || ch == 0x3000u32
+}
+/// A blank that takes no room.
+priv fn number_hairline(ch: u32) -> bool { ch == 0x200Bu32 || ch == 0x2060u32 }
+priv fn number_ink(r: core.Rect) -> bool { r.w > 0.0f32 && r.h > 0.0f32 }
+
+/// The font's own glyph for `ch` among figures: the tabular one where it has that, which the last part says. None where the
+/// font has not the character, or nothing to see for it.
+priv fn number_form(m: text.FontMetrics, ch: u32) -> Option<(u32, text.FontGlyph, bool)> {
+    let .Some((face, plain)) = m.glyph(ch) else { return .None }
+    let (form, own) = (plain, false)
+    if m.face(face) is .Some(f) {
+        for i in 0..f.tabular.len() { if f.tabular[i].ch == ch { form = f.tabular[i]; own = true } }
+    }
+    if !number_blank(ch) && !number_ink(form.bounds) { return .None }
+    .Some((face, form, own))
+}
+
+/// What the font shows for a character that it has not: U+FFFD or a question mark, as `text.Kit` does.
+priv fn number_mark(m: text.FontMetrics) -> Option<(u32, text.FontGlyph)> {
+    for ch in [0xFFFDu32, 63u32] {
+        if m.glyph(ch) is .Some((face, g)) { if number_ink(g.bounds) { return .Some((face, g)) } }
+    }
+    .None
+}
+
+/// The room of every digit, in ems: that of the widest as it is shown.
+priv fn number_cell(m: text.FontMetrics) -> f32 {
+    let widest = 0.0f32
+    for ch in 48u32..=57u32 {
+        if number_form(m, ch) is .Some((_, g, _)) { widest = std.f32.max(widest, g.advance) }
+        else if number_mark(m) is .Some((_, g)) { widest = std.f32.max(widest, g.advance) }
+    }
+    if widest > 0.0f32 { return widest }
+    if m.face(0u32) is .Some(f) { if f.max_digit_advance > 0.0f32 { return f.max_digit_advance } }
+    0.5f32
+}
+
+/// In place of a character that the font has not: room for a blank, and the font's mark for any other.
+priv fn number_stand_in(m: text.FontMetrics, ch: u32, cell: f32) -> (u32, text.FontGlyph) {
+    if !number_blank(ch) { if number_mark(m) is .Some(found) { return found } }
+    // A figure space is as wide as a digit.
+    let advance = if number_hairline(ch) { 0.0f32 } else if ch == 0x2007u32 { cell } else { 0.5f32 }
+    (0u32, text.FontGlyph { ch, advance, bounds: core.Rect {} })
+}
+
+/// Every glyph of a line whose digits are `cell` ems wide, each in the middle of its own, and how wide the line is. What is
+/// shown in another width or glyph than its usual one takes no kerning, as in `text.LayoutOptions.tabular_digits`.
+priv fn each_number_glyph(m: text.FontMetrics, line: [u8], cell: f32, put: NumberGlyph -> ()) -> f32 {
+    let (pen, at, last, kerns) = (0.0f32, 0u64, (0u32, 0u32), false)
+    while at < line.len() {
+        let (ch, next) = char_at(line, at)
+        at = next
+        let digit = number_digit(ch)
+        let (face, glyph, own) = if number_form(m, ch) is .Some(found) { found } else {
+            let (other, mark) = number_stand_in(m, ch, cell)
+            (other, mark, true)
+        }
+        let usual = !digit && !own
+        if usual && kerns && last.0 == face { pen += m.kern(face, last.1, ch) }
+        put(NumberGlyph { ch, face, glyph, x: pen + if digit { (cell - glyph.advance) * 0.5f32 } else { 0.0f32 } })
+        pen += if digit { cell } else { glyph.advance }
+        last = (face, ch)
+        kerns = usual
+    }
+    pen
+}
+
+/// What a number is drawn in: the built-in letters, the cells of `Context.mono`, or a font by its place in `Fonts`.
+@derive(Copy, Eq)
+priv enum NumberIn { Letters, Cells, Font(u64) }
+
+/// What the style asks for.
+priv fn number_asked<Msg: Copy>(c: Context<Msg>, st: Style) -> NumberIn {
+    let raw = st.font.raw.to_u64()
+    if c.mono is .Some(_) { .Cells } else if raw == 0 || raw > c.fonts.list.len() { .Letters } else { .Font(raw - 1) }
+}
+
+/// Whether the built-in letters have it.
+priv fn number_in_letters(ch: u32) -> bool {
+    if ch >= 128u32 { return false }
+    let rows = glyph_rows(ch.to_u8())
+    for i in 0..7 { if rows[i] != 0u8 { return true } }
+    false
+}
+/// Whether the `Mono` has it, and how many cells it takes.
+priv fn number_in_cells<Msg: Copy>(c: Context<Msg>, ch: u32) -> Option<u32> {
+    if c.mono is .Some(m) {
+        if m.glyphs.lookup(ch) is .Some(g) { if number_blank(ch) || number_ink(g.bounds) { return .Some(g.cells) } }
+    }
+    .None
+}
+/// Whether `ch` shows as it should.
+priv fn number_has<Msg: Copy>(c: Context<Msg>, from: NumberIn, ch: u32) -> bool {
+    if number_blank(ch) { return true }
+    match from {
+        .Letters => number_in_letters(ch),
+        .Cells => number_in_cells(c, ch) is .Some(_),
+        .Font(at) => number_form(c.fonts.list[at].metrics, ch) is .Some(_),
+    }
+}
+priv fn number_covers<Msg: Copy>(c: Context<Msg>, from: NumberIn, line: [u8]) -> bool {
+    let at = 0u64
+    while at < line.len() {
+        let (ch, next) = char_at(line, at)
+        if !number_has(c, from, ch) { return false }
+        at = next
+    }
+    true
+}
+
+/// A size that text can be drawn in, so that no width comes out infinite.
+priv fn number_px_ok(x: f32) -> bool { x > 0.0f32 && x <= 1.0e6f32 }
+/// Whether what the letters go by is a size: `scale` for the built-in ones, `size` or `scale` for a font, and nothing for a
+/// `Mono`, which has its own.
+priv fn number_size_ok(from: NumberIn, st: Style) -> bool {
+    match from { .Letters => number_px_ok(st.scale), .Cells => true, .Font(_) => number_px_ok(em_of(st)) }
+}
+
+/// What a line is drawn in, and the style for it, whose size and scale can both be. A line with a character that neither its
+/// font nor a mark in it can show is in the built-in letters as a whole. Measuring and drawing both go by this.
+priv fn number_plan<Msg: Copy>(c: Context<Msg>, line: [u8], st: Style) -> (NumberIn, Style) {
+    let asked = number_asked(c, st)
+    let scale = if number_px_ok(st.scale) { st.scale } else if number_px_ok(st.size) { st.size * 0.1f32 } else { TYPE_FALLBACK * 0.1f32 }
+    let .Font(at) = asked else { return (asked, Style { scale, ..st }) }
+    let size = if number_size_ok(asked, st) { em_of(st) } else { TYPE_FALLBACK }
+    if number_mark(c.fonts.list[at].metrics) is .None && !number_covers(c, asked, line) {
+        return (.Letters, Style { font: FontId {}, size, scale: size * 0.1f32, ..st })
+    }
+    (asked, Style { size, scale, ..st })
+}
+
+/// The characters of a line that `from` has not, by name: eight of them, for a diagnostic.
+priv fn number_fault<Msg: Copy>(c: Context<Msg>, from: NumberIn, line: [u8], key: str) -> core.Diagnostic {
+    let (missing, at): (Vec<u32>, u64) = ([], 0u64)
+    while at < line.len() && missing.len() < 8 {
+        let (ch, next) = char_at(line, at)
+        if !number_has(c, from, ch) && !missing.contains(ch) { missing.push(ch) }
+        at = next
+    }
+    let name = match from { .Letters => "the built-in letters", .Cells => "the Mono", .Font(i) => "the font '${c.fonts.list[i].name}'" }
+    let shown = std.text.join([number_name(ch) for ch in missing], ", ")
+    core.Diagnostic { code: "ui.missing_glyph", path: key.clone(), field: "font", message: "${name} cannot show all of this number", expected: "a font with every character of it", actual: shown, fix: "cook them into the font's atlas, or give the number another font; until then a mark stands for each" }
+}
+priv fn number_name(ch: u32) -> str {
+    let hex = std.bytes.Bytes.new()
+    hex.push_hex(ch.to_u64(), if ch > 0xFFFFu32 { 6u64 } else { 4u64 }, .Lower)
+    "'${std.text.from_scalar(ch)}' (U+${std.text.from_utf8_lossy(hex.view_of())})"
+}
+
+/// Whether `tell` would leave it out: asked first, as a column of numbers should not write the same words for each row.
+priv fn number_told<Msg: Copy>(c: Context<Msg>, code: str, path: str, field: str) -> bool {
+    c.faults.len() >= MAX_FAULTS || c.faults.any({ f => f.code == code && f.path == path && f.field == field })
+}
+
+/// The bytes from `from` to `to` of the view's text as the built-in letters can show them, which have one byte to a cell: a
+/// space for any blank and a question mark for what they have not. Where all is well it is the same place.
+priv fn push_letters<Msg: Copy>(mut v: View<Msg>, from: u64, to: u64) -> (u32, u32) {
+    let plain = true
+    for i in from..to { if v.ctx.text_buf[i] != 32u8 && !number_in_letters(v.ctx.text_buf[i].to_u32()) { plain = false } }
+    if plain { return (from.to_u32(), (to - from).to_u32()) }
+    let (off, at) = (v.ctx.text_buf.len(), 0u64)
+    while at < to - from {
+        let (ch, next) = char_at(v.ctx.text_buf[from..to], at)
+        at = next
+        if number_hairline(ch) { continue }
+        v.ctx.text_buf.push(if number_blank(ch) { 32u8 } else if number_in_letters(ch) { ch.to_u8() } else { 63u8 })
+    }
+    (off.to_u32(), (v.ctx.text_buf.len() - off).to_u32())
+}
+
+/// How large a line is in the `Mono`, where what it has not takes one cell.
+priv fn number_cells<Msg: Copy>(c: Context<Msg>, line: [u8]) -> (f32, f32) {
+    let (n, at) = (0u32, 0u64)
+    while at < line.len() {
+        let (ch, next) = char_at(line, at)
+        n += number_in_cells(c, ch) ?? if number_hairline(ch) { 0u32 } else { 1u32 }
+        at = next
+    }
+    if c.mono is .Some(m) { (n.to_f32() * m.cell, m.line) } else { (0.0f32, 0.0f32) }
+}
+
+/// A line in the `Mono`: as one text where it has all of it, and else as a row, with a hollow box for each character that it
+/// has not and room for each blank. A `Mono` need not have a question mark.
+priv fn push_cells<Msg: Copy>(mut v: View<Msg>, id: u64, from: u64, to: u64, st: Style) {
+    let (_, line) = number_cells(v.ctx, v.ctx.text_buf[from..to])
+    let (cell, cap) = if v.ctx.mono is .Some(m) { (m.cell, m.cap * m.size) } else { (0.0f32, 0.0f32) }
+    let (at, run, split) = (0u64, 0u64, false)
+    while at < to - from {
+        let (ch, next) = char_at(v.ctx.text_buf[from..to], at)
+        if number_in_cells(v.ctx, ch) is .None {
+            if !split {
+                let _ = open_node(mut v, Node { kind: .Row, id, box_cfg: Box { h: .Fixed(line), align: .Center }, text_off: from.to_u32(), text_len: (to - from).to_u32() })
+                split = true
+            }
+            push_cell_run(mut v, id, from + run, from + at, st)
+            let border_px = if number_blank(ch) || st.color.a <= 0.0f32 { 0.0f32 } else { std.f32.max(1.0f32, std.f32.round(cell * 0.125f32)) }
+            let w = if number_hairline(ch) { 0.0f32 } else { cell }
+            let _ = push_node(mut v, Node { kind: .Rect, id: hash_key(id ^ (from + at), "box"), box_cfg: Box { w: .Fixed(w), h: .Fixed(cap), style: Style { border: st.color, border_px, ..Style {} } } })
+            run = next
+        }
+        at = next
+    }
+    if split {
+        push_cell_run(mut v, id, from + run, to, st)
+        shut(mut v)
+    } else { let _ = push_node(mut v, Node { kind: .Text, id, box_cfg: Box { style: st }, text_off: from.to_u32(), text_len: (to - from).to_u32() }) }
+}
+priv fn push_cell_run<Msg: Copy>(mut v: View<Msg>, id: u64, from: u64, to: u64, st: Style) {
+    if from == to { return }
+    let _ = push_node(mut v, Node { kind: .Text, id: hash_key(id ^ from, "run"), box_cfg: Box { style: st }, text_off: from.to_u32(), text_len: (to - from).to_u32() })
+}
+
+/// Adds the glyphs of a line in one color, with the corner of its box at (x, y).
+priv fn put_number(m: text.FontMetrics, line: [u8], cell: f32, em: f32, x: f32, y: f32, c: Color, mut out: Vec<platform.GlyphQuad>) {
+    let (_, cap, tall) = measure_font(m, line, em)
+    let base = y + (tall + cap) * 0.5f32
+    let _ = each_number_glyph(m, line, cell) { n =>
+        let g = n.glyph
+        if number_ink(g.bounds) && !number_blank(n.ch) {
+            let tex = if m.face(n.face) is .Some(f) { f.tex } else { 0u32 }
+            out.push(platform.GlyphQuad {
+                x: x + (n.x + g.bounds.x) * em, y: base + g.bounds.y * em, w: g.bounds.w * em, h: g.bounds.h * em,
+                u0: g.uv.x, v0: g.uv.y, u1: g.uv.x + g.uv.w, v1: g.uv.y + g.uv.h, r: c.r, g: c.g, b: c.b, a: c.a, tex,
+            })
+        }
+    }
+}
+
+/// The same with the shadow under it and the paint of `st`, as `emit_label` has them, at (0, 0).
+priv fn paint_number(m: text.FontMetrics, line: [u8], cell: f32, st: Style, time: f32, mut out: Vec<platform.GlyphQuad>) {
+    if st.color.a <= 0.0f32 { return }
+    let (em, p) = (em_of(st), sound_paint(st.text_paint))
+    let outlined = p.outline.a > 0.0f32
+    if p.shadow.a > 0.0f32 {
+        let from = out.len()
+        put_number(m, line, cell, em, p.shadow_offset.x, p.shadow_offset.y, p.shadow, mut out)
+        let edge = if outlined { p.shadow } else { Color.transparent() }
+        for i in from..out.len() {
+            out[i] = platform.GlyphQuad { out_r: edge.r, out_g: edge.g, out_b: edge.b, out_a: edge.a, p0: p.outline_px, p1: p.glow_px, time, glyph_index: (i - from).to_u32(), ..out[i] }
+        }
+    }
+    let from = out.len()
+    put_number(m, line, cell, em, 0.0f32, 0.0f32, st.color, mut out)
+    if !outlined && !p.fx.valid() { return }
+    let look = if p.fx.valid() { p.params } else { [p.outline_px, p.glow_px, 0.0f32, 0.0f32] }
+    let o = p.outline
+    for i in from..out.len() {
+        out[i] = platform.GlyphQuad { out_r: o.r, out_g: o.g, out_b: o.b, out_a: o.a, fx: p.fx.raw, p0: look[0], p1: look[1], p2: look[2], p3: look[3], time, glyph_index: (i - from).to_u32(), ..out[i] }
+    }
+}
+
+/// The width and height of a line in a font of `Fonts`, in pixels.
+priv fn number_extent(m: text.FontMetrics, line: [u8], cell: f32, em: f32) -> (f32, f32) {
+    let wide = each_number_glyph(m, line, cell) { _n => () }
+    (wide * em, measure_font(m, line, em).2)
+}
+
+/// How much room `View.number` takes for `figures`, without `style.pad`: for a column as wide as its widest number.
+pub fn View.measure_number<Msg: Copy>(mut v: View<Msg>, figures: str, style: Style) -> (f32, f32) {
+    let (off, len) = push_text(mut v, figures)
+    let (from, to) = (off.to_u64(), off.to_u64() + len.to_u64())
+    let (used, st) = number_plan(v.ctx, v.ctx.text_buf[from..to], style)
+    let (w, h) = match used {
+        .Font(at) => number_extent(v.ctx.fonts.list[at].metrics, v.ctx.text_buf[from..to], number_cell(v.ctx.fonts.list[at].metrics), em_of(st)),
+        .Cells => number_cells(v.ctx, v.ctx.text_buf[from..to]),
+        .Letters => {
+            let (at, n) = push_letters(mut v, from, to)
+            measure_bytes(v.ctx.text_buf[at.to_u64()..at.to_u64() + n.to_u64()], st.scale)
+        },
+    }
+    v.ctx.text_buf.truncate(from)
+    (w, h)
+}
+
+/// Fails with `ui.missing_glyph` when `View.number` could not show each of `figures` in this style. For once, when the fonts
+/// are loaded: with all the signs that the game's numbers have, such as "0123456789-.,".
+pub fn View.check_figures<Msg: Copy>(v: View<Msg>, style: Style, figures: str = "0123456789") fails { core.Diagnostic } {
+    let asked = number_asked(v.ctx, style)
+    let line = std.bytes.of_str(figures)
+    if !number_covers(v.ctx, asked, line) { fail number_fault(v.ctx, asked, line, "") }
+}
+
+/// One line of figures, such as a score, a clock or a price, in which every digit is as wide as the widest: those below each
+/// other stand in columns, and a number that runs does not shake. It takes the font's own tabular figures where it has them,
+/// or else puts each digit in the middle of its room. `w` is the room for the line and `justify` its place there, so give the
+/// numbers of a column `.Fill` or one `.Fixed` width, and as many digits after the point.
+///
+/// The built-in letters and a `Mono` are all as wide as they are. A character that is not there is told by its name as
+/// `ui.missing_glyph`, and never just left out, as a price without its point is another price. In a font its U+FFFD or question
+/// mark stands for it, and without those the whole line is in the built-in letters; in a `Mono` it is a hollow box. Spaces
+/// between groups of digits need no glyph. `check_figures` finds this out before anything is drawn.
+pub fn View.number<Msg: Copy>(mut v: View<Msg>, key: str, figures: str, style: Style, w: Size = .Hug, justify: Justify = .End) {
+    check_text_paint(mut v, key, style)
+    let (text_off, text_len) = push_text(mut v, figures)
+    let (from, to) = (text_off.to_u64(), text_off.to_u64() + text_len.to_u64())
+    let asked = number_asked(v.ctx, style)
+    let field = if asked is .Letters { "scale" } else { "size" }
+    if !number_size_ok(asked, style) && !number_told(v.ctx, "ui.bad_type_size", key, field) {
+        tell(mut v.ctx, core.Diagnostic { code: "ui.bad_type_size", path: key.clone(), field: field.clone(), message: "a number cannot have this size", expected: "a finite number above 0, and at most 1000000", actual: "size ${style.size}, scale ${style.scale}", fix: "take the style from View.typeset; until then a size that can be is used" })
+    }
+    if !number_covers(v.ctx, asked, v.ctx.text_buf[from..to]) && !number_told(v.ctx, "ui.missing_glyph", key, "font") {
+        let d = number_fault(v.ctx, asked, v.ctx.text_buf[from..to], key)
+        tell(mut v.ctx, d)
+    }
+    let (used, st) = number_plan(v.ctx, v.ctx.text_buf[from..to], style)
+    let (shown_off, shown_len) = if used is .Letters { push_letters(mut v, from, to) } else { (text_off, text_len) }
+    // The box around the figures has their ground and their room, and they are in the middle of its height. Where they are not
+    // shown as they were given, the box has the text for `dump_tree`.
+    let id = v.id(key)
+    let _ = open_node(mut v, Node { kind: .Overlay, id, box_cfg: Box { w, justify, align: .Center, pad: st.pad, style: st }, text_off, text_len: if shown_off == text_off { 0u32 } else { text_len } })
+    let id = v.id("figures")
+    let letters = Style { color: st.color, font: st.font, size: st.size, scale: st.scale, text_paint: st.text_paint, ..Style {} }
+    match used {
+        .Font(at) => {
+            let cell = number_cell(v.ctx.fonts.list[at].metrics)
+            let (wide, tall) = number_extent(v.ctx.fonts.list[at].metrics, v.ctx.text_buf[from..to], cell, em_of(st))
+            let out = std.mem.take(mut v.ctx.rich)
+            let first = out.len()
+            paint_number(v.ctx.fonts.list[at].metrics, v.ctx.text_buf[from..to], cell, st, finite_or_0(v.ctx.time), mut out)
+            let end = out.len()
+            v.ctx.rich = out
+            let extra = v.ctx.rich_runs.len().to_u32()
+            v.ctx.rich_runs.push((first, end))
+            let _ = push_node(mut v, Node { kind: .Rich, id, box_cfg: Box { style: letters }, text_off, text_len, pin_x: wide, pin_y: tall, extra })
+        },
+        .Cells => push_cells(mut v, id, from, to, letters),
+        .Letters => { let _ = push_node(mut v, Node { kind: .Text, id, box_cfg: Box { style: letters }, text_off: shown_off, text_len: shown_len }) },
+    }
+    shut(mut v)
+}
