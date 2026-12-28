@@ -22,6 +22,7 @@ test "walls stop everybody, however thin" {
         assert r.shapes >= 40 && r.wrong <= 3 && !r.said.any({ s => s.contains("there and should not be") })
     }
 }
+// Counts the tries, not the time: 32 today on every machine. One that never ends meets the time limit of the test.
 test "a ramp of loose triangles that winds twice ends its bake" {
-    provide { std.tasks.PoolTasks } { let r = sample([.WindingRamps], 9); assert r.shapes >= 18 && r.wrong == 0 && r.slowest < 5_000_000 }
+    provide { std.tasks.PoolTasks } { let r = sample([.WindingRamps], 9); assert r.shapes >= 18 && r.wrong == 0 && r.tries <= 64 }
 }

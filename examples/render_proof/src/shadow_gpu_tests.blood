@@ -68,7 +68,7 @@ pub fn case_shadow_2(s: sdl3.Session) needs { sdl3.Raw, std.test.Asserts } fails
                 // One pixel of the ground.
                 let px = 2.0f32 * height * std.f32.tan(25.0f32 * 3.14159265f32 / 180.0f32) / 200.0f32
                 let before: Option<Shot> = .None
-                let (dark, worst) = (0u64, 0i32)
+                let (dark, moved) = (0u64, 0u64)
                 for i in 0..12 {
                     let x = i.to_f32() * px
                     let camera = platform.Camera { eye_x: x, eye_y: height, eye_z: 0.0f32, target_x: x, target_y: 0.0f32, target_z: 0.0f32, fov_deg: 50.0f32 }
@@ -77,12 +77,13 @@ pub fn case_shadow_2(s: sdl3.Session) needs { sdl3.Raw, std.test.Asserts } fails
                         for y in 0..200 { for k in 0..190 {
                             let (a, b) = (now.at(k, y).1, last.at(k + 1, y).1)
                             if a < 120i32 { dark += 1 }
-                            worst = std.num.max(worst, far_from(a - b))
+                            if far_from(a - b) > 3i32 { moved += 1 }
                         } }
                     }
                     before = .Some(now)
                 }
-                assert dark > 1000 && worst <= 3i32
+                // Mesa's software Vulkan is off at up to 52 pixels here. A shadow that is not held to its texels, at 204 or more.
+                assert dark > 1000 && moved < 100
             }
         }
     }
