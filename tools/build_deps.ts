@@ -69,6 +69,8 @@ const SDL_FLAGS = [
   "-DSDL_EXAMPLES=OFF",
   "-DSDL_INSTALL_TESTS=OFF",
   "-DSDL_X11_XSCRNSAVER=OFF",
+  // No game asks for a webcam, and on a Mac it would link AVFoundation and CoreMedia into each of them.
+  ...(process.platform === "darwin" ? ["-DSDL_CAMERA=OFF"] : []),
 ];
 // OPUS_DRED and OPUS_OSCE are neural networks of several megabytes. Off is what they are by default, as the float API and
 // hardening are on; all four are written out so that a new pin cannot change them unseen.

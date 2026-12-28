@@ -5,7 +5,8 @@
  *     bun tools/mac.ts remote USER@HOST [PART...]   from any machine: send the commit that is checked out here over ssh, then do
  *                                                   both of the below there, and bring the logs and pictures back
  *     bun tools/mac.ts setup                        on the Mac: CMake, Ninja and Blood, in ~/.blood and vendor/tools
- *     bun tools/mac.ts check [PART...]              on the Mac: all parts, or these. One that fails does not stop the others
+ *     bun tools/mac.ts check [PART...]              on the Mac: these parts, or all but `test`, which takes longer than all others.
+ *                                                   One that fails does not stop the others
  *
  * Nothing asks for a password or changes the system. The Mac gets the code from here, so it needs no login for GitHub.
  * Metal needs somebody to be logged in at the Mac's desktop, also when all else goes over ssh (ADR 0069, decision 5).
@@ -95,7 +96,10 @@ const METAL = { SAUSAGE_GPU_DRIVER: "metal" };
 const FORMATS = ["--formats", "spirv,msl"];
 
 type Step = { cmd: string[]; cwd?: string; env?: Record<string, string>; expect?: string };
-type Part = { name: string; about: string; minutes: number; steps: Step[]; needs?: string[] };
+type Part = { name: string; about: string; minutes: number; steps: Step[]; needs?: string[]; asked?: boolean; all?: boolean };
+
+/** The packages with code for each system. What the others do is the same on all of them, and `test` looks at it now and then. */
+const NATIVE = ["sdl3", "audio", "jolt", "net", "net_dev", "runner", "steam"];
 
 const proof = (...args: string[]): Step => ({ cmd: ["blood", "run", "examples/render_proof", ...(args.length ? ["--", ...args] : [])], env: METAL });
 const PARTS: Part[] = [
@@ -103,11 +107,12 @@ const PARTS: Part[] = [
   { name: "deps", about: "The native libraries build", minutes: 25, steps: [{ cmd: ["bun", "tools/build_deps.ts", "--with", "voice"] }, { cmd: ["blood", "pkg", "fetch"] }] },
   { name: "check", about: "`blood check`", minutes: 10, steps: [{ cmd: ["blood", "check"] }] },
   { name: "cli", about: "The `sausage` command builds", minutes: 10, needs: ["deps"], steps: [{ cmd: ["blood", "build", "packages/cli", "-o", "build/sausage"] }] },
-  { name: "test", about: "`blood test`", minutes: 40, needs: ["deps"], steps: [{ cmd: ["blood", "test"] }] },
+  { name: "native", about: `Tests of ${NATIVE.join(", ")}`, minutes: 25, needs: ["deps"], steps: [{ cmd: ["blood", "test", ...NATIVE.map((name) => `packages/${name}`)] }] },
+  { name: "test", about: "All of `blood test`", minutes: 40, needs: ["deps"], asked: true, steps: [{ cmd: ["blood", "test"] }] },
   { name: "ragball", about: "Ragball's own tests", minutes: 15, needs: ["cli"], steps: [{ cmd: [join(ROOT, "build/sausage"), "test"], cwd: "games/ragball" }] },
   {
     // The commands of `metal-render-proof` in compat/checks.toml. Somebody still has to look at the pictures.
-    name: "metal", about: "The renderer draws on Metal", minutes: 30, needs: ["deps"],
+    name: "metal", about: "The renderer draws on Metal", minutes: 30, needs: ["deps"], all: true,
     steps: [
       { cmd: ["bun", "tools/build_shaders.ts", ...FORMATS] }, { cmd: ["bun", "tools/build_shaders.ts", "--examples", ...FORMATS] },
       { ...proof(), expect: '"driver":"Metal"' }, proof("--glass"), proof("--look", "all"),
@@ -164,7 +169,7 @@ function keepPictures(since: number): void {
 async function check(names: string[]): Promise<void> {
   const unknown = names.filter((n) => !PARTS.some((p) => p.name === n));
   if (unknown.length) fail(`there is no part ${unknown.join(", ")}; there are ${PARTS.map((p) => p.name).join(", ")}`, 2);
-  const parts = PARTS.filter((p) => !names.length || names.includes(p.name));
+  const parts = PARTS.filter((p) => (names.length ? names.includes(p.name) : !p.asked));
   const git = (...args: string[]) => capture(["git", ...args], ROOT);
   if (parts.some((p) => p.name === "metal") && git("status", "--porcelain", "--", ...COOKED) !== "") {
     fail(`metal writes over ${COOKED.join(" and ")} and puts them back, but there are changes in them that are not committed`);
@@ -181,11 +186,14 @@ async function check(names: string[]): Promise<void> {
     if (lost) why = `not tried, as it needs ${lost}`;
     else {
       console.log(`\n${part.name}: ${part.about}`);
-      // Of the pictures, each is worth having, so those of `metal` do not wait for the one before.
+      // With `all`, one step that fails does not stop the next.
       for (const step of part.steps) {
+        const began = Date.now();
         const wrong = await execute(step, log, start + part.minutes * 60_000);
-        why ??= wrong;
-        if (wrong && step.env !== METAL) break;
+        const took = `${((Date.now() - began) / 1000).toFixed(0)} s`;
+        if (part.steps.length > 1) console.log(`  ${wrong ? "FAIL" : "ok"}  ${took}  ${step.cmd.join(" ")}`);
+        if (wrong) why = why ? `${why}; ${wrong}` : wrong;
+        if (wrong && !part.all) break;
       }
       if (part.name === "metal") {
         run(["git", "checkout", "--quiet", "--", ...COOKED], { cwd: ROOT });
