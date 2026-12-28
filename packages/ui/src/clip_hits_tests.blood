@@ -1,0 +1,122 @@
+/// What the pointer is on after a frame has ended, when the shapes of its masks lie on the target and may be in the draw list.
+namespace ui
+
+/// A button of 100 by 100 from (60, 40) on, seen through two corners: one with its square angle at the top left, and in it a
+/// mirrored one. Of the box shows what is above both diagonals. `turn` moves all of it about its middle.
+priv fn corners_frame(mut v: View<StageMsg>, turn: core.Transform2D) {
+    let mid = core.V2.new(0.5f32, 0.5f32)
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    // So that the shapes of the masks are not the first in the vectors.
+    v.canvas("before", sized(10.0f32, 10.0f32), square_shape)
+    v.anchor("a", .TopLeft, Insets { left: 60.0f32, top: 40.0f32 }) { mut v => v.transform("t", turn, mid) { mut v =>
+        v.clip_shape("outer", sized(100.0f32, 100.0f32), corner_shape) { mut v => v.transform("mirror", core.Transform2D.scale(-1.0f32, 1.0f32), mid) { mut v =>
+            v.clip_shape("inner", sized(100.0f32, 100.0f32), corner_shape) { mut v => v.button("b", "", full(Color.transparent()), .A) }
+        } }
+    } }
+}
+
+/// Ends a frame with the older quads or with the ordered list, and gives its messages.
+priv fn end_frame(mut v: View<StageMsg>, plain: bool, seats: [SeatNav]) -> Vec<StageMsg> {
+    let (msgs, quads) = (Vec.new<StageMsg>(), Vec.new<platform.UiQuad>())
+    if plain { v.finish(seats, mut msgs, mut quads) } else { v.finish_draws(seats, mut msgs) }
+    msgs
+}
+
+@budget(max_heap_allocs: 0)
+priv fn on_button(v: View<StageMsg>, p: core.V2) -> bool { is_under(v.ctx, v.ctx.focus_items[0].node_idx, p) }
+
+test "after a frame the pointer is on what it was on in it, through turned masks in each other" {
+    // One view for all: each frame begins with shapes in their own units again, however the one before ended.
+    let v = stage_view()
+    for turn in [
+        core.Transform2D {}, core.Transform2D.scale(-1.0f32, 1.0f32), core.Transform2D.scale(1.5f32, 1.5f32), core.Transform2D.rotate_deg(90.0f32),
+        core.Transform2D.rotate_deg(33.0f32).mul(core.Transform2D { a: 1.2f32, c: 0.3f32, d: 0.8f32, tx: 12.0f32, ty: 9.0f32 }),
+    ] {
+        let whole = core.Transform2D.around_pivot(core.V2.new(110.0f32, 90.0f32), turn)
+        for (x, y, hits) in [(50.0f32, 20.0f32, true), (10.0f32, 5.0f32, true), (90.0f32, 5.0f32, true), (20.0f32, 50.0f32, false), (80.0f32, 50.0f32, false), (50.0f32, 90.0f32, false)] {
+            let p = whole.point(core.V2.new(60.0f32 + x, 40.0f32 + y))
+            for plain in [false, true] {
+                corners_frame(mut v, turn)
+                assert end_frame(mut v, plain, [mouse_at(p.x, p.y)]).is_empty() != hits
+                assert on_button(v, p) == hits
+            }
+        }
+    }
+}
+
+test "after a frame a clip still ends before its far edges, in a mask too" {
+    let v = stage_view()
+    for plain in [false, true] {
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        v.anchor("a", .TopLeft, Insets { left: 60.0f32, top: 40.0f32 }) { mut v => v.clip_shape("m", sized(100.0f32, 100.0f32), square_shape) { mut v =>
+            v.clip_rect("c", sized(50.0f32, 50.0f32)) { mut v => v.button("b", "", sized(100.0f32, 100.0f32), .A) }
+        } }
+        let _ = end_frame(mut v, plain, [])
+        for (x, y, hits) in [(60.0f32, 40.0f32, true), (109.0f32, 89.0f32, true), (110.0f32, 60.0f32, false), (80.0f32, 90.0f32, false), (59.0f32, 60.0f32, false)] {
+            assert on_button(v, core.V2.new(x, y)) == hits
+        }
+    }
+}
+
+test "a shape that was drawn for another size is hit where it was stretched to" {
+    for plain in [false, true] {
+        // New, so that the shape is drawn as large as the pane, and layout makes it 100 by 100.
+        let v = stage_view()
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        v.anchor("a", .TopLeft, Insets { left: 60.0f32, top: 40.0f32 }) { mut v => v.overlay("o", sized(100.0f32, 100.0f32)) { mut v =>
+            v.clip_shape("m", full(Color.transparent()), corner_shape) { mut v => v.button("b", "", full(Color.transparent()), .A) }
+        } }
+        assert end_frame(mut v, plain, [mouse_at(80.0f32, 60.0f32)]) == [StageMsg.A]
+        assert v.ctx.pen.done[0].w == 400.0f32
+        assert on_button(v, core.V2.new(80.0f32, 60.0f32)) && !on_button(v, core.V2.new(140.0f32, 120.0f32))
+    }
+}
+
+test "after a frame nothing is hit through a shape of nothing, or one that is flat" {
+    let v = stage_view()
+    for plain in [false, true] {
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        top(mut v) { mut v => v.clip_shape("m", sized(100.0f32, 100.0f32), { mut _c: Canvas => () }) { mut v => v.button("b", "", full(Color.transparent()), .A) } }
+        assert end_frame(mut v, plain, [mouse_at(10.0f32, 10.0f32)]).is_empty() && !on_button(v, core.V2.new(10.0f32, 10.0f32))
+        // All corners of a flat one lie on one point, and a triangle of those would have everything in it.
+        corners_frame(mut v, core.Transform2D.scale(0.0f32, 0.0f32))
+        let _ = end_frame(mut v, plain, [])
+        let clip = v.ctx.nodes[v.ctx.focus_items[0].node_idx].clip
+        for p in [core.V2.new(110.0f32, 90.0f32), core.V2.new(10.0f32, 10.0f32)] { assert !is_inside_clip(v.ctx, clip, p) }
+    }
+}
+
+test "a mask whose draw list is gone lets nothing through until the next frame" {
+    let (v, other) = (stage_view(), stage_view())
+    let p = core.V2.new(110.0f32, 60.0f32)
+    corners_frame(mut other, core.Transform2D {})
+    let _ = end_frame(mut other, false, [])
+    corners_frame(mut v, core.Transform2D {})
+    let _ = end_frame(mut v, false, [])
+    // What is added on top leaves the places of the shapes as they are.
+    v.ctx.draws.append(other.ctx.draws)
+    assert on_button(v, p)
+    // Too few corners for what the indices say, then a list with nothing in it.
+    v.ctx.draws.verts.clear()
+    assert !on_button(v, p)
+    v.ctx.draws.clear()
+    assert !on_button(v, p)
+    corners_frame(mut v, core.Transform2D {})
+    assert end_frame(mut v, false, [mouse_at(p.x, p.y)]) == [StageMsg.A] && on_button(v, p)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn masked_frame(mut v: View<StageMsg>, seats: [SeatNav], mut msgs: Vec<StageMsg>) {
+    corners_frame(mut v, core.Transform2D {})
+    v.finish_draws(seats, mut msgs)
+}
+
+test "a frame with masks and a question after it allocate nothing once there is room" {
+    let (v, msgs) = (stage_view(), Vec.new<StageMsg>())
+    let seats = [mouse_at(110.0f32, 60.0f32)]
+    for _ in 0..4 { corners_frame(mut v, core.Transform2D {}); v.finish_draws(seats, mut msgs) }
+    for _ in 0..4 {
+        masked_frame(mut v, seats, mut msgs)
+        assert msgs == [StageMsg.A] && on_button(v, core.V2.new(110.0f32, 60.0f32)) && !on_button(v, core.V2.new(110.0f32, 130.0f32))
+    }
+}

@@ -76,12 +76,28 @@ priv fn close_drawing(mut c: Canvas, d: Drawing) {
     c.done.push(Drawing { verts: c.verts.len() - d.vert, indices: c.indices.len() - d.index, runs: c.runs.len() - d.run, ..d })
 }
 
-/// Whether a place in the units of the drawing is in one of its triangles.
-priv fn drawing_covers(c: Canvas, d: Drawing, p: core.V2) -> bool {
+/// Where the vertices of a frame's drawings are, which `Drawing` has the ranges of.
+@derive(Copy, Eq)
+priv enum DrawingPlace {
+    /// In `Context.pen`, each in the units of its drawing: until the frame ends.
+    Local
+    /// In `Context.pen` still, but on the target: after `View.finish`.
+    PlacedInPen
+    /// In `Context.draws`, on the target: after `View.finish_draws`.
+    PlacedInDraws
+}
+
+/// Whether a place is in one of a drawing's triangles, in the units that `verts` are in now. Where the vectors do not have all of
+/// the drawing, as when a draw list was cleared, nothing is.
+priv fn drawing_covers(verts: [platform.UiVert2], indices: [u32], d: Drawing, p: core.V2) -> bool {
+    if d.index + d.indices > indices.len() || d.vert + d.verts > verts.len() { return false }
     let i = d.index
     while i + 2 < d.index + d.indices {
-        let (a, b, k) = (vert_at(c, c.indices[i]), vert_at(c, c.indices[i + 1]), vert_at(c, c.indices[i + 2]))
-        if in_triangle(p, a, b, k) { return true }
+        let (ia, ib, ik) = (indices[i].to_u64(), indices[i + 1].to_u64(), indices[i + 2].to_u64())
+        // Not this drawing's: the list was filled with something else.
+        if std.num.min(ia, std.num.min(ib, ik)) < d.vert || std.num.max(ia, std.num.max(ib, ik)) >= d.vert + d.verts { return false }
+        let (a, b, k) = (verts[ia], verts[ib], verts[ik])
+        if in_triangle(p, core.V2.new(a.x, a.y), core.V2.new(b.x, b.y), core.V2.new(k.x, k.y)) { return true }
         i += 3
     }
     false
