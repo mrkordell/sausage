@@ -445,7 +445,7 @@ priv fn probe_click_blind<Msg: Copy>(ctx: Context<Msg>, item: u64, shown: core.R
     for part in [e.less, e.more, e.track] { if part > 0u32 && probe_shape_gone(ctx, part.to_u64()) { return true } }
     for i in item + 1..ctx.focus_items.len() {
         let over = ctx.focus_items[i].node_idx
-        if !can_land(ctx, i, 0) || !probe_shape_gone(ctx, over) { continue }
+        if !can_land(ctx, i, 0, .Pointer) || !probe_shape_gone(ctx, over) { continue }
         let (sight, _, there) = probe_sight(ctx, over)
         if sight != .Hidden && there.intersects(shown) { return true }
     }

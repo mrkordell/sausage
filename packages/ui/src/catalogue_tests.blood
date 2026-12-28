@@ -116,6 +116,13 @@ test "a title that is cut says all of it in a hint, one that fits has none, and 
     catalogue_shelf(mut v, theme, titles, mut lines, mut tips, tooltip_over(on_short.x, on_short.y), mut msgs)
     assert tooltip_box(v) == TOOLTIP_NONE
 
+    // Whoever made the words short knows it, and a probe takes it from there.
+    let heading = theme.typeset(theme.heading(.Subsection), v.ctx.fonts)?
+    for (at, key, want) in [(0u64, "long", ProbeText.Truncated), (1u64, "short", .Fits)] {
+        let size = v.layout_label(titles[at], heading, 160.0f32, mut lines, LabelOptions { max_lines: 1u32 })
+        assert v.probe(ProbeQuery { id: catalogue_shelf_id(key) })?.with_truncated(size.truncated).text == want
+    }
+
     // As many digits are as wide, whichever they are, and both end where their fields do.
     let count = theme.text(.Number, v.ctx.fonts)
     let ((lent, _), (kept, _)) = (v.measure_number("1,111", count), v.measure_number("8,888", count))
@@ -183,4 +190,350 @@ test "a link in a moved shape is used where it shows, and beyond the shape the b
     // A press out there is the button's alone.
     let (missed, reserved) = catalogue_guide(mut v, p, mut state, mut tips, prose_mouse_press(hidden, y))
     assert missed.is_empty() && reserved == [StageMsg.A].to_vec()
+}
+
+/// The same guide in the same shape with a button above it, and a question that may lie over both. The wheel is taken last before
+/// `begin`, and what comes back goes on to `finish_draws` and `read_prose`.
+priv fn catalogue_reading(mut v: View<StageMsg>, p: ProsePage, mut state: ProseState, mut ask: DialogState, open: bool, nav: SeatNav) -> (Vec<ProseEvent>, Vec<StageMsg>) {
+    let (msgs, events) = (Vec.new<StageMsg>(), Vec.new<ProseEvent>())
+    let left = v.take_wheel(nav)
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("above", core.Rect.new(90.0f32, 10.0f32, 120.0f32, 30.0f32), .None) { mut v => v.button("back", "Back", full(Color.ink()), .B) }
+    v.anchor("page", .TopLeft, Insets { left: 60.0f32, top: 40.0f32 }) { mut v => v.transform("moved", core.Transform2D.translate(30.0f32, 12.0f32), core.V2 {}) { mut v =>
+        v.clip_shape("half", sized(120.0f32, 44.0f32), corner_shape) { mut v => v.prose("read", p.layout, p.kit.effects, p.typed, p.links, mut state, sized(120.0f32, 44.0f32)) }
+    } }
+    v.dialog("ask", open, mut ask, .None) { mut v => v.pane("box", core.Rect.new(250.0f32, 200.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("stay", "Stay", full(Color.ink()), .C) } }
+    v.finish_draws([left], mut msgs)
+    v.read_prose([left], p.layout, p.links, mut state, mut events)
+    assert v.ctx.faults.is_empty() && is_sound(v.ctx.draws)
+    (events, msgs)
+}
+
+test "a pad goes to a guide and uses its link in steps, and the wheel turns the guide only where its shape shows" {
+    let (v, p, state, ask, rest) = (stage_view(), prose_guide(), ProseState {}, DialogState {}, SeatNav { active: true })
+    let guide = ProbeQuery { role: .Some(.List) }
+    let _ = catalogue_reading(mut v, p, mut state, mut ask, false, rest)
+    // What a click on a text does depends on the place, so a probe goes there with the pad. A shape cuts it, which has to be allowed.
+    assert focus_text(v, 0) == "button Back" && probe_refusal(v, guide) == "ui.probe_part"
+    let step = v.probe_step(guide, true)?
+    assert step is .Go(_)
+    let _ = catalogue_reading(mut v, p, mut state, mut ask, false, step.nav(v, false))
+    assert v.probe_step(guide, true)? == .There
+    let (chosen, _) = catalogue_reading(mut v, p, mut state, mut ask, false, dir(.Right))
+    assert chosen.is_empty() && state.chosen_link() == .Some(7u64)
+    let (used, sent) = catalogue_reading(mut v, p, mut state, mut ask, false, confirm())
+    assert used == [ProseEvent.Activated { link: 7u64, seat: 0u32 }].to_vec() && sent.is_empty()
+
+    // Ask the finished frame what is there first. A quarter of a notch is 15 units, and is used once.
+    let (on, off) = (prose_mouse_free(102.0f32, 82.0f32), prose_mouse_free(162.0f32, 82.0f32))
+    assert v.prose_hit(state, p.layout, p.links, off.mouse_x, off.mouse_y) is .None
+    let hit = v.prose_hit(state, p.layout, p.links, on.mouse_x, on.mouse_y) ?? ProseHit {}
+    assert hit.link == .Some(7u64) && state.scroll.y == 0.0f32
+    for (nav, want) in [(SeatNav { scroll_y: -0.25f32, ..off }, 0.0f32), (off, 0.0f32), (SeatNav { scroll_y: -0.25f32, ..on }, 15.0f32), (on, 15.0f32)] {
+        let _ = catalogue_reading(mut v, p, mut state, mut ask, false, nav)
+        assert near(state.scroll.y, want)
+    }
+
+    // Under a question nothing of it is used: not with a pad, a click or the wheel.
+    let _ = catalogue_reading(mut v, p, mut state, mut ask, true, rest)
+    assert probe_step_refusal(v, guide, true) == "ui.probe_dialog" && focus_text(v, 0) == "button Stay"
+    for nav in [prose_mouse_press(102.0f32, 70.0f32), prose_mouse_free(102.0f32, 70.0f32), SeatNav { scroll_y: -0.25f32, ..on }, on] {
+        let (events, msgs) = catalogue_reading(mut v, p, mut state, mut ask, true, nav)
+        assert events.is_empty() && msgs.is_empty() && near(state.scroll.y, 15.0f32)
+    }
+    // Confirm answers the question, and the link that is still chosen hears nothing.
+    let (quiet, answer) = catalogue_reading(mut v, p, mut state, mut ask, true, confirm())
+    assert quiet.is_empty() && answer == [StageMsg.C].to_vec() && state.chosen_link() == .Some(7u64)
+}
+
+// -------- A long list in a table --------
+
+priv struct CatalogueBook { id: u32, title: str, year: u32 }
+
+/// What a game keeps for a table of its books, and what the last frame showed of them.
+priv struct CatalogueBooks { v: View<StageMsg>, books: Vec<CatalogueBook> = [], columns: Vec<TableColumn>, sort: Option<TableSort> = .None, table: TableState = TableState {}, list: ListState = ListState {}, w: f32 = 200.0f32, shown: ListWindow = ListWindow {} }
+
+/// 200 books, whose ids are 1000 and on, in no order of their years. The columns take 400.
+priv fn catalogue_books() -> CatalogueBooks {
+    let b = CatalogueBooks { v: stage_view(), columns: [TableColumn { key: "name", title: "Title", w: .Fixed(150.0f32), sortable: true }, TableColumn { key: "year", title: "Year", w: .Fixed(250.0f32), align: .End, sortable: true, first: .Descending }] }
+    for i in 0u32..200u32 { b.books.push(CatalogueBook { id: 1000u32 + i, title: "Atlas ${i}", year: 1800u32 + i * 37u32 % 200u32 }) }
+    b
+}
+
+/// One frame of a table around a list, at (40, 30) and 200 high, with a header of 32 and rows of 24. The wheel is taken first, so
+/// that the list has the rows it leads to. `table_body` says where the list is, header and sideways scroll included.
+priv fn catalogue_books_page(mut v: View<StageMsg>, w: f32, books: [CatalogueBook], columns: [TableColumn], sort: Option<TableSort>, mut table: TableState, mut list: ListState, seats: [SeatNav], mut msgs: Vec<StageMsg>) -> ListWindow {
+    let (navs, shown) = (seats.to_vec(), ListWindow {})
+    navs[0] = v.take_wheel(seats[0])
+    list.expect_moves(navs)
+    v.begin(800.0f32, 600.0f32, Insets.zero())
+    let area = core.Rect.new(40.0f32, 30.0f32, w, 200.0f32)
+    v.pane("page", area, .None) { mut v =>
+        v.table("books", sized(w, 200.0f32), columns, mut table, TableSpec { sort }, table_sort_msg) { mut v, grid =>
+            let body = v.table_body(grid, area)
+            shown = v.virtual_list("rows", body, ListSpec { count: books.len(), row_h: 24.0f32, beyond: 3u32 }, mut list, { i => books[i].id.to_u64() }) { mut v, i =>
+                v.pressable("open", grid.row_box(24.0f32), .Set(books[i].id)) { mut v =>
+                    v.table_cell(grid, "name") { mut v => v.text("t", books[i].title, Style.plain()) }
+                    v.table_cell(grid, "year") { mut v => v.number("t", "${books[i].year}", Style.plain()) }
+                }
+            }
+        }
+    }
+    v.finish_draws(navs, mut msgs)
+    shown
+}
+priv fn CatalogueBooks.frame(mut b: CatalogueBooks, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    b.shown = catalogue_books_page(mut b.v, b.w, b.books, b.columns, b.sort, mut b.table, mut b.list, seats, mut msgs)
+    msgs
+}
+/// The box of a heading, and that of a cell in the row of a book.
+priv fn CatalogueBooks.heading(b: CatalogueBooks, column: str) -> core.Rect { screen_of(b.v, probe_id(["page", "books", "across", "all", "header", column.clone(), "sort", "in"])) }
+priv fn catalogue_rows_id() -> u64 { probe_id(["page", "books", "across", "all", "body", "rows"]) }
+priv fn CatalogueBooks.cell(b: CatalogueBooks, row: u64, column: str) -> core.Rect {
+    let id = hash_key(list_row_id(catalogue_rows_id(), b.books[row].id.to_u64()), "open")
+    screen_of(b.v, hash_key(hash_key(id, column), "in"))
+}
+/// Each heading is over its cells in the first and the last row in sight, and as wide. The header stays at the top, and only the
+/// table goes sideways, not the list in it.
+priv fn CatalogueBooks.lines_up(b: CatalogueBooks) -> bool {
+    for c in b.columns {
+        let head = b.heading(c.key)
+        for row in [b.shown.first, b.shown.end - 1] {
+            let cell = b.cell(row, c.key)
+            if !(head.w > 0.0f32) || !near(head.x, cell.x) || !near(head.w, cell.w) || !near(head.y, 30.0f32) { return false }
+        }
+    }
+    b.list.scroll.max_x == 0.0f32 && b.v.ctx.faults.is_empty()
+}
+
+test "headings and the rows of a long list stay in line when the table is turned, widened, resized and sorted" {
+    let (b, rest) = (catalogue_books(), SeatNav { active: true })
+    let over = SeatNav { mouse_x: 90.0f32, mouse_y: 130.0f32, ..rest }
+    // How wide the table is, what the mouse does, and where the first column then begins. At 350 there are 50 more to see.
+    for (w, nav, x) in [
+        (200.0f32, over, 40.0f32), (200.0f32, over, 40.0f32), (200.0f32, SeatNav { scroll_x: 1.0f32, ..over }, -20.0f32), (200.0f32, over, -20.0f32),
+        (350.0f32, over, -10.0f32), (350.0f32, over, -10.0f32), (200.0f32, SeatNav { scroll_x: -1.0f32, ..over }, 40.0f32), (200.0f32, over, 40.0f32),
+    ] {
+        b.w = w
+        assert b.frame([nav]).is_empty() && b.lines_up() && near(b.heading("name").x, x) && near(b.heading("year").x, x + 150.0f32)
+    }
+
+    // 50 rows further, and a click in the same frame: it opens the book that comes there, once. Of 200 rows only a few are declared.
+    let opened = b.books[52].id
+    assert b.frame([SeatNav { scroll_y: -20.0f32, mouse_clicked: true, ..over }]) == [StageMsg.Set(opened)].to_vec()
+    assert b.shown == ListWindow { first: 50u64, end: 57u64, from: 47u64, to: 60u64 } && b.lines_up()
+    assert b.frame([over]).is_empty() && b.list.scroll.y == 1200.0f32 && b.lines_up()
+    let rows = Vec.new<ProbeFound>()
+    b.v.probe_all(ProbeQuery { role: .Some(.Button), within: catalogue_rows_id() }, mut rows)?
+    assert rows.len() >= 13 && rows.len() <= 24
+
+    // The mouse takes the edge between the columns and goes 40 to the right, and out of the table. Nothing is sorted.
+    let (press, pulled) = (SeatNav { mouse_x: 189.0f32, mouse_y: 46.0f32, mouse_clicked: true, mouse_down: true, ..rest }, SeatNav { mouse_x: 229.0f32, mouse_y: 300.0f32, ..rest })
+    for nav in [press, SeatNav { mouse_down: true, ..pulled }, SeatNav { mouse_down: true, ..pulled }, pulled, rest] { assert b.frame([nav]).is_empty() && b.lines_up() }
+    assert near(b.heading("name").w, 190.0f32) && near(b.heading("year").x, 230.0f32)
+
+    // Seat 1 asks for another order. The game sorts and says so, and seat 0 is still on the book that it opened.
+    for seats in [[rest, rest], [rest, dir(.Right)]] { assert b.frame(seats).is_empty() }
+    assert b.frame([rest, confirm()]) == [StageMsg.Set(121u32)].to_vec()
+    b.books.sort_by({ x, y => y.year.cmp(x.year) })
+    b.sort = .Some(TableSort.by("year", .Descending))
+    assert b.books[0].year == 1999u32 && b.books[52].id != opened
+    assert b.frame([rest, rest]).is_empty() && b.lines_up()
+    assert b.frame([confirm(), rest]) == [StageMsg.Set(opened)].to_vec() && b.lines_up()
+}
+
+// -------- The desk beside a table --------
+
+/// The desk at (30, 40) and a table at (260, 40), with a question that may lie over both. `owner` alone may have the search.
+priv struct CatalogueRoom {
+    v: View<StageMsg>, kept: Writing = Writing.new(), notes: TextArea, find: SearchState = SearchState.new(), columns: Vec<TableColumn>, table: TableState = TableState {}, ask: DialogState = DialogState {},
+    open: bool = false, owner: Option<u32> = .None, field: u64 = 0u64, wrote: TextEdit = .None, sought: TextEdit = .None,
+}
+priv fn catalogue_room() -> CatalogueRoom { CatalogueRoom { v: stage_view(), notes: TextArea.new("Hours\n"), columns: table_touching() } }
+
+/// One frame, in which seat 0 has the keys. Returns what was sent.
+priv fn CatalogueRoom.frame(mut r: CatalogueRoom, keys: platform.InputFrame, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    catalogue_room_page(mut r.v, mut r.kept, mut r.notes, mut r.find, r.columns, mut r.table, mut r.ask, r.open, r.owner, mut r.field, mut r.wrote, mut r.sought, keys, seats, mut msgs)
+    assert r.v.ctx.faults.is_empty() && is_sound(r.v.ctx.draws)
+    msgs
+}
+priv fn catalogue_room_page(
+    mut v: View<StageMsg>, mut kept: Writing, mut notes: TextArea, mut find: SearchState, columns: [TableColumn], mut table: TableState, mut ask: DialogState, open: bool, owner: Option<u32>,
+    mut field: u64, mut wrote: TextEdit, mut sought: TextEdit, keys: platform.InputFrame, seats: [SeatNav], mut msgs: Vec<StageMsg>,
+) {
+    v.ctx.writing = kept
+    v.begin(640.0f32, 300.0f32, Insets.zero())
+    v.keyboard(keys, 0u32)
+    v.pane("left", core.Rect.new(30.0f32, 40.0f32, 200.0f32, 240.0f32), .None) { mut v => v.col("desk", Box { gap: 10.0f32 }) { mut v =>
+        wrote = v.text_area("notes", sized(200.0f32, 90.0f32), mut notes)
+        sought = v.search("find", Box { w: .Fixed(200.0f32) }, mut find, [SearchShortcut { keycode: LETTER_F, mods: platform.MOD_CTRL }], SearchOptions { placeholder: "Find a title" })
+        field = v.search_id("find")
+        if owner is .Some(s) { v.own(field, s) }
+        v.button("save", "Save", Box {}, .A)
+    } }
+    v.pane("right", core.Rect.new(260.0f32, 40.0f32, 300.0f32, 200.0f32), .None) { mut v => v.table("shelf", sized(300.0f32, 200.0f32), columns, mut table, TableSpec {}, table_sort_msg) { mut _v, _grid => } }
+    v.dialog("ask", open, mut ask, .None) { mut v => v.pane("box", core.Rect.new(400.0f32, 250.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("stay", "Stay", full(Color.ink()), .D) } }
+    v.finish_draws(seats, mut msgs)
+    kept = v.ctx.writing
+}
+priv fn catalogue_room_id(key: str) -> u64 { probe_id(["left", "desk", key.clone()]) }
+/// The button that empties the search.
+priv fn catalogue_clear() -> ProbeQuery { ProbeQuery { id: hash_key(catalogue_room_id("find"), "clear") } }
+
+test "a probe tells typed words from a button, and empties a search only for a seat that may have it" {
+    let (r, none, rest, find) = (catalogue_room(), platform.InputFrame {}, SeatNav { active: true }, held(LETTER_F, platform.MOD_CTRL))
+    let notes = catalogue_room_id("notes")
+    // Seat 0 writes "Save" on a line of its own, and seat 1 goes to the button of that name.
+    for seats in [[rest, rest], [confirm(), dir(.Down)], [rest, dir(.Down)]] { assert r.frame(none, seats).is_empty() }
+    for keys in [keys_of("Save", []), none] { assert r.frame(keys, [rest, rest]).is_empty() }
+    assert r.notes.text() == "Hours\nSave" && r.kept.box_of(0u32) == notes && focus_text(r.v, 1) == "button Save"
+    assert r.v.probe(ProbeQuery { name: "Save" })?.id == catalogue_room_id("save") && probe_refusal(r.v, ProbeQuery { name: "Save", role: .Some(.Text) }) == "ui.probe_none"
+    // The notes are found by their id, and clicked for the seat that has the keys.
+    assert r.v.probe(ProbeQuery { id: notes })?.role == .TextBox && probe_refusal(r.v, ProbeQuery { id: notes }) == "ui.probe_no_keyboard"
+    assert probe_refusal(r.v, ProbeQuery { id: notes, keyboard: .Some(0u32) }).is_empty()
+
+    assert r.frame(keys_of("", [find]), [rest, rest]).is_empty() && r.kept.box_of(0u32) == r.field
+    for keys in [keys_of("atlas", []), none] { assert r.frame(keys, [rest, rest]).is_empty() }
+    assert r.find.text.text() == "atlas"
+    let click = r.v.probe_click(catalogue_clear())?
+    for nav in [click, rest] { assert r.frame(none, [nav, rest]).is_empty() }
+    assert r.find.text.is_empty() && r.sought == .Changed && r.kept.box_of(0u32) == r.field
+    assert r.notes.text() == "Hours\nSave" && focus_text(r.v, 1) == "button Save" && probe_refusal(r.v, catalogue_clear()) == "ui.probe_none"
+
+    // With text again, the search is seat 1's, and then lies under a question. The probe refuses, and a click there does nothing.
+    for keys in [keys_of("maps", []), none] { assert r.frame(keys, [rest, rest]).is_empty() }
+    for (owner, open, code) in [(Option.Some(1u32), false, "ui.probe_other_seat"), (.None, true, "ui.probe_dialog")] {
+        r.owner = owner
+        r.open = open
+        assert r.frame(none, [rest, rest]).is_empty() && probe_refusal(r.v, catalogue_clear()) == code
+        for nav in [click, rest] { assert r.frame(none, [nav, rest]).is_empty() && r.find.text.text() == "maps" }
+    }
+    assert probe_refusal(r.v, probe_button("Save")) == "ui.probe_dialog"
+    r.open = false
+    assert r.frame(none, [rest, rest]).is_empty() && focus_text(r.v, 1) == "button Save"
+    let save = r.v.probe_click(probe_button("Save"))?
+    assert r.frame(none, [save, rest]) == [StageMsg.A].to_vec()
+}
+
+test "the edge of a column is the mouse's alone, and a probe presses the heading beside it" {
+    let (r, none, rest) = (catalogue_room(), platform.InputFrame {}, SeatNav { active: true })
+    assert r.frame(none, [rest, rest]).is_empty()
+    // Around the edge at 360 lies a place of 10 by 32 that no seat can go to, and that is no slider for a probe.
+    let (edges, sliders) = (0u32, Vec.new<ProbeFound>())
+    for n in r.v.dump_tree().nodes { if near_rect(n.screen, core.Rect.new(355.0f32, 40.0f32, 10.0f32, 32.0f32)) { edges += 1u32; assert !n.focusable && n.open_to.is_empty() } }
+    r.v.probe_all(ProbeQuery { role: .Some(.Slider) }, mut sliders)?
+    assert edges > 0u32 && sliders.is_empty()
+    // Seat 1 goes over to the last heading and confirms, and the mouse presses the first. Each is one sort.
+    let year = probe_button("Year", 1u32)
+    for _ in 0..6 {
+        let step = r.v.probe_step(year)?
+        assert r.frame(none, [rest, step.nav(r.v, false)]).is_empty()
+    }
+    assert r.v.probe_step(year)? == .There && r.frame(none, [rest, confirm()]) == [StageMsg.Set(120u32)].to_vec()
+    let name = r.v.probe_click(probe_button("Name"))?
+    assert r.frame(none, [name, rest]) == [StageMsg.Set(100u32)].to_vec() && r.frame(none, [rest, rest]).is_empty()
+
+    // The mouse comes to the edge and presses in one frame, and goes far out of the table.
+    let on = [r.v.ctx.focus[0], r.v.ctx.focus[1]]
+    let (press, pulled) = (SeatNav { mouse_x: 359.0f32, mouse_y: 56.0f32, mouse_clicked: true, mouse_down: true, ..rest }, SeatNav { mouse_x: 420.0f32, mouse_y: 290.0f32, mouse_down: true, ..rest })
+    for nav in [press, pulled, pulled, rest] { assert r.frame(none, [nav, rest]).is_empty() && r.v.ctx.focus[0] == on[0] && r.v.ctx.focus[1] == on[1] }
+    assert near(r.table.grid.spans[0].w, 161.0f32)
+    // Under a question the edge, which is at 421 now, is out of reach.
+    r.open = true
+    for nav in [rest, SeatNav { mouse_x: 420.0f32, ..press }, SeatNav { mouse_x: 500.0f32, ..pulled }, SeatNav { mouse_x: 500.0f32, ..pulled }, rest] { assert r.frame(none, [nav, rest]).is_empty() }
+    r.open = false
+    assert r.frame(none, [rest, rest]).is_empty() && near(r.table.grid.spans[0].w, 161.0f32) && r.v.ctx.focus[0] == on[0] && r.v.ctx.focus[1] == on[1]
+}
+
+test "a search writes on under a mouse on an edge, and a click waits for the letters of its frame" {
+    let (r, none, rest, find) = (catalogue_room(), platform.InputFrame {}, SeatNav { active: true }, held(LETTER_F, platform.MOD_CTRL))
+    for seats in [[rest, rest], [rest, dir(.Down)], [rest, dir(.Down)]] { assert r.frame(none, seats).is_empty() }
+    assert r.frame(keys_of("", [find]), [rest, rest]).is_empty() && r.kept.box_of(0u32) == r.field
+    // Over the edge it writes on. A press on the edge comes after the letter of its frame, and then the edge follows the mouse.
+    let at = SeatNav { mouse_x: 359.0f32, mouse_y: 56.0f32, ..rest }
+    assert r.frame(keys_of("m", []), [at, rest]).is_empty() && r.kept.box_of(0u32) == r.field
+    assert r.frame(keys_of("a", []), [SeatNav { mouse_clicked: true, mouse_down: true, ..at }, rest]).is_empty() && r.find.text.text() == "m"
+    for nav in [SeatNav { mouse_x: 380.0f32, mouse_down: true, ..at }, SeatNav { mouse_x: 400.0f32, mouse_down: true, ..at }, SeatNav { mouse_x: 400.0f32, ..at }] {
+        assert r.frame(none, [nav, rest]).is_empty() && r.find.text.text() == "ma" && r.kept.box_of(0u32) == 0u64
+    }
+    assert near(r.table.grid.spans[0].w, 141.0f32) && r.v.ctx.focus[0] == r.field && focus_text(r.v, 1) == "button Save"
+
+    // The shortcut goes before a click of its frame, here on the button that empties the search. What is typed next is instead of all.
+    let clear = r.v.probe_click(catalogue_clear())?
+    assert r.frame(keys_of("", [find]), [clear, rest]).is_empty() && r.frame(none, [rest, rest]).is_empty()
+    assert r.find.text.text() == "ma" && r.find.is_all_selected() && r.kept.box_of(0u32) == r.field
+    // A letter, and a click in the notes in the same frame: the letter is the search's, and the one after it is for the notes.
+    let there = r.v.probe_click(ProbeQuery { id: catalogue_room_id("notes"), keyboard: .Some(0u32) })?
+    assert r.frame(keys_of("s", []), [there, rest]).is_empty() && r.frame(keys_of("!", []), [rest, rest]).is_empty() && r.sought == .Changed && r.wrote == .None
+    assert r.frame(none, [rest, rest]).is_empty() && r.sought == .None && r.wrote == .Changed
+    assert r.find.text.text() == "s" && r.notes.text() == "Hours\n!" && r.kept.box_of(0u32) == catalogue_room_id("notes")
+    // Alone, the same button empties the search.
+    let clear = r.v.probe_click(catalogue_clear())?
+    for nav in [clear, rest] { assert r.frame(none, [nav, rest]).is_empty() }
+    assert r.find.text.is_empty() && r.notes.text() == "Hours\n!" && focus_text(r.v, 1) == "button Save"
+}
+
+// -------- An edge over a button --------
+
+/// A small button with a hint at (97, 8), and over it a table for `seat` or for all, in a shape that shows what is left of `ends`. The edge of
+/// its first column covers all of the button.
+priv fn catalogue_under_edge(mut v: View<StageMsg>, resizable: bool, seat: Option<u32>, ends: f32, mut table: TableState, mut tips: Tooltips<u32>, nav: SeatNav) -> Vec<StageMsg> {
+    let (msgs, columns) = (Vec.new<StageMsg>(), [TableColumn { key: "name", w: .Fixed(100.0f32), resizable }, TableColumn { key: "year", w: .Fixed(100.0f32), resizable: false }])
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("under", core.Rect.new(97.0f32, 8.0f32, 6.0f32, 16.0f32), .None) { mut v =>
+        v.button("go", "Go", full(Color.ink()), .A)
+        v.tooltip_target("go", mut tips, 60u32)
+    }
+    v.pane("over", core.Rect.new(0.0f32, 0.0f32, 200.0f32, 100.0f32), seat) { mut v =>
+        v.clip_shape("shape", sized(200.0f32, 100.0f32), { mut c => c.polygon([core.V2 {}, core.V2.new(ends, 0.0f32), core.V2.new(ends, c.h), core.V2.new(0.0f32, c.h)], .Flat(Color.white())) }) { mut v =>
+            v.table("t", sized(200.0f32, 100.0f32), columns, mut table, TableSpec {}, table_sort_msg) { mut _v, _grid => }
+        }
+    }
+    v.finish_draws([nav, SeatNav { active: true }], mut msgs)
+    v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 20.0f32)) }
+    assert v.ctx.faults.is_empty()
+    msgs
+}
+
+test "an edge in a shape covers a button, and without the draw list a probe does not guess" {
+    let (go, rest) = (probe_button("Go"), SeatNav { active: true })
+    // An edge over the button, one that is not there, and one that is seat 1's table and so not for the mouse.
+    for (resizable, seat, covers) in [(true, Option<u32>.None, true), (false, .None, false), (true, .Some(1u32), false)] {
+        let (v, table, tips) = (stage_view(), TableState {}, Tooltips.new<u32>())
+        assert catalogue_under_edge(mut v, resizable, seat, 200.0f32, mut table, mut tips, rest).is_empty()
+        let button = v.probe(go)?
+        assert near_rect(button.screen, core.Rect.new(97.0f32, 8.0f32, 6.0f32, 16.0f32)) && button.sight == .Full && button.focused
+        // The hint of the button shows where the mouse could press the button, and not on an edge over it.
+        assert catalogue_under_edge(mut v, resizable, seat, 200.0f32, mut table, mut tips, SeatNav { mouse_x: 100.0f32, mouse_y: 16.0f32, ..rest }).is_empty()
+        assert (tooltip_box(v) == TOOLTIP_NONE) == covers
+        // A pad has the button in any case. The mouse has what lies on top, which never takes the focus.
+        assert v.probe_step(go)? == .There && catalogue_under_edge(mut v, resizable, seat, 200.0f32, mut table, mut tips, confirm()) == [StageMsg.A].to_vec()
+        assert probe_refusal(v, go) == if covers { "ui.probe_covered" } else { "" }
+        let pressed = catalogue_under_edge(mut v, resizable, seat, 200.0f32, mut table, mut tips, mouse_at(100.0f32, 16.0f32))
+        assert pressed.is_empty() == covers && v.probe(go)?.focused
+        // The shape goes with the draw list. What it cut is not known then, and only an edge that the mouse could have matters.
+        assert catalogue_under_edge(mut v, resizable, seat, 200.0f32, mut table, mut tips, rest).is_empty()
+        v.ctx.draws.clear()
+        assert probe_refusal(v, go) == if covers { "ui.probe_no_draws" } else { "" }
+        if !covers {
+            let click = v.probe_click(go)?
+            assert catalogue_under_edge(mut v, resizable, seat, 200.0f32, mut table, mut tips, click) == [StageMsg.A].to_vec()
+        }
+    }
+}
+
+test "where a shape cuts an edge off, a press goes to the button under it" {
+    let (v, table, tips, rest) = (stage_view(), TableState {}, Tooltips.new<u32>(), SeatNav { active: true, mouse_y: 16.0f32 })
+    let _ = catalogue_under_edge(mut v, true, .None, 99.0f32, mut table, mut tips, rest)
+    // Right of 99 the button shows, and the drag that follows moves nothing.
+    assert catalogue_under_edge(mut v, true, .None, 99.0f32, mut table, mut tips, SeatNav { mouse_x: 102.0f32, mouse_clicked: true, mouse_down: true, ..rest }) == [StageMsg.A].to_vec()
+    for down in [true, true, false] { assert catalogue_under_edge(mut v, true, .None, 99.0f32, mut table, mut tips, SeatNav { mouse_x: 142.0f32, mouse_down: down, ..rest }).is_empty() }
+    assert near(table.grid.spans[0].w, 100.0f32)
+    // Left of it the edge is there, over the button.
+    for (x, clicked, down) in [(98.0f32, true, true), (128.0f32, false, true), (128.0f32, false, false)] {
+        assert catalogue_under_edge(mut v, true, .None, 99.0f32, mut table, mut tips, SeatNav { mouse_x: x, mouse_clicked: clicked, mouse_down: down, ..rest }).is_empty()
+    }
+    assert near(table.grid.spans[0].w, 130.0f32)
 }
