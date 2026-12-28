@@ -31,6 +31,9 @@ const INSTALL = join(VENDOR, "install");
 // container for releases does: the g++ of Debian 11 is too old for Jolt.
 const [CC, CXX, AR] = WINDOWS ? ["clang-cl", "clang-cl", "llvm-ar"] : [process.env.CC || "gcc", process.env.CXX || "g++", "ar"];
 
+// What Blood links for. Without it, a library is built for the macOS of the machine, and an older one does not take it.
+if (process.platform === "darwin") process.env.MACOSX_DEPLOYMENT_TARGET ??= "15.0";
+
 const libName = (name: string) => (WINDOWS ? `${name}.lib` : `lib${name}.a`);
 const installed = (lib: string) => join(INSTALL, "lib", lib);
 

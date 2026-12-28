@@ -106,7 +106,7 @@ To raise it, keep the old version number for `--from`. If the installed Blood is
    `bun tools/release.ts bump X.Y.Z`, with the version that `VERSION` has already, then writes the new pin into the CLI.
 2. In `games/ragball`, `examples/fireflies`, `examples/sandbox_nav` and `examples/sandbox_scene`, run `blood toolchain use X.Y.Z`, `../../build/sausage sync` and `blood pkg update`. Repeat both rewrite commands with one `--in DIR` per game source directory to exclude generated files under `.sausage`. In `examples/dev_proof/fixture` only change the pin. Check its migrations in a synced copy.
 3. Write `packages/core/licenses/blood.txt` again, out of the licences in `~/.blood/toolchains/vX.Y.Z`.
-4. Write the version and its SHA-256 into `tools/release/Dockerfile` and `.github/workflows/release.yml`. `bun tools/release.ts check` says when they are forgotten.
+4. Write the version and its SHA-256 into `tools/release/Dockerfile`, `.github/workflows/release.yml` and `tools/mac.ts`. `bun tools/release.ts check` says when they are forgotten.
 5. Run all of the checks in [AGENTS.md](../AGENTS.md). The tests of `packages/cli` name a game or a licence that was forgotten.
 
 ### 3.2 The version of the engine
