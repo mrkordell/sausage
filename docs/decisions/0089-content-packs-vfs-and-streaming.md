@@ -5,7 +5,7 @@
 - **Accepted:** 2026-12-25, by the user
 - **Builds on:** [ADR 0001](0001-three-ring-workspace-and-dependencies.md), [ADR 0017](0017-asset-files.md), [ADR 0027](0027-scoped-assets-and-transitions.md), [ADR 0028](0028-save-data-and-storage-paths.md), [ADR 0054](0054-compatibility-matrix.md), [ADR 0064](0064-asset-presence-shared-shader-parts-and-shipped-assets.md), [ADR 0068](0068-steamworks-shim.md), [ADR 0074](0074-core-and-optional-modules.md), [ADR 0079](0079-netcode.md), [ADR 0081](0081-blueprints-and-scenes.md), [ADR 0086](0086-online-play-under-sausage-dev.md)
 - **Amends:** [ADR 0017](0017-asset-files.md) (Decision 2: external pack default + `--single-file`), [ADR 0027](0027-scoped-assets-and-transitions.md) (`AssetLoader` pack handles & `Waiting` state), [ADR 0028](0028-save-data-and-storage-paths.md) (durable `content` / `mods` user directory), [ADR 0064](0064-asset-presence-shared-shader-parts-and-shipped-assets.md) (`leave_out` as shorthand for `install = "exclude"`), [ADR 0074](0074-core-and-optional-modules.md) (new optional `packages/content` + dev-only `packages/content_dev`), [ADR 0079](0079-netcode.md) (`WIRE_VERSION` bump for content compatibility)
-- **Amended by:** [ADR 0099](0099-one-reader-of-packs.md) (the reader in C, what C is told of a pack, and the worker of slice 4)
+- **Amended by:** [ADR 0099](0099-one-reader-of-packs.md) (the reader in C, what C is told of a pack, and the worker of slice 4), [ADR 0110](0110-metal-shaders-by-default.md) (shaders do not count for the simulation)
 
 ---
 
@@ -333,7 +333,7 @@ conflicts = ["community.tiny_heads"]
 
 #### 4.2 Multiplayer Compatibility (`netcode` Handshake)
 
-- **Default-to-simulation-affecting:** Every mounted asset defaults to **simulation-affecting** (including meshes, `.glb#anim`, `.glb#sockets`, `.fx.toml`, `.rig.toml`, `.bp.toml`, `.scene.toml`, `.data.*`) unless its source family (`file_of`) matches the trusted game catalog's `[content.cosmetic_only]` patterns. Any override inherits the strongest classification of the path it touches.
+- **Default-to-simulation-affecting:** Every mounted asset defaults to **simulation-affecting** (including meshes, `.glb#anim`, `.glb#sockets`, `.fx.toml`, `.rig.toml`, `.bp.toml`, `.scene.toml`, `.data.*`) unless its source family (`file_of`) matches the trusted game catalog's `[content.cosmetic_only]` patterns, or it is a shader ([ADR 0110](0110-metal-shaders-by-default.md)). Any override inherits the strongest classification of the path it touches.
 - **Effective-view session fingerprint:** Computed locally by the host over the **resolved effective view** (sorted canonical name, verified `uncomp_sha256`, and tombstones) for the session's active scope/pack set, and **frozen for the entire multiplayer session** (no mid-match mount generation swaps!).
 - **Wire protocol ([ADR 0079](0079-netcode.md)):** Bump `WIRE_VERSION` (preserving the first 6 bytes of the hello header), replace the single `u64 content` field with a 32-byte `sim_digest` (passed into `netcode` by the game so `netcode` takes zero VFS dependency), and add an optional bounded pack-list mismatch message (`<= 16` pack `(id, version)` summaries) on rejection so players see *which* packs differ.
 - Explicitly documented as a **compatibility / desync guard**, never proof of client integrity against modified clients.

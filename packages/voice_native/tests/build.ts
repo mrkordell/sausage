@@ -10,7 +10,7 @@ const WARN = ["-std=gnu11", "-O2", "-g", "-Wall", "-Wextra", "-Werror", "-fno-om
 const INCLUDE = ["-Ivendor/include", "-Icsrc"];
 // As in ../package.blood.
 const WINDOWS_LIBS = ["SDL3", "user32", "gdi32", "winmm", "imm32", "ole32", "oleaut32", "version", "uuid", "advapi32", "setupapi", "shell32"];
-const MAC_FRAMEWORKS = ["Cocoa", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox", "Metal", "QuartzCore", "GameController", "CoreHaptics", "ForceFeedback", "UniformTypeIdentifiers"];
+const MAC_FRAMEWORKS = ["Cocoa", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox", "Metal", "QuartzCore", "GameController", "CoreHaptics", "ForceFeedback", "UniformTypeIdentifiers", "Carbon"];
 
 /** A folder that goes when the script ends. */
 export function scratch(name: string): string {

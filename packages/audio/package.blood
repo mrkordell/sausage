@@ -21,7 +21,7 @@ Package {
         }
         macos: Link {
             libs: ["SDL3"]
-            frameworks: ["Cocoa", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox", "Metal", "QuartzCore", "GameController", "CoreHaptics", "ForceFeedback", "UniformTypeIdentifiers"]
+            frameworks: ["Cocoa", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox", "Metal", "QuartzCore", "GameController", "CoreHaptics", "ForceFeedback", "UniformTypeIdentifiers", "Carbon"]
         }
         windows: Link {
             libs: ["SDL3", "user32", "gdi32", "winmm", "imm32", "ole32", "oleaut32", "version", "uuid", "advapi32", "setupapi", "shell32"]

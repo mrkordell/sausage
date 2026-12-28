@@ -106,7 +106,7 @@ To raise it, keep the old version number for `--from`. If the installed Blood is
    `bun tools/release.ts bump X.Y.Z`, with the version that `VERSION` has already, then writes the new pin into the CLI.
 2. In `games/ragball`, `examples/fireflies`, `examples/sandbox_nav` and `examples/sandbox_scene`, run `blood toolchain use X.Y.Z`, `../../build/sausage sync` and `blood pkg update`. Repeat both rewrite commands with one `--in DIR` per game source directory to exclude generated files under `.sausage`. In `examples/dev_proof/fixture` only change the pin. Check its migrations in a synced copy.
 3. Write `packages/core/licenses/blood.txt` again, out of the licences in `~/.blood/toolchains/vX.Y.Z`.
-4. Write the version and its SHA-256 into `tools/release/Dockerfile` and `.github/workflows/release.yml`. `bun tools/release.ts check` says when they are forgotten.
+4. Write the version and its SHA-256 into `tools/release/Dockerfile`, `.github/workflows/release.yml` and `tools/mac.ts`. `bun tools/release.ts check` says when they are forgotten.
 5. Run all of the checks in [AGENTS.md](../AGENTS.md). The tests of `packages/cli` name a game or a licence that was forgotten.
 
 ### 3.2 The version of the engine
@@ -348,10 +348,10 @@ flowchart TB
 #### Tier 1: `packages/gpu` (Low-Level Render-Graph API)
 A clean, explicit, game-agnostic GPU abstraction over `SDL_GPU`:
 - **Resources**: Typed handles (`BufferId`, `TextureId`, `SamplerId`, `PipelineId`, `ShaderId`), with `linear` or generation-checked lifetimes and explicit transient render-target pooling.
-- **Shaders & Reflection**: WGSL (`.saus.wgsl`, [ADR 0035](decisions/0035-wgsl-shaders.md)) compiled by `bnaga`, in pure Blood, during `sausage cook` into SPIR-V (Vulkan), and on request also into Metal's language and, through Microsoft's DXC, into DXIL for Direct3D 12 ([ADR 0069](decisions/0069-shaders-for-direct3d-12-and-metal.md); neither driver is proven yet). Binding counts and uniform layouts come from shader reflection—never hand-duplicated in C structs.
+- **Shaders & Reflection**: WGSL (`.saus.wgsl`, [ADR 0035](decisions/0035-wgsl-shaders.md)) compiled by `bnaga`, in pure Blood, during `sausage cook` into SPIR-V (Vulkan) and Metal's language, of which `sausage build` ships what its system can use ([ADR 0110](decisions/0110-metal-shaders-by-default.md)), and on request, through Microsoft's DXC, into DXIL for Direct3D 12 ([ADR 0069](decisions/0069-shaders-for-direct3d-12-and-metal.md); that driver is not proven yet). Binding counts and uniform layouts come from shader reflection—never hand-duplicated in C structs.
 - **Render Graph**: A frame is built as a small list of declarative passes (`PassDesc` declaring color/depth attachments, sampled textures, clear/load/store ops, viewport/scissor rects, and draw/compute commands). `gpu` validates pass edges, manages transitions, executes passes onto `SDL_GPU`, and supports **offscreen texture readback** (for PNG screenshots, contact sheets, and portrait baking).
 
-What exists so far, and the limits, are in [ADR 0007](decisions/0007-gpu-and-render-as-built.md). Compute passes are still to come; DXIL and MSL are cooked but have not run on their drivers ([ADR 0069](decisions/0069-shaders-for-direct3d-12-and-metal.md)).
+What exists so far, and the limits, are in [ADR 0007](decisions/0007-gpu-and-render-as-built.md). Compute passes are still to come; Metal has drawn the renderer's proofs, but no window yet ([ADR 0110](decisions/0110-metal-shaders-by-default.md)); DXIL is cooked but has not run on Direct3D 12 ([ADR 0069](decisions/0069-shaders-for-direct3d-12-and-metal.md)).
 
 #### Tier 2: `packages/render` (Opinionated Default Pipeline on Top of `gpu`)
 Ships with the engine and drives games such as Ragball and Fireflies while proving `gpu` in production:
@@ -556,7 +556,7 @@ A deliberate architectural goal of Sausage is that **one** core primitive—**Ch
 
 ## 7. Phased Roadmap (Historical & Horizon)
 
-Phases 0–3 and most of Phase 4 (Windows x86-64 builds, `packages/edit`, `.patty` content packs, `packages/nav` / `nav_bake`, `packages/jobs` / `effort`, and releases/toolchains) are implemented across [ADRs 0001–0109](decisions/README.md). Remaining horizon work includes macOS runtime support, verifying Direct3D 12 and Metal shader backends on hardware ([ADR 0069](decisions/0069-shaders-for-direct3d-12-and-metal.md)), GPU-compressed textures ([ADR 0097](decisions/0097-gpu-compressed-pictures.md)), sealed ENet play ([ADR 0095](decisions/0095-sealed-play-over-enet.md)), and optional `packages/script` integration.
+Phases 0–3 and most of Phase 4 (Windows x86-64 and macOS arm64 builds, `packages/edit`, `.patty` content packs, `packages/nav` / `nav_bake`, `packages/jobs` / `effort`, and releases/toolchains) are implemented across [ADRs 0001–0109](decisions/README.md). Remaining horizon work includes signed and notarized macOS builds, verifying the Direct3D 12 shader backend on hardware ([ADR 0069](decisions/0069-shaders-for-direct3d-12-and-metal.md)), GPU-compressed textures ([ADR 0097](decisions/0097-gpu-compressed-pictures.md)), sealed ENet play ([ADR 0095](decisions/0095-sealed-play-over-enet.md)), and optional `packages/script` integration.
 
 ---
 

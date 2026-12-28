@@ -11,7 +11,7 @@ const PACKAGE = resolve(import.meta.dir, "..");
 const CC = process.env.CC ?? "clang";
 // As in ../package.blood.
 const WINDOWS_LIBS = ["SDL3", "user32", "gdi32", "winmm", "imm32", "ole32", "oleaut32", "version", "uuid", "advapi32", "setupapi", "shell32"];
-const FRAMEWORKS = ["Cocoa", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox", "Metal", "QuartzCore", "GameController", "CoreHaptics", "ForceFeedback", "UniformTypeIdentifiers"];
+const FRAMEWORKS = ["Cocoa", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox", "Metal", "QuartzCore", "GameController", "CoreHaptics", "ForceFeedback", "UniformTypeIdentifiers", "Carbon"];
 
 /** `sanitizers`: what `--sanitize` takes. The program gets a folder of its own to write to. `env` is added to this process's own. */
 export function runWithSdl(name: string, defines: string[], sanitizers: string[], env: Record<string, string> = {}): void {

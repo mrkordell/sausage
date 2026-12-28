@@ -382,6 +382,7 @@ pub fn case_transparent_9(s: sdl3.Session) needs { sdl3.Raw, std.test.Asserts, s
             let before = middles(s, gfx, mesh, materials.view_of())
             let bad = cooked("glass")
             bad.truncate(20)
+            bad[3] = 49u8 // "SGS1": the rest is SPIR-V, and no table comes first
             for x in [1u8, 2u8, 3u8] { bad.push(x) }
             assert !platform.Render.reload_surface(surface, bad.view_of()) && error_code(gfx) == "shader.bad_code"
             assert middles(s, gfx, mesh, materials.view_of()) == before && s.stats().pipelines == start + 6u32

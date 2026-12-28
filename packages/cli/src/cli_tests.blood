@@ -110,7 +110,9 @@ test "a manifest may name a package for the editor, and not one that ships" {
 }
 
 test "a manifest says which formats its shaders are cooked to besides SPIR-V" {
-    assert parse_project("", ".")?.shaders.only_spirv()
+    // Metal unless it is left out, and on every system.
+    for unsaid in ["", "[shaders]\n"] { assert parse_project(unsaid, ".")?.shaders == cook.Formats { msl: true } }
+    for vulkan in ["[\"spirv\"]", "\"vulkan\""] { assert parse_project("[shaders]\nformats = ${vulkan}\n", ".")?.shaders.only_spirv() }
     assert parse_project("[shaders]\nformats = [\"spirv\", \"msl\", \"dxil\"]\n", ".")?.shaders == cook.Formats { msl: true, dxil: true }
     assert parse_project("[shaders]\nformats = \"vulkan, Metal\"\n", ".")?.shaders == cook.Formats { msl: true }
     assert manifest_fault("[shaders]\nformats = [\"hlsl\"]\n") == "shader.unknown_format shaders.formats dxil"
@@ -159,6 +161,40 @@ test "the engine's shaders say which formats they have" {
     provide { std.sys.MemFs, std.sys.SystemProcess } {
         engine_with("e", true)?
         assert engine_formats("e") == .Some(cook.Formats { msl: true }) && engine_formats("nowhere") == .None
+    }
+}
+
+test "a build ships the shader code that its system can use, or just what the manifest says" {
+    let unsaid = parse_project("[shaders]\n", ".")?
+    assert ship_formats(unsaid, .Linux).names() == ["spirv"] && ship_formats(unsaid, .MacOs).names() == ["spirv", "msl"]
+    // The engine's may have Direct3D 12's, which Windows can use; a game's own have it only where it is said.
+    assert ship_formats(unsaid, .Windows).names() == ["spirv", "dxil"] && !unsaid.shaders.dxil
+    for os in [std.os.Os.Linux, .MacOs, .Windows] {
+        assert ship_formats(parse_project("[shaders]\nformats = [\"spirv\", \"msl\"]\n", ".")?, os).names() == ["spirv", "msl"]
+        assert ship_formats(parse_project("[shaders]\nformats = \"vulkan\"\n", ".")?, os).only_spirv()
+    }
+}
+
+test "the engine's shaders are compiled into a game with only the code it ships" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        engine_with("full", true)?
+        engine_with("bare", false)?
+        let (full, bare) = (std.sys.Fs.read_text("full/${ENGINE_SHADERS}")?, std.sys.Fs.read_text("bare/${ENGINE_SHADERS}")?)
+        assert full != bare && engine_shaders_with(full, cook.Formats {}) == bare
+        assert engine_shaders_with(full, cook.usual_formats()) == full && engine_shaders_with(bare, cook.usual_formats()) == bare
+        assert engine_shaders_with("pub const N: u32 = 4u32\n// ] = b\"\n", cook.Formats {}) == "pub const N: u32 = 4u32\n// ] = b\"\n"
+    }
+    // And this checkout's own file, whose form tools/build_shaders.ts decides.
+    provide { std.sys.Host } {
+        let less = engine_shaders_with(std.sys.Fs.read_text(ENGINE_SHADERS)?, cook.Formats {})
+        let n = 0u64
+        for line in less.split("\n") {
+            let at = std.text.find_sub_in(line, 0, line.len(), "] = b\"") ?? continue
+            let bytes = bytes_in_code(line, at + 6u64)
+            assert gpu.shader_codes(bytes.view_of()).len() == 1u64 && line.contains(": [u8; ${bytes.len()}] = ") && line.len() == at + 7u64 + 4u64 * bytes.len()
+            n += 1
+        }
+        assert n > 50u64
     }
 }
 
@@ -211,10 +247,13 @@ test "a game with shaders of its own is checked against the engine's before it r
         // Here, with the driver not asked for: whatever the engine has, this system's drivers have code on both sides.
         engine_with("e", true)?
         std.sys.Fs.make_dir_all("g/assets")?
-        std.sys.write_text("g/sausage.toml", "")?
         std.sys.write_text("g/assets/glow.saus.wgsl", "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }\n")?
-        let here = try { let _ = project_cook_setup("g", "e")?; "" } catch { d => d.code }
-        assert here == (if std.os.target() is .MacOs { "shader.formats_differ" } else { "" })
+        // A game that says nothing runs on each of them, and one for Vulkan alone is told so on a Mac.
+        for (manifest, on_a_mac) in [("", ""), ("[shaders]\nformats = [\"spirv\"]\n", "shader.formats_differ")] {
+            std.sys.write_text("g/sausage.toml", manifest)?
+            let here = try { let _ = project_cook_setup("g", "e")?; "" } catch { d => d.code }
+            assert here == (if std.os.target() is .MacOs { on_a_mac } else { "" })
+        }
     }
 }
 

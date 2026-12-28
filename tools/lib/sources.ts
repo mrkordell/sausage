@@ -29,7 +29,14 @@ export function fetchSource(name: Dependency): string {
     git("remote", "add", "origin", url);
   }
   if (capture(["git", "rev-parse", "--verify", "--quiet", "HEAD"], dir) !== commit) {
-    git("fetch", "--depth", "1", "origin", commit);
+    // A server that is busy for a moment does not end a long build.
+    const fetch = ["git", "fetch", "--depth", "1", "origin", commit];
+    for (const wait of [5, 20]) {
+      if (Bun.spawnSync(fetch, { cwd: dir, stdout: "inherit", stderr: "inherit" }).exitCode === 0) break;
+      console.log(`cannot fetch ${name}; trying again in ${wait} s`);
+      Bun.sleepSync(wait * 1000);
+    }
+    if (capture(["git", "cat-file", "-e", `${commit}^{commit}`], dir) === undefined) git(...fetch.slice(1));
     git("checkout", "--quiet", "--detach", commit);
   }
   return dir;

@@ -31,6 +31,9 @@ const INSTALL = join(VENDOR, "install");
 // container for releases does: the g++ of Debian 11 is too old for Jolt.
 const [CC, CXX, AR] = WINDOWS ? ["clang-cl", "clang-cl", "llvm-ar"] : [process.env.CC || "gcc", process.env.CXX || "g++", "ar"];
 
+// What Blood links for. Without it, a library is built for the macOS of the machine, and an older one does not take it.
+if (process.platform === "darwin") process.env.MACOSX_DEPLOYMENT_TARGET ??= "15.0";
+
 const libName = (name: string) => (WINDOWS ? `${name}.lib` : `lib${name}.a`);
 const installed = (lib: string) => join(INSTALL, "lib", lib);
 
@@ -66,6 +69,8 @@ const SDL_FLAGS = [
   "-DSDL_EXAMPLES=OFF",
   "-DSDL_INSTALL_TESTS=OFF",
   "-DSDL_X11_XSCRNSAVER=OFF",
+  // No game asks for a webcam, and on a Mac it would link AVFoundation and CoreMedia into each of them.
+  ...(process.platform === "darwin" ? ["-DSDL_CAMERA=OFF"] : []),
 ];
 // OPUS_DRED and OPUS_OSCE are neural networks of several megabytes. Off is what they are by default, as the float API and
 // hardening are on; all four are written out so that a new pin cannot change them unseen.

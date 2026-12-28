@@ -32,7 +32,7 @@ sausage.toml:
   [dev.panels] text = "compact"   How large its panels write: normal, compact, or pixels to a letter such as 16
   [dev.deck] ask = "top"   Has the row of `sausage ask` along the upper edge of the window, not over the bar below
   [dev.commands] levels = "dev/levels"   What `sausage x levels` builds and runs
-  [shaders] formats = ["spirv", "msl", "dxil"]   Code for Metal and Direct3D 12 too, beside Vulkan's SPIR-V. Unproven on those drivers; see docs/decisions/0069 in the engine. dxil needs DXC: bun tools/get_dxc.ts there
+  [shaders] formats = ["spirv", "msl", "dxil"]   Code for Direct3D 12 too, which is unproven. Without it, development has Vulkan and Metal on every system, and `sausage build` ships only what its system can use: Vulkan, and on a Mac Metal too. With it, just these ship; ["spirv"] is Vulkan alone. See docs/decisions/0069 and 0110 in the engine. dxil needs DXC: bun tools/get_dxc.ts there
 
 The driver is Vulkan. SAUSAGE_GPU_DRIVER=direct3d12 or metal asks for another, where the shaders have its code; without Vulkan one of those is taken by itself. The engine's own shaders get it from bun tools/build_shaders.ts --formats spirv,msl,dxil. A game's shaders need the code of each driver the engine may open there: Vulkan, and Direct3D 12 on Windows or Metal on macOS where the engine's shaders have it, or the one SAUSAGE_GPU_DRIVER names. build, run, dev and test refuse it otherwise (shader.formats_differ).
 

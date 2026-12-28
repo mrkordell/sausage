@@ -72,6 +72,9 @@ priv fn Foe.enter(mut f: Foe) -> bool needs { std.sys.Net } {
 }
 
 priv fn heard(host: Endpoint) -> platform.NetEvent needs { Raw } { provide { Live(host.handle) } { platform.Net.poll() } }
+/// A Mac hands on what was sent to itself a little later. One tick after this has to find all of it: more of them would hide a tick
+/// that ends too early.
+priv fn let_arrive() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(100i64)) }
 priv fn held(host: Endpoint) -> (u64, u64) needs { Inside } { let out = [0u64; 2]; Inside.held(host.handle, mut out); (out[0], out[1]) }
 
 /// A peer of the host, as it is when its Connected was heard.
@@ -122,7 +125,7 @@ test "empty packets that wait for one that never comes are not kept for ever" {
 }
 
 /// How many of ten packets of an honest peer a host hears in one go, as a tick does, when `noise` comes `times` before each.
-priv fn heard_through(host: Endpoint, noise: [u8], times: u32) -> u32 needs { Raw, std.sys.Net } fails { std.sys.IoError, core.Diagnostic } {
+priv fn heard_through(host: Endpoint, noise: [u8], times: u32) -> u32 needs { Raw, std.sys.Net, std.sys.Clock } fails { std.sys.IoError, core.Diagnostic } {
     let port = host.stats().port.to_u16()
     let friend = Endpoint.connect("127.0.0.1", port, 2u32)?
     defer friend.close()
@@ -135,12 +138,13 @@ priv fn heard_through(host: Endpoint, noise: [u8], times: u32) -> u32 needs { Ra
     }
     f.close()
     let n = 0u32
+    let_arrive()
     loop { let e = heard(host); if e.kind == .None { break }; if e.kind == .Packet { n += 1u32 } }
     n
 }
 
 test "a datagram that is empty or too long, from anybody, does not end the tick for all" {
-    provide { Raw, std.sys.Net.Live } {
+    provide { Raw, std.sys.Net.Live, std.sys.Clock.Live } {
         let host = Endpoint.host(0u16, 4u32, 2u32)?
         defer host.close()
         assert heard_through(host, [1u8], 1u32)? == 10u32
@@ -151,7 +155,7 @@ test "a datagram that is empty or too long, from anybody, does not end the tick 
 }
 
 test "an answer that a port is closed ends the tick for nobody" {
-    provide { Raw, Inside, std.sys.Net.Live } {
+    provide { Raw, Inside, std.sys.Net.Live, std.sys.Clock.Live } {
         let host = Endpoint.host(0u16, 8u32, 2u32)?
         defer host.close()
         let friend = friend_of(host)?
@@ -163,9 +167,11 @@ test "an answer that a port is closed ends the tick for nobody" {
         assert host.stats().peers == 4u32
         let (came, me) = (0u32, host.peers()[0].peer_id)
         // Linux keeps each such answer in the socket's buffer, so not too many of them.
-        for n in 0u32..100u32 {
+        for n in 0u32..101u32 {
+            // In the last round the friend is silent, and the host still talks to those that are gone.
+            if n == 100u32 { let_arrive() }
             provide { Live(host.handle) } { for p in host.peers() { platform.Net.send_unordered(p.peer_id, 0u8, [1u8]) } }
-            provide { Live(friend.handle) } { platform.Net.send_unordered(0u32, 0u8, [n.to_u8()]) }
+            if n < 100u32 { provide { Live(friend.handle) } { platform.Net.send_unordered(0u32, 0u8, [n.to_u8()]) } }
             let _ = heard(friend)
             // As a tick does, which takes what there is and no more.
             loop { let e = heard(host); if e.kind == .None { break }; if e.kind == .Packet && e.peer_id == me { came += 1u32 } }

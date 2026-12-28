@@ -528,6 +528,18 @@ test "more than a frame can hold waits for the next, in order and whole" {
     }
 }
 
+test "each session without a window has a clipboard of its own" {
+    provide { Raw } {
+        let (a, b) = (session(16u32, 16u32), session(16u32, 16u32))
+        defer { a.close(); b.close() }
+        let out = [0u8; 8]
+        provide { Window(b.handle) } { assert platform.Window.get_clipboard(mut out) == 0u32 }
+        provide { Window(a.handle) } { assert platform.Window.set_clipboard(std.bytes.of_str("a")) }
+        provide { Window(b.handle) } { assert platform.Window.get_clipboard(mut out) == 0u32 && platform.Window.set_clipboard(std.bytes.of_str("bb")) }
+        provide { Window(a.handle) } { assert platform.Window.get_clipboard(mut out) == 1u32 && out[0] == 97u8 }
+    }
+}
+
 test "the clipboard, dropped files and pages" {
     provide { Raw } {
         let s = session(16u32, 16u32)
@@ -995,7 +1007,12 @@ test "the probe labels keys as SDL does on an American keyboard" {
         provide { Input(s.handle) } {
             for k in 1u32..235u32 {
                 if k > 134u32 && k < 224u32 { continue }
-                assert platform.key_label(k.to_u16()) == platform.us_key_label(k.to_u16())
+                // The key beside the left Shift that American keyboards do not have. A Mac names it all the same.
+                if k == 100u32 && std.os.target() is .MacOs { continue }
+                // SDL has Apple's names for these there.
+                let on_a_mac = match k { 226u32 => "Left Option", 227u32 => "Left Command", 230u32 => "Right Option", 231u32 => "Right Command", _ => "" }
+                let name = if std.os.target() is .MacOs && !on_a_mac.is_empty() { on_a_mac } else { platform.us_key_label(k.to_u16()) }
+                assert platform.key_label(k.to_u16()) == name
             }
         }
     }

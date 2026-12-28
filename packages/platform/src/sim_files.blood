@@ -1,7 +1,7 @@
 namespace platform
 
-/// What a machine plays with, as far as it counts for the rules: the files of the game and of mods, without those that the game
-/// calls `cosmetic_only`. Two machines that play together compare it. `platform.sim_files()` has the one of now:
+/// What a machine plays with, as far as it counts for the rules: the files of the game and of mods, without shaders and those that
+/// the game calls `cosmetic_only`. Two machines that play together compare it. `platform.sim_files()` has the one of now:
 ///
 ///     netcode.HostOptions { content: BUILD, files: platform.sim_files(), .. }
 ///

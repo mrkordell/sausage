@@ -218,3 +218,64 @@ priv fn align_told(c: Content, bytes: u64) -> str {
     let p = plan_packs(c, [CookedAsset { file: assets.File { name: "big.data.bin", kind: .Data, content: assets.Content { bytes, hash: 1u64 } } }])
     "${p.packs[1].bucket_align} ${std.text.join([w.code.clone() for w in p.warnings], ",")}"
 }
+
+priv fn own_of(made: ShipPacks) -> assets.OwnBuild { assets.OwnBuild { game_id: "my_game", build_id: made.catalog.build_id.clone(), packs: "game.packs" } }
+
+/// The names of the formats that a shader of the game at `at` has code in.
+priv fn formats_in(own: assets.OwnBuild, at: str, name: str) -> str needs { std.sys.Fs } fails { core.Diagnostic } {
+    let l = assets.Library.open_shipped(own, at)?
+    let out = std.text.join([gpu.format_name(c.0) for c in gpu.shader_codes(l.read(name).view_of())], " ")
+    assert l.take_problem() is .None
+    l.close()
+    out
+}
+
+test "the packs of a program have only the shader code it can use, and one that comes on its own has all" {
+    provide { std.sys.MemFs } {
+        let c = content_of_text(DIVIDED)?
+        let all = cook_names(["ui/title.png", "level.data.json", "arenas/frost/hall.png"])?
+        let both = cook_shader([Source { path: "a.saus.wgsl", bytes: std.bytes.of_str("@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }\n") }], false, Formats { msl: true })?
+        let spirv = cook_shader([Source { path: "a.saus.wgsl", bytes: std.bytes.of_str("@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }\n") }])?
+        std.sys.Fs.write_atomic("c/${assets.content_of(both).file()}", both)?
+        for n in ["ui/a.saus.wgsl", "b.saus.wgsl", "arenas/frost/c.saus.wgsl"] {
+            all.push(CookedAsset { file: assets.File { name: n.clone(), kind: .Surface, content: assets.content_of(both) } })
+        }
+        let plan = plan_packs(c, all)
+        let less = plan.keep_formats(c, Formats {}, "c")?
+        let (full, small) = (write_packs(c, plan, "my_game", "1.0.0", "c", "full/game.packs")?, write_packs(c, less, "my_game", "1.0.0", "c", "small/game.packs")?)
+        for (n, left) in [("ui/a.saus.wgsl", "SPIR-V"), ("b.saus.wgsl", "SPIR-V"), ("arenas/frost/c.saus.wgsl", "SPIR-V MSL")] {
+            assert formats_in(own_of(full), "full/game", n)? == "SPIR-V MSL" && formats_in(own_of(small), "small/game", n)? == left
+        }
+        // Just what a cooker without Metal makes, and another build. What is delivered on its own is the same file.
+        assert less.packs[0].assets.any({ a => a.file.name == "ui/a.saus.wgsl" && a.trimmed == spirv && a.file.content == assets.content_of(spirv) })
+        assert less.packs[0].bytes + both.len() == plan.packs[0].bytes + spirv.len()
+        assert full.catalog.build_id != small.catalog.build_id && std.sys.Fs.read("full/game.packs/frost.patty")? == std.sys.Fs.read("small/game.packs/frost.patty")?
+        // Somebody on a Mac and somebody on Windows still play together.
+        let digests: Vec<[u8; 32]> = []
+        for (made, at) in [(full.clone(), "full/game"), (small.clone(), "small/game")] {
+            let l = assets.Library.open_shipped(own_of(made), at)?
+            digests.push(l.sim_digest())
+            l.close()
+        }
+        assert digests[0] == digests[1] && digests[0] != [0u8; 32]
+        // The cooked files are as they were, and a program that can use all of it is too.
+        assert std.sys.Fs.read("c/${assets.content_of(both).file()}")? == both
+        assert write_packs(c, plan.keep_formats(c, Formats { msl: true }, "c")?, "my_game", "1.0.0", "c", "same/game.packs")?.catalog == full.catalog
+        // In one file nothing comes on its own.
+        let one = Content { layout: .SingleFile, ..c.clone() }
+        let bundled = plan_packs(one, all, "assets", "sausage.toml", true).keep_formats(one, Formats {}, "c")?
+        for x in bundled.packs { for a in x.assets { assert a.file.kind != .Surface || a.trimmed == spirv } }
+        // One that was damaged since is refused, as before.
+        damage("c/${assets.content_of(both).file()}", 40u64)?
+        assert (try { let _ = write_packs(c, plan.keep_formats(c, Formats {}, "c")?, "my_game", "1.0.0", "c", "bad/game.packs")?; "" } catch { d => d.code }) != ""
+    }
+}
+
+test "code is taken out of a cooked shader, and nothing out of what is none" {
+    for bad in ["", "SGS2", "a picture"] { assert keep_codes(std.bytes.of_str(bad), Formats {}) is .None }
+    let both = cook_shader([Source { path: "a.saus.wgsl", bytes: std.bytes.of_str("@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }\n") }], false, Formats { msl: true })?
+    let three = shader_texts([Source { path: "a.saus.wgsl", bytes: std.bytes.of_str("@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }\n") }])?.encode([1u8, 2u8, 3u8])
+    assert gpu.shader_codes(three).len() == 3u64 && keep_codes(three, Formats { msl: true }) == .Some(both.clone()) && keep_codes(both, Formats { msl: true, dxil: true }) is .None
+    let windows = keep_codes(three, Formats { dxil: true }) ?? []
+    assert [c.0 for c in gpu.shader_codes(windows)] == [platform.ShaderFormat.Spirv, .Dxil]
+}

@@ -116,3 +116,4 @@ How to write one is in [ADR 0092](0092-how-we-write-adrs.md); begin with [TEMPLA
 | [0107](0107-dev-deck.md) | The deck, one place for everything `sausage dev` shows | Accepted | 5/8 |
 | [0108](0108-private-vulkan-screen.md) | Present Vulkan frames from a private screen texture | Accepted | yes |
 | [0109](0109-built-in-materials.md) | Standard, Stylised and Unlit mesh materials | Accepted | yes |
+| [0110](0110-metal-shaders-by-default.md) | Metal Shaders by Default | Accepted | yes |

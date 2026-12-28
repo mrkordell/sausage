@@ -152,6 +152,8 @@ priv fn build_ship(p: Project, a: BuildArgs, s: cook.Setup) -> CommandReport nee
     if missing_license(licenses) is .Some(d) { fail d }
     cook_all(s)?
     let plan = plan_ship_packs(p, c, s, shipped.view_of(), a.bundle_optional)?
+    let keep = ship_formats(p, std.os.target())
+    plan = plan.keep_formats(c, keep, s.out)?
     let place = ship_place(a.out)
     try { std.sys.Fs.make_dir_all(place.folder)?; if file_exists(place.next_packs) { std.sys.Fs.remove_tree(place.next_packs)? } } catch { e => fail not_written(e) }
     defer { if file_exists(place.next_packs) { std.sys.Fs.remove_tree(place.next_packs) ?? () } }
@@ -163,7 +165,7 @@ priv fn build_ship(p: Project, a: BuildArgs, s: cook.Setup) -> CommandReport nee
     try { std.sys.Fs.make_dir_all(std.path.parent(bare) ?? ".")? } catch { e => fail core.Diagnostic {
         code: "build.io_error", path: e.path, message: "cannot create the folder for the build: ${e.kind}", fix: "check that you may write to .sausage/",
     } }
-    let r = compile_as(p, own, shipped.view_of(), ["build", "${p.ship}.main", if a.release { "--release" } else { "--dev" }, "-o", bare.clone()].to_vec())?
+    let r = compile_as(p, own, keep, shipped.view_of(), ["build", "${p.ship}.main", if a.release { "--release" } else { "--dev" }, "-o", bare.clone()].to_vec())?
     if !r.ok { return r }
     let packed = 0u64
     let beside = ""
@@ -222,22 +224,35 @@ pub fn swap_in(place: ShipPlace, out: str, ids: Vec<str>) needs { std.sys.Fs } f
 
 /// The file that says which build a program is.
 priv const OWN_BUILD: str = "${STAGED}/assets/src/own_build.blood"
+/// The engine's shaders, as the game compiles them.
+priv const STAGED_SHADERS: str = "${STAGED}/render/src/shaders_gen.blood"
 
-/// Compiles the game with `own` in it. The engine that is staged for the game has the answer only for so long, so that a program
-/// that is built in another way claims to be nothing.
-priv fn compile_as(p: Project, own: assets.OwnBuild, shipped: [Shipped], move args: Vec<str>) -> CommandReport needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { core.Diagnostic } {
+/// Compiles the game with `own` in it, and only the code of `keep` in the engine's shaders. The engine that is staged for the game is
+/// like that only for so long, so that a program that is built in another way claims to be nothing and can use any driver.
+priv fn compile_as(p: Project, own: assets.OwnBuild, keep: cook.Formats, shipped: [Shipped], move args: Vec<str>) -> CommandReport needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { core.Diagnostic } {
+    // Each file with what it usually has and what it has now.
+    let files: Vec<(str, Vec<u8>, Vec<u8>)> = []
     // A game that reads no assets has nothing to know.
-    if !shipped.any({ x => x.name == "assets" }) { return report_of("build", ship_command(move args))? }
-    let file = join_path(p.dir, OWN_BUILD)
-    let wrong = core.Diagnostic { code: "build.no_own_build", path: file.clone(), message: "the engine's packages changed while the game was built", expected: "the file that `sausage build` wrote", actual: "another one, or none", fix: "run it again, and nothing else of `sausage` in this folder at the same time" }
-    let usual = std.sys.Fs.read(file) ?? fail wrong
-    let mine = std.bytes.of_str(own_build_code(own))
-    std.sys.Fs.write(file, mine) ?? fail wrong
-    defer { std.sys.Fs.write(file, usual) ?? () }
+    if shipped.any({ x => x.name == "assets" }) {
+        let file = join_path(p.dir, OWN_BUILD)
+        files.push((file.clone(), std.sys.Fs.read(file) ?? fail engine_changed(file), std.bytes.of_str(own_build_code(own))))
+    }
+    if shipped.any({ x => x.name == "render" }) {
+        let file = join_path(p.dir, STAGED_SHADERS)
+        let usual = std.sys.Fs.read_text(file) ?? fail engine_changed(file)
+        let mine = engine_shaders_with(usual, keep)
+        if mine != usual { files.push((file.clone(), std.bytes.of_str(usual), std.bytes.of_str(mine))) }
+    }
+    defer { for i in 0..files.len() { std.sys.Fs.write(files[i].0, files[i].1) ?? () } }
+    for (file, _, mine) in files { std.sys.Fs.write(file, mine) ?? fail engine_changed(file) }
     let r = report_of("build", ship_command(move args))?
-    // A sync of another command puts the usual one back, and then this program would know nothing.
-    if r.ok && (std.sys.Fs.read(file) ?? []) != mine { fail wrong }
+    // A sync of another command puts the usual ones back, and then this program would know nothing.
+    if r.ok { for (file, _, mine) in files { if (std.sys.Fs.read(file) ?? []) != mine { fail engine_changed(file) } } }
     r
+}
+
+priv fn engine_changed(file: str) -> core.Diagnostic {
+    core.Diagnostic { code: "build.no_own_build", path: file.clone(), message: "the engine's packages changed while the game was built", expected: "the file that `sausage build` wrote", actual: "another one, or none", fix: "run it again, and nothing else of `sausage` in this folder at the same time" }
 }
 
 /// packages/assets/src/own_build.blood with an answer in it.

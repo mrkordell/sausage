@@ -17,6 +17,10 @@ pub struct Formats {
     pub dxil: bool = false
 }
 
+/// What a game's shaders are cooked to when its manifest does not say: Vulkan and Metal, the same on every system, so that
+/// packs and mods do not depend on where they were made (ADR 0110). DXIL takes a program that most machines do not have.
+pub fn usual_formats() -> Formats { Formats { msl: true } }
+
 pub fn Formats.only_spirv(f: Formats) -> bool { !f.msl && !f.dxil }
 
 /// As `[shaders] formats` and `--formats` name them.

@@ -18,7 +18,12 @@ pub enum Rule {
 }
 
 @derive(std.Json)
-pub struct PlannedAsset { pub file: assets.File = assets.File {}, pub rule: Rule = .Fallback }
+pub struct PlannedAsset {
+    pub file: assets.File = assets.File {}
+    pub rule: Rule = .Fallback
+    /// What `PackPlan.keep_formats` left of the cooked file, which `file` then tells of. Empty: the pack gets the cooked file.
+    @std.Json(omit_empty: true) pub trimmed: Vec<u8> = []
+}
 
 /// One pack with all that goes into it.
 @derive(std.Json)
