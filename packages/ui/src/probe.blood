@@ -1,0 +1,675 @@
+/// Finding a widget by what it is, and using it as a player would: for tests, tools and agents, after `finish_draws` or `finish`.
+///
+///     let save = ProbeQuery { name: "Save", role: .Some(.Button) }
+///     let nav = v.probe_click(save)?                       // seat 0's mouse, for the next frame
+///     ...declare the view again...
+///     v.finish_draws([nav], mut msgs)                      // its message is in `msgs`
+///
+/// A query means one widget or fails, and what a seat could not use is refused with a `core.Diagnostic`. Nothing is pressed
+/// here: a probe reads the finished frame and gives input for the next one. A frame that nobody probes does no work for it.
+///
+/// `ProbeFound.node` is the place of the widget in `dump_tree().nodes`, which has the rest, its text too. Neither a `ProbeFound`
+/// nor a diagnostic repeats text of the view, for that may be a player's.
+namespace ui
+
+/// What a widget is for whoever uses it, by what it does. A `pressable` or a tab is a `Button`; a control the game draws is what
+/// it acts like. `Text` and what follows cannot be used, but for a `List` that takes the focus itself, such as a long text to read:
+/// a seat can go there, and what a click does depends on the place.
+@derive(Copy, Eq, std.Json)
+pub enum ProbeRole { Button, Toggle, Stepper, Slider, TextBox, Text, Image, List, Other }
+
+/// Which widget is meant: all that is given has to hold, and one of `id`, `name` and `role` has to be given.
+pub struct ProbeQuery {
+    /// From `View.id` or `probe_id`; 0 is any.
+    pub id: u64 = 0u64
+    /// All of its words, as they are written: those on a button, the label of a control, or one text in a control the game draws.
+    /// Without a `role`, a text in a control is not one more widget of that name. What is written in a text box is no name, also
+    /// where its lines are texts of their own, and `rich` text has none.
+    pub name: str = ""
+    pub role: Option<ProbeRole> = .None
+    /// The id of something around it, however far out; 0 is the whole view.
+    pub within: u64 = 0u64
+    /// Who wants to use it.
+    pub seat: u32 = 0u32
+    /// The seat that `View.keyboard` gives the keys to, for a text box: only that one writes. A finished frame does not know it
+    /// any more, so whoever asks has to say it, and without it no text box is clicked or confirmed.
+    pub keyboard: Option<u32> = .None
+}
+
+/// How much of a widget's box its clips and the target leave. Other widgets that lie on it, and how opaque it is, do not count.
+@derive(Copy, Eq, std.Json)
+pub enum ProbeSight {
+    Full
+    Partial
+    /// Nothing is left, or it covers less than a pixel in all, which the pointer does not find either.
+    Hidden
+    /// The boxes cannot tell: a shape cuts it, or it is turned or slanted and the box around it reaches out of a clip.
+    Unsure
+}
+
+/// Why a seat cannot use a widget now.
+@derive(Copy, Eq, std.Json)
+pub enum ProbeBlock {
+    None
+    /// It is no control, such as a text.
+    NotControl
+    /// A control that does nothing, such as a stepper with nowhere to go.
+    Disabled
+    /// In a transform that is flat.
+    Flat
+    OtherSeat
+    /// A dialog of this seat lies over it.
+    Dialog
+    /// In a set for one seat at a time, another seat is on it.
+    Taken
+}
+
+/// Whether a widget's own line fits its box. `Unknown` is all that has no line of its own, and a text box.
+@derive(Copy, Eq, std.Json)
+pub enum ProbeText {
+    Unknown
+    Fits
+    /// The letters go beyond the box.
+    Overflows
+    /// Words were left out before the view got them. Only their maker knows: see `ProbeFound.with_truncated`.
+    Truncated
+}
+
+/// One widget of the finished frame, for one seat.
+@derive(Copy, Eq, std.Json)
+pub struct ProbeFound {
+    pub id: u64 = 0u64
+    /// Its place in `dump_tree().nodes`.
+    pub node: u64 = 0u64
+    pub role: ProbeRole = .Other
+    /// The upright box around it on the target, in pixels, and what clips leave of that: all zero for nothing.
+    pub screen: core.Rect = core.Rect {}
+    pub shown: core.Rect = core.Rect {}
+    pub sight: ProbeSight = .Hidden
+    /// It is on its way in a group of motions, and will be somewhere else in the next frame.
+    pub moving: bool = false
+    pub focusable: bool = false
+    /// By the seat that asks.
+    pub focused: bool = false
+    pub block: ProbeBlock = .None
+    pub text: ProbeText = .Unknown
+}
+
+/// With what the maker of its text says, such as a layout that ends in an ellipsis: the view was given the short text and cannot
+/// see that it was cut. `false` changes nothing that was measured.
+pub fn ProbeFound.with_truncated(f: ProbeFound, truncated: bool) -> ProbeFound {
+    if truncated { ProbeFound { text: .Truncated, ..f } } else if f.text == .Unknown { ProbeFound { text: .Fits, ..f } } else { f }
+}
+
+/// What a seat's pad or keys do next to reach a widget.
+@derive(Copy, Eq, std.Json)
+pub enum ProbeStep {
+    /// The seat has no focus yet, and gets one in the next frame.
+    Wait
+    Go(Dir)
+    /// It is on it.
+    There
+}
+
+/// The input of that step for one frame. On the widget, it confirms with `press`. A slider has nothing to confirm: left and right
+/// change it. The mouse stays where `v` had it: one that moves takes the focus to what it comes to, before the confirm.
+pub fn ProbeStep.nav<Msg: Copy>(s: ProbeStep, v: View<Msg>, press: bool) -> SeatNav {
+    let still = SeatNav { active: true, mouse_x: v.ctx.mouse_x, mouse_y: v.ctx.mouse_y }
+    match s {
+        .Wait => still,
+        .Go(d) => SeatNav { up: d == .Up, down: d == .Down, left: d == .Left, right: d == .Right, ..still },
+        .There => SeatNav { confirm: press, ..still },
+    }
+}
+
+/// The id of a widget by the keys that lead to it from the root, one for each container around it: `probe_id(["menu", "play"])`.
+/// A `focus_set` has no part in ids.
+pub fn probe_id(keys: [str]) -> u64 {
+    let id = 1u64
+    for k in keys { id = hash_key(id, k) }
+    id
+}
+
+/// The one widget that `query` means.
+///
+/// | Code | What |
+/// |---|---|
+/// | `ui.probe_unfinished` | the frame is not laid out yet |
+/// | `ui.probe_query` | the query says nothing, or names no seat |
+/// | `ui.probe_none` | no widget is meant |
+/// | `ui.probe_several` | more than one is |
+pub fn View.probe<Msg: Copy>(v: View<Msg>, query: ProbeQuery) -> ProbeFound fails { core.Diagnostic } {
+    probe_check(v.ctx, query)?
+    let (count, at) = (0u64, 0u64)
+    for i in 0..v.ctx.nodes.len() {
+        if !probe_matches(v.ctx, query, i) { continue }
+        if count == 0 { at = i }
+        count += 1
+    }
+    if count == 1 { return probe_look(v.ctx, at, query.seat.to_u64()) }
+    if count == 0 { fail probe_none(v.ctx, query) }
+    let ids: Vec<str> = []
+    for i in 0..v.ctx.nodes.len() { if ids.len() < 8 && probe_matches(v.ctx, query, i) { ids.push("${v.ctx.nodes[i].id}") } }
+    fail probe_fault(query, core.Diagnostic { code: "ui.probe_several", message: "${count} widgets are meant", expected: "one", actual: "ids ${std.text.join(ids, ", ")}", fix: "add a role, the id of something around it in within, or its own id; probe_all has them all" })
+}
+
+/// All widgets that `query` means, in the order they were declared. None is no fault here.
+pub fn View.probe_all<Msg: Copy>(v: View<Msg>, query: ProbeQuery, mut out: Vec<ProbeFound>) fails { core.Diagnostic } {
+    out.clear()
+    probe_check(v.ctx, query)?
+    for i in 0..v.ctx.nodes.len() { if probe_matches(v.ctx, query, i) { out.push(probe_look(v.ctx, i, query.seat.to_u64())) } }
+}
+
+/// A click of seat 0 on what `query` means, for the next `finish_draws`: on a place where the view finds this control under the
+/// pointer, and nothing else. `part` is where a stepper or a slider is clicked; the middle of a `Track` is a value of a half.
+/// All of the control has to show, and not only that part. With `allow_partial` one that is cut off, or may be, is clicked where
+/// it can be.
+///
+/// It is refused as `probe` is, and:
+///
+/// | Code | What |
+/// |---|---|
+/// | `ui.probe_not_control`, `ui.probe_disabled`, `ui.probe_flat` | nobody can use it |
+/// | `ui.probe_other_seat`, `ui.probe_dialog`, `ui.probe_taken` | this seat cannot use it now |
+/// | `ui.probe_no_keyboard` | it is a text box, and `ProbeQuery.keyboard` does not say that this seat has the keys |
+/// | `ui.probe_no_mouse` | the seat is not 0 |
+/// | `ui.probe_same_id` | another control has its id, and could get the click |
+/// | `ui.probe_part` | a click there does nothing, or it is a list with the focus, where that depends on the place |
+/// | `ui.probe_hidden`, `ui.probe_partial`, `ui.probe_unsure` | not all of it shows, or nobody can tell |
+/// | `ui.probe_moving` | it will be somewhere else |
+/// | `ui.probe_no_draws` | a shape of a mask on it or over it is gone from `ctx.draws`: ask before that is taken or emptied |
+/// | `ui.probe_covered` | another control lies on it, or a shape cuts it off |
+pub fn View.probe_click<Msg: Copy>(v: View<Msg>, query: ProbeQuery, part: Option<Part> = .None, allow_partial: bool = false) -> SeatNav fails { core.Diagnostic } {
+    let found = v.probe(query)?
+    probe_usable(query, found)?
+    if query.seat != 0u32 { fail probe_fault(query, core.Diagnostic { code: "ui.probe_no_mouse", message: "the mouse is seat 0's", expected: "seat 0", actual: "seat ${query.seat}", fix: "use probe_step for the pad of this seat" }) }
+    let item = v.ctx.nodes[found.node].focus_idx.to_u64()
+    let e = v.ctx.focus_items[item]
+    // What is dragged, and a click that waits for the keys of its frame, go by the id.
+    if probe_has_twin(v.ctx, item) { fail probe_same_id(query, e.id) }
+    probe_box_alone(v.ctx, query, found.node)?
+    if v.ctx.nodes[found.node].kind == .Scroll {
+        fail probe_fault(query, core.Diagnostic {
+            code: "ui.probe_part", message: "what a click on this list does depends on what is there, such as a link", expected: "a control that is pressed as a whole", actual: "a list that takes the focus",
+            fix: "use probe_step to go to it, and ask whoever draws it where its links are",
+        })
+    }
+    let .Some(node) = probe_part_node(v.ctx, e, part) else {
+        fail probe_fault(query, core.Diagnostic {
+            code: "ui.probe_part", message: "a click there does nothing", expected: "a part that this control has and that does something now", actual: if part is .None { "no part" } else { "a part without a message" },
+            fix: "give .Less, .More or .Track for a stepper or a slider, and no part for a button",
+        })
+    }
+    probe_in_view(query, found.sight, allow_partial)?
+    let (sight, _, shown) = probe_sight(v.ctx, node)
+    probe_in_view(query, sight, allow_partial)?
+    if found.moving { fail probe_fault(query, core.Diagnostic { code: "ui.probe_moving", message: "it is on its way, and a click would come where it was", expected: "a widget at rest", actual: "one that moves", fix: "draw frames until ProbeFound.moving is false" }) }
+    if probe_click_blind(v.ctx, item, shown) { fail probe_no_draws(query) }
+    // The middle first, then around it: a part of it may be cut off, or lie under something else.
+    for down in [0.5f32, 0.25f32, 0.75f32, 0.1f32, 0.9f32] {
+        for across in [0.5f32, 0.25f32, 0.75f32, 0.1f32, 0.9f32] {
+            let p = core.V2.new(shown.x + shown.w * across, shown.y + shown.h * down)
+            if probe_hits(v.ctx, item, node, part, p) { return SeatNav { active: true, mouse_x: p.x, mouse_y: p.y, mouse_clicked: true } }
+        }
+    }
+    fail probe_fault(query, core.Diagnostic { code: "ui.probe_covered", message: "the pointer does not find it at any of 25 places on it", expected: "a control on top", actual: "another control or a cut there", fix: "close or move what lies on it, or use probe_step" })
+}
+
+/// The next step of a seat's pad or keys on the shortest way to what `query` means, by the directions this view has now. Ask again
+/// after each frame, as lists scroll and others move, until it is `There`:
+///
+///     let step = v.probe_step(save)?
+///     let nav = step.nav(v, true)
+///     ...declare the view again...
+///     v.finish_draws([nav], mut msgs)
+///
+/// A row that is out of sight or cut off in a `scroll` is fine on the way where the list, which follows the focus, has the room to
+/// bring it to where it shows; once the seat is on it, it has to show. Refused as `probe_click` is where a seat cannot use it, and where it is cut off and no list can bring it in;
+/// and with `ui.probe_writing` while the keys go to a text box, `ui.probe_same_id` when another control has its id, and
+/// `ui.probe_no_way` when no direction leads there. With `allow_partial` some of it still has to show, which is
+/// `ui.probe_no_draws` where its shape is gone from `ctx.draws`.
+///
+/// On a list that takes the focus itself, a confirm may use what is chosen in it, such as a link: give `nav` no `press` there
+/// unless that is meant.
+pub fn View.probe_step<Msg: Copy>(v: View<Msg>, query: ProbeQuery, allow_partial: bool = false) -> ProbeStep fails { core.Diagnostic } {
+    let found = v.probe(query)?
+    probe_usable(query, found)?
+    let (seat, goal) = (query.seat.to_u64(), v.ctx.nodes[found.node].focus_idx.to_u64())
+    // A click of seat 0 that waits for the keys of its frame takes the focus along when it comes.
+    if v.ctx.writing.boxes[seat] != 0u64 || seat == 0 && v.ctx.writing.click is .Some(_) {
+        fail probe_fault(query, core.Diagnostic { code: "ui.probe_writing", message: "this seat writes in a text box, which takes its keys", expected: "a seat that does not write", actual: "one that does", fix: "end it with confirm or cancel first, and draw a frame" })
+    }
+    // The focus is an id, and goes to the first that has it.
+    let first = find_open(v.ctx, found.id, seat) ?? goal
+    if first != goal { fail probe_same_id(query, found.id) }
+    probe_box_alone(v.ctx, query, found.node)?
+    if found.focused || found.sight != .Full && !probe_can_show(v.ctx, found.node, allow_partial) {
+        probe_in_view(query, found.sight, allow_partial)?
+        // Allowed is what may be cut off, and not what surely is: some place of it has to be seen.
+        if found.sight != .Full && probe_shape_gone(v.ctx, found.node) { fail probe_no_draws(query) }
+        if found.sight != .Full && !probe_shows(v.ctx, found.node, found.shown) { probe_in_view(query, .Hidden, allow_partial)? }
+    }
+    if found.focused { return .There }
+    let .Some(start) = find_open(v.ctx, v.ctx.focus[seat], seat) else { return .Wait }
+    if probe_way(v.ctx, start, goal, seat) is .Some(d) { return .Go(d) }
+    fail probe_fault(query, core.Diagnostic { code: "ui.probe_no_way", message: "no direction leads there from where the seat is", expected: "a way by up, down, left and right", actual: "none", fix: "add a focus_override, or set ctx.focus to its id" })
+}
+
+// -------- Which one is meant --------
+
+/// What is wrong, and the query it is about.
+priv fn probe_fault(q: ProbeQuery, d: core.Diagnostic) -> core.Diagnostic { core.Diagnostic { path: probe_words(q), field: "query", ..d.clone() } }
+priv fn probe_same_id(q: ProbeQuery, id: u64) -> core.Diagnostic {
+    probe_fault(q, core.Diagnostic { code: "ui.probe_same_id", message: "another control has the same id, and could be used instead", expected: "an id of its own", actual: "${id} twice", fix: "give the two different keys" })
+}
+
+/// The query as it was given, with nothing of the view.
+priv fn probe_words(q: ProbeQuery) -> str {
+    let out: Vec<str> = []
+    if q.id != 0u64 { out.push("id ${q.id}") }
+    if !q.name.is_empty() { out.push("name '${q.name}'") }
+    if q.role is .Some(r) { out.push("role ${std.json.encode(r)}") }
+    if q.within != 0u64 { out.push("within ${q.within}") }
+    out.push("seat ${q.seat}")
+    if q.keyboard is .Some(s) { out.push("keyboard ${s}") }
+    std.text.join(out, ", ")
+}
+
+priv fn probe_check<Msg: Copy>(ctx: Context<Msg>, q: ProbeQuery) fails { core.Diagnostic } {
+    // `begin` makes the clip of the whole target, and layout gives it its size.
+    if ctx.clips.is_empty() || ctx.clips[0].left is .None {
+        fail probe_fault(q, core.Diagnostic { code: "ui.probe_unfinished", message: "this frame is not laid out", expected: "a view after finish_draws or finish", actual: "one before it", fix: "probe after finish_draws, and give the input to the next frame" })
+    }
+    if q.seat >= 4u32 { fail probe_fault(q, core.Diagnostic { code: "ui.probe_query", message: "there is no such seat", expected: "a seat from 0 to 3", actual: "${q.seat}", fix: "give the seat that wants to use it" }) }
+    if q.id == 0u64 && q.name.is_empty() && q.role is .None {
+        fail probe_fault(q, core.Diagnostic { code: "ui.probe_query", message: "the query does not say what is meant", expected: "an id, a name or a role", actual: "none of them", fix: "give one of them, such as name and role" })
+    }
+}
+
+priv fn probe_none<Msg: Copy>(ctx: Context<Msg>, q: ProbeQuery) -> core.Diagnostic {
+    // What it would be without the role and the place says which of them is wrong.
+    let (wide, others) = (ProbeQuery { id: q.id, name: q.name.clone() }, 0u64)
+    if q.id != 0u64 || !q.name.is_empty() { for i in 0..ctx.nodes.len() { if probe_matches(ctx, wide, i) { others += 1 } } }
+    probe_fault(q, core.Diagnostic {
+        code: "ui.probe_none", message: "no widget of this frame is meant", expected: "one", actual: if others > 0 { "${others} of this id or name with another role or in another place" } else { "none" },
+        fix: if others > 0 { "leave out role or within, or correct them" } else { "look in dump_tree; a long list declares only the rows in sight, so scroll to it first" },
+    })
+}
+
+priv fn probe_matches<Msg: Copy>(ctx: Context<Msg>, q: ProbeQuery, i: u64) -> bool {
+    if q.id != 0u64 && ctx.nodes[i].id != q.id { return false }
+    if q.role is .Some(r) && probe_role(ctx, i) != r { return false }
+    if q.within != 0u64 && !probe_is_within(ctx, i, q.within) { return false }
+    if q.name.is_empty() { return true }
+    // The words of a control are the control; a control in another one, such as a button on a card, is one more.
+    if q.id == 0u64 && q.role is .None && !can_focus(ctx.nodes[i]) && probe_owner(ctx, i) is .Some(_) { return false }
+    probe_is_named(ctx, i, q.name)
+}
+
+priv fn probe_role<Msg: Copy>(ctx: Context<Msg>, i: u64) -> ProbeRole {
+    let n = ctx.nodes[i]
+    if can_focus(n) {
+        let e = ctx.focus_items[n.focus_idx.to_u64()]
+        // A list or a button is one without a message too. Of what is pressed, only the engine's switch is a row.
+        return if e.edits { .TextBox } else if e.track > 0u32 { .Slider } else if n.kind == .Scroll { .List } else if n.kind == .Button { .Button } else if e.press is .None { .Stepper } else if n.kind == .Row { .Toggle } else { .Button }
+    }
+    match n.kind { .Text | .Rich => .Text, .Image => .Image, .Scroll => .List, _ => .Other }
+}
+
+priv fn probe_is_within<Msg: Copy>(ctx: Context<Msg>, i: u64, id: u64) -> bool {
+    let at = ctx.nodes[i].parent
+    while at >= 0i32 {
+        if ctx.nodes[at.to_u64()].id == id { return true }
+        at = ctx.nodes[at.to_u64()].parent
+    }
+    false
+}
+
+/// The control that a node is in, the nearest one.
+priv fn probe_owner<Msg: Copy>(ctx: Context<Msg>, i: u64) -> Option<u64> {
+    let at = ctx.nodes[i].parent
+    while at >= 0i32 {
+        if can_focus(ctx.nodes[at.to_u64()]) { return .Some(at.to_u64()) }
+        at = ctx.nodes[at.to_u64()].parent
+    }
+    .None
+}
+
+priv fn probe_is_named<Msg: Copy>(ctx: Context<Msg>, i: u64, name: str) -> bool {
+    let n = ctx.nodes[i]
+    if n.kind == .Text || n.kind == .Button { return probe_reads(ctx, i, name) }
+    if !can_focus(n) || n.kind == .TextInput { return false }
+    // A control of the engine begins with its label. What it shows as its value is no name.
+    if n.kind == .Row { return n.first_child >= 0i32 && probe_reads(ctx, n.first_child.to_u64(), name) }
+    for k in i + 1..ctx.nodes.len() {
+        if ctx.nodes[k].kind == .Text && probe_reads(ctx, k, name) && probe_owner(ctx, k) is .Some(o) && o == i { return true }
+    }
+    false
+}
+
+priv fn probe_reads<Msg: Copy>(ctx: Context<Msg>, i: u64, words: str) -> bool {
+    let n = ctx.nodes[i]
+    // A line of a text box is a player's, also when its mark leads nowhere.
+    if n.kind == .Text && n.extra > 0u32 { return false }
+    if n.text_len.to_u64() != words.len() { return false }
+    for k in 0..words.len() { if ctx.text_buf[n.text_off.to_u64() + k] != words.byte(k) { return false } }
+    true
+}
+
+// -------- What belongs to a text box --------
+
+// `Node.extra` of a text or a button is 0, or the place in `Context.nodes` of a text box that was declared before it in this frame:
+// the text is a line of what is written there, and the button does something to that box itself instead of sending a message.
+
+/// The text box that a button without a message works on, if its mark leads to one that can be written in.
+priv fn probe_box_of<Msg: Copy>(ctx: Context<Msg>, i: u64) -> Option<u64> {
+    let n = ctx.nodes[i]
+    let at = n.extra.to_u64()
+    if n.kind != .Button || !can_focus(n) || at == 0 || at >= i { return .None }
+    if ctx.focus_items[n.focus_idx.to_u64()].press is .Some(_) { return .None }
+    let b = ctx.nodes[at]
+    if b.kind != .TextInput || !can_focus(b) || b.id == 0u64 { return .None }
+    let e = ctx.focus_items[b.focus_idx.to_u64()]
+    if e.edits && e.node_idx == at && e.id == b.id { .Some(at) } else { .None }
+}
+
+/// The box of such a button is found by its id, so no other control may have that.
+priv fn probe_box_alone<Msg: Copy>(ctx: Context<Msg>, q: ProbeQuery, i: u64) fails { core.Diagnostic } {
+    let .Some(b) = probe_box_of(ctx, i) else { return }
+    if probe_has_twin(ctx, ctx.nodes[b].focus_idx.to_u64()) { fail probe_same_id(q, ctx.nodes[b].id) }
+}
+
+priv fn probe_has_twin<Msg: Copy>(ctx: Context<Msg>, item: u64) -> bool {
+    for i in 0..ctx.focus_items.len() { if i != item && ctx.focus_items[i].id == ctx.focus_items[item].id { return true } }
+    false
+}
+
+// -------- How it is --------
+
+priv fn probe_look<Msg: Copy>(ctx: Context<Msg>, i: u64, seat: u64) -> ProbeFound {
+    let n = ctx.nodes[i]
+    let (sight, screen, shown) = probe_sight(ctx, i)
+    ProbeFound {
+        id: n.id, node: i, role: probe_role(ctx, i), screen, shown, sight, moving: probe_is_moving(ctx, n.space),
+        focusable: can_focus(n), focused: can_focus(n) && n.id != 0u64 && ctx.focus[seat] == n.id, block: probe_block(ctx, i, seat), text: probe_text(ctx, n),
+    }
+}
+
+/// What shows of a node, the box around it on the target, and what clips leave of that box.
+priv fn probe_sight<Msg: Copy>(ctx: Context<Msg>, i: u64) -> (ProbeSight, core.Rect, core.Rect) {
+    let n = ctx.nodes[i]
+    let (s, clip) = (ctx.spaces[n.space.to_u64()], ctx.clips[n.clip.to_u64()])
+    let r = bounds_through(s.to_target, node_rect(n))
+    let nothing = (ProbeSight.Hidden, r, core.Rect {})
+    // Turned, what has no width still has a box around it.
+    if s.from_target is .None || !probe_has_area(ctx, n) { return nothing }
+    let .Some(left) = clip.left else { return nothing }
+    let .Some(shown) = left.intersection(r) else { return nothing }
+    if clip.masks > 0u32 { return (.Unsure, r, shown) }
+    if probe_holds(left, r) { return (.Full, r, shown) }
+    (if probe_is_upright(s.to_target) { .Partial } else { .Unsure }, r, shown)
+}
+
+/// As much on the target as `is_under` asks for.
+priv fn probe_has_area<Msg: Copy>(ctx: Context<Msg>, n: Node) -> bool { n.w > 0.0f32 && n.h > 0.0f32 && std.f32.abs(ctx.spaces[n.space.to_u64()].to_target.determinant()) * n.w * n.h >= 1.0f32 }
+
+/// Whether all of `r` is in `outer`. Stages round, and a hundredth of a pixel is not cut off.
+priv fn probe_holds(outer: core.Rect, r: core.Rect) -> bool {
+    let slack = 0.01f32
+    r.x >= outer.x - slack && r.y >= outer.y - slack && r.x + r.w <= outer.x + outer.w + slack && r.y + r.h <= outer.y + outer.h + slack
+}
+
+/// Whether a shape that cuts a node off is not in the draw list any more, as when the game emptied or took that. The view then finds
+/// nothing in the shape, which says nothing of the next frame. After `finish` the canvas keeps its shapes.
+priv fn probe_shape_gone<Msg: Copy>(ctx: Context<Msg>, idx: u64) -> bool {
+    if ctx.drawings_at != .PlacedInDraws { return false }
+    let at = ctx.nodes[idx].clip
+    while at > 0u32 {
+        let c = ctx.clips[at.to_u64()]
+        at = c.parent
+        if c.canvas == 0u32 { continue }
+        let k = ctx.pen.done[c.canvas.to_u64() - 1]
+        // A shape of nothing has nothing to lose.
+        if k.indices == 0 { continue }
+        if k.index + k.indices > ctx.draws.indices.len() || k.vert + k.verts > ctx.draws.verts.len() { return true }
+        for j in k.index..k.index + k.indices { let v = ctx.draws.indices[j].to_u64(); if v < k.vert || v >= k.vert + k.verts { return true } }
+    }
+    false
+}
+
+/// Whether a click in `shown` cannot be foretold, because a shape is gone: one that cuts off the control or a part of it, or one
+/// with a control that would lie over it there.
+priv fn probe_click_blind<Msg: Copy>(ctx: Context<Msg>, item: u64, shown: core.Rect) -> bool {
+    let e = ctx.focus_items[item]
+    if probe_shape_gone(ctx, e.node_idx) { return true }
+    for part in [e.less, e.more, e.track] { if part > 0u32 && probe_shape_gone(ctx, part.to_u64()) { return true } }
+    for i in item + 1..ctx.focus_items.len() {
+        let over = ctx.focus_items[i].node_idx
+        if !can_land(ctx, i, 0) || !probe_shape_gone(ctx, over) { continue }
+        let (sight, _, there) = probe_sight(ctx, over)
+        if sight != .Hidden && there.intersects(shown) { return true }
+    }
+    false
+}
+
+priv fn probe_no_draws(q: ProbeQuery) -> core.Diagnostic {
+    probe_fault(q, core.Diagnostic {
+        code: "ui.probe_no_draws", message: "a shape that decides what shows there is not in ctx.draws any more", expected: "ctx.draws as finish_draws left it", actual: "a list without that shape",
+        fix: "probe before ctx.draws is taken or emptied, or draw another frame first",
+    })
+}
+
+/// Whether a node is seen at one of 25 places of `shown`: the box that clips leave of it says nothing of shapes and turns.
+priv fn probe_shows<Msg: Copy>(ctx: Context<Msg>, idx: u64, shown: core.Rect) -> bool {
+    for down in [0.5f32, 0.25f32, 0.75f32, 0.1f32, 0.9f32] {
+        for across in [0.5f32, 0.25f32, 0.75f32, 0.1f32, 0.9f32] { if is_under(ctx, idx, core.V2.new(shown.x + shown.w * across, shown.y + shown.h * down)) { return true } }
+    }
+    false
+}
+
+/// The box around it is the box itself: it is not turned, or by quarters.
+priv fn probe_is_upright(t: core.Transform2D) -> bool {
+    let tiny = 1.0e-5f32 * (std.f32.abs(t.a) + std.f32.abs(t.b) + std.f32.abs(t.c) + std.f32.abs(t.d))
+    std.f32.abs(t.b) <= tiny && std.f32.abs(t.c) <= tiny || std.f32.abs(t.a) <= tiny && std.f32.abs(t.d) <= tiny
+}
+
+priv fn probe_is_moving<Msg: Copy>(ctx: Context<Msg>, space: u32) -> bool {
+    let at = space
+    while at > 0u32 {
+        let s = ctx.spaces[at.to_u64()]
+        if s.glide > 0u32 {
+            let g = ctx.glides[(s.glide - 1u32).to_u64()]
+            if !same_pose(g.goal, g.shown) { return true }
+        }
+        at = s.parent
+    }
+    false
+}
+
+priv fn probe_block<Msg: Copy>(ctx: Context<Msg>, idx: u64, seat: u64) -> ProbeBlock {
+    let n = ctx.nodes[idx]
+    if !can_focus(n) { return .NotControl }
+    let i = n.focus_idx.to_u64()
+    let e = ctx.focus_items[i]
+    if e.gone || ctx.spaces[n.space.to_u64()].from_target is .None { return .Flat }
+    if e.seats & seat_bit(seat.to_u32()) == 0u32 { return .OtherSeat }
+    if e.layer < ctx.top[seat] { return .Dialog }
+    if !can_land(ctx, i, seat) { return .Taken }
+    // What works on a text box needs one that this seat may have as well.
+    if probe_box_of(ctx, idx) is .Some(b) { return probe_block(ctx, b, seat) }
+    // A list that takes the focus is there to go to and to read.
+    if e.press is .None && e.confirm is .None && e.left is .None && e.right is .None && !e.edits && n.kind != .Scroll { return .Disabled }
+    .None
+}
+
+priv fn probe_text<Msg: Copy>(ctx: Context<Msg>, n: Node) -> ProbeText {
+    let (wide, tall) = (0.0f32, 0.0f32)
+    if n.kind == .Text || n.kind == .Button {
+        let off = n.text_off.to_u64()
+        let (w, h) = measure_label(ctx.mono, ctx.fonts, ctx.text_buf[off..off + n.text_len.to_u64()], n.box_cfg.style)
+        wide = w
+        tall = h
+    } else if n.kind == .Rich {
+        wide = n.pin_x
+        tall = n.pin_y
+    } else { return .Unknown }
+    if n.kind == .Button && n.text_len == 0u32 { return .Unknown }
+    let slack = 0.01f32
+    if wide > n.w - n.box_cfg.pad.horiz() + slack || tall > n.h - n.box_cfg.pad.vert() + slack { .Overflows } else { .Fits }
+}
+
+// -------- Whether it can be used --------
+
+priv fn probe_usable(q: ProbeQuery, f: ProbeFound) fails { core.Diagnostic } {
+    // Before any text is made: a widget that can be used costs no allocation.
+    if f.block == .None && (f.role != .TextBox || q.keyboard == .Some(q.seat)) { return }
+    let actual = "node ${f.node}, id ${f.id}"
+    match f.block {
+        .None => fail probe_fault(q, core.Diagnostic {
+            code: "ui.probe_no_keyboard", message: "nobody said that seat ${q.seat} has the keys, and without them it would get the focus and not write", expected: "the seat of this query in keyboard", actual: if q.keyboard is .Some(s) { "keyboard ${s}" } else { "none" },
+            fix: "call v.keyboard(input, seat) each frame, and give that seat in ProbeQuery.keyboard and ProbeQuery.seat",
+        }),
+        .NotControl => fail probe_fault(q, core.Diagnostic { code: "ui.probe_not_control", message: "it is no control", expected: "something that can be focused", actual, fix: "give the role of the control that is meant; a text in a control is not the control" }),
+        .Disabled => fail probe_fault(q, core.Diagnostic { code: "ui.probe_disabled", message: "it does nothing now", expected: "a control with a message", actual, fix: "bring the view to where it can be used" }),
+        .Flat => fail probe_fault(q, core.Diagnostic { code: "ui.probe_flat", message: "it is in a transform that is flat", expected: "a transform with an area", actual, fix: "draw frames until it has a size" }),
+        .OtherSeat => fail probe_fault(q, core.Diagnostic { code: "ui.probe_other_seat", message: "seat ${q.seat} may not use it", expected: "a widget of this seat", actual, fix: "ask for the seat whose it is; open_to in dump_tree has them" }),
+        .Dialog => fail probe_fault(q, core.Diagnostic { code: "ui.probe_dialog", message: "a dialog lies over it for seat ${q.seat}", expected: "a widget in the dialog on top", actual, fix: "answer the dialog first" }),
+        .Taken => fail probe_fault(q, core.Diagnostic { code: "ui.probe_taken", message: "another seat is on it, in a set for one at a time", expected: "a place that is free", actual, fix: "move the other seat away first" }),
+    }
+}
+
+priv fn probe_in_view(q: ProbeQuery, sight: ProbeSight, allow_partial: bool) fails { core.Diagnostic } {
+    match sight {
+        .Full => (),
+        .Hidden => fail probe_fault(q, core.Diagnostic { code: "ui.probe_hidden", message: "nothing of it shows", expected: "a widget in sight", actual: "cut off, or without an area", fix: "scroll to it, or use probe_step, which a list follows" }),
+        .Partial => if !allow_partial { fail probe_fault(q, core.Diagnostic { code: "ui.probe_partial", message: "a part of it is cut off", expected: "all of it in sight", actual: "some of it", fix: "scroll to it, or give allow_partial to use what shows" }) },
+        .Unsure => if !allow_partial { fail probe_fault(q, core.Diagnostic { code: "ui.probe_unsure", message: "a shape or a turned clip may cut it off", expected: "a widget that surely shows", actual: "one that boxes cannot tell of", fix: "give allow_partial to use it where the pointer finds it" }) },
+    }
+}
+
+/// The node that is clicked, where a click does something.
+priv fn probe_part_node<Msg: Copy>(ctx: Context<Msg>, e: FocusEntry<Msg>, part: Option<Part>) -> Option<u64> {
+    let .Some(p) = part else { return if e.press is .Some(_) || e.edits || probe_box_of(ctx, e.node_idx) is .Some(_) { .Some(e.node_idx) } else { .None } }
+    match p {
+        .Less => if e.less > 0u32 && e.left is .Some(_) { .Some(e.less.to_u64()) } else { .None },
+        .More => if e.more > 0u32 && e.right is .Some(_) { .Some(e.more.to_u64()) } else { .None },
+        .Track => if e.track > 0u32 { .Some(e.track.to_u64()) } else { .None },
+    }
+}
+
+/// Whether a click at `p` comes to this node of the control, and right beside `p` as well. The next frame asks its shapes in units
+/// of their own and rounds in another way, so a place on the very edge of one may be hit in this frame and missed in that.
+priv fn probe_hits<Msg: Copy>(ctx: Context<Msg>, item: u64, node: u64, part: Option<Part>, p: core.V2) -> bool {
+    let by = 0.0625f32
+    for (dx, dy) in [(0.0f32, 0.0f32), (0.0f32 - by, 0.0f32), (by, 0.0f32), (0.0f32, 0.0f32 - by), (0.0f32, by)] {
+        let q = core.V2.new(p.x + dx, p.y + dy)
+        if !is_under(ctx, node, q) || !probe_on_part(ctx, ctx.focus_items[item], part, q) || mouse_on_item(ctx, q) != .Some(item) { return false }
+    }
+    true
+}
+
+/// Whether a click at `p` does what is meant, by the same rule as `press_item`: of two parts, the later one is hit.
+priv fn probe_on_part<Msg: Copy>(ctx: Context<Msg>, e: FocusEntry<Msg>, part: Option<Part>, p: core.V2) -> bool {
+    let on_less = e.less > 0u32 && is_under(ctx, e.less.to_u64(), p)
+    let on_more = e.more > 0u32 && is_under(ctx, e.more.to_u64(), p)
+    if on_less && on_more { if e.more > e.less { on_less = false } else { on_more = false } }
+    let .Some(want) = part else { return !(on_less && e.left is .Some(_)) && !(on_more && e.right is .Some(_)) }
+    match want { .Less => on_less, .More => on_more, .Track => !on_less && !on_more }
+}
+
+/// Whether the lists around it bring a node into view when it gets the focus: each goes as `reveal` has it, no further than its
+/// room, and what clips leave then has to be all of the node, or some of it with `allow_partial`. Where nothing would move, what
+/// shows now is what counts. This is from where the lists are now; it is asked again after each step.
+priv fn probe_can_show<Msg: Copy>(ctx: Context<Msg>, i: u64, allow_partial: bool) -> bool {
+    let n = ctx.nodes[i]
+    if !probe_has_area(ctx, n) { return false }
+    // Where it will be on the target, what the clips so far leave of that, and how far the lists so far took it.
+    let r = target_box(ctx.nodes, ctx.spaces, i)
+    let (left, by) = (r, core.V2 {})
+    let (moves, seen, at) = (probe_is_moving(ctx, n.space), false, n.clip)
+    while at > 0u32 {
+        let c = ctx.clips[at.to_u64()]
+        at = c.parent
+        if c.canvas > 0u32 {
+            if !allow_partial { return false }
+            continue
+        }
+        let list = c.node.to_u64()
+        if ctx.nodes[list].kind == .Scroll {
+            let go = probe_reveal(ctx, list, i, by)
+            if go.x != 0.0f32 || go.y != 0.0f32 { moves = true }
+            by = core.V2.new(by.x + go.x, by.y + go.y)
+            left = core.Rect { x: left.x + go.x, y: left.y + go.y, ..left }
+            seen = c.left is .Some(_)
+        }
+        let .Some(rest) = left.intersection(target_box(ctx.nodes, ctx.spaces, list)) else { return false }
+        left = rest
+    }
+    // The outermost list has to be in sight itself.
+    if !seen || !moves { return false }
+    let .Some(shown) = left.intersection(core.Rect.new(0.0f32, 0.0f32, ctx.view_w, ctx.view_h)) else { return false }
+    allow_partial || probe_holds(shown, core.Rect { x: r.x + by.x, y: r.y + by.y, ..r })
+}
+
+/// How far on the target `reveal` would take what is in a list, for a node in it that the lists inside of it took `by` already.
+priv fn probe_reveal<Msg: Copy>(ctx: Context<Msg>, list: u64, i: u64, by: core.V2) -> core.V2 {
+    let (s, n) = (ctx.nodes[list], ctx.nodes[i])
+    let to = ctx.spaces[s.space.to_u64()].rest
+    let .Some(back) = to.inverse() else { return core.V2 {} }
+    let r = bounds_through(back.mul(ctx.spaces[n.space.to_u64()].rest), node_rect(n))
+    // A way has a direction and a length, and no place: the shift of the transform has no part in it.
+    let (x, y) = (r.x + back.a * by.x + back.c * by.y, r.y + back.b * by.x + back.d * by.y)
+    let pad = s.box_cfg.pad
+    let (room_x, room_y) = scroll_reach(ctx.nodes, ctx.spaces, list)
+    let dx = s.pin_x - std.f32.clamp(s.pin_x + needed(x, r.w, s.x + pad.left, s.w - pad.horiz()), 0.0f32, room_x)
+    let dy = s.pin_y - std.f32.clamp(s.pin_y + needed(y, r.h, s.y + pad.top, s.h - pad.vert()), 0.0f32, room_y)
+    core.V2.new(to.a * dx + to.c * dy, to.b * dx + to.d * dy)
+}
+
+// -------- The way there --------
+
+/// The first direction of the shortest way, or none when there is no way.
+priv fn probe_way<Msg: Copy>(ctx: Context<Msg>, start: u64, goal: u64, seat: u64) -> Option<Dir> {
+    let count = ctx.focus_items.len()
+    // As `fill_spots` has them, in a list of its own: a probe changes nothing in the view.
+    let spots: Vec<NavSpot> = []
+    for i in 0..count {
+        let e = ctx.focus_items[i]
+        spots.push(NavSpot {
+            id: e.id, rect: target_box(ctx.nodes, ctx.spaces, e.node_idx), seats: if can_land(ctx, i, seat) { seat_bit(seat.to_u32()) } else { 0u32 },
+            set: if e.set > 0u32 { ctx.sets[e.set.to_u64() - 1].id } else { 0u64 },
+        })
+    }
+    // Each control once, with the direction its way began with.
+    let seen = Vec.filled<bool>(count, false)
+    let queue: Vec<(u64, Dir)> = []
+    seen[start] = true
+    for d in [Dir.Up, .Down, .Left, .Right] {
+        let to = probe_next(ctx, spots, start, d, seat)
+        if to == goal { return .Some(d) }
+        if !seen[to] { seen[to] = true; queue.push((to, d)) }
+    }
+    let at = 0u64
+    while at < queue.len() {
+        let (cur, began) = queue[at]
+        at += 1
+        for d in [Dir.Up, .Down, .Left, .Right] {
+            let to = probe_next(ctx, spots, cur, d, seat)
+            if to == goal { return .Some(began) }
+            if !seen[to] { seen[to] = true; queue.push((to, began)) }
+        }
+    }
+    .None
+}
+
+/// Where `use_pad` would go from `cur`, which is `cur` itself where a control keeps the direction.
+priv fn probe_next<Msg: Copy>(ctx: Context<Msg>, spots: [NavSpot], cur: u64, d: Dir, seat: u64) -> u64 {
+    let e = ctx.focus_items[cur]
+    let across = d == .Left || d == .Right
+    if across && e.holds || d == .Left && e.left is .Some(_) || d == .Right && e.right is .Some(_) { return cur }
+    for l in ctx.links { if l.from == e.id && l.dir == d { if find_open(ctx, l.to, seat) is .Some(i) { return i } } }
+    let (dx, dy) = dir_xy(d)
+    let to = step_spot(spots, cur, d, dx, dy, seat.to_u32(), rule_of(ctx, cur))
+    // The focus is an id: of two controls with one, the first gets it.
+    find_open(ctx, ctx.focus_items[to].id, seat) ?? cur
+}
