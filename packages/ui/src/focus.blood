@@ -9,7 +9,14 @@ pub enum Dir { Up, Down, Left, Right }
 @derive(Copy, Eq, std.Json)
 pub struct Sent { pub seat: u32 = 0u32, pub id: u64 = 0u64 }
 
+/// Who asks for a `FocusEntry`: a seat's focus, or the pointer.
+@derive(Copy, Eq)
+priv enum LandBy { Focus, Pointer }
+
 /// Something a seat can focus, and what it does. The parts are nodes, 0 for none.
+///
+/// The node of what can be focused has its place here as `focus_idx`. An entry whose node has none (`can_focus`) is for the
+/// pointer alone, as the edge of a table's column: it is hovered, pressed and dragged, and no focus ever comes to it.
 @derive(Copy)
 priv struct FocusEntry<Msg: Copy> {
     id: u64
@@ -52,9 +59,9 @@ priv struct SetRec { id: u64, rule: NavRule, alone: bool }
 
 /// Whether a seat may have this one now: it is open to the seat and under no dialog of it, and in a set for one seat at a time,
 /// no other seat is on it.
-priv fn can_land<Msg: Copy>(ctx: Context<Msg>, i: u64, seat: u64) -> bool {
+priv fn can_land<Msg: Copy>(ctx: Context<Msg>, i: u64, seat: u64, by: LandBy = .Focus) -> bool {
     let e = ctx.focus_items[i]
-    if !fits(ctx, i, seat) { return false }
+    if !fits(ctx, i, seat, by) { return false }
     if e.set > 0u32 && ctx.sets[e.set.to_u64() - 1].alone {
         for o in 0..4 { if o != seat && ctx.focus[o] == e.id { return false } }
     }
@@ -62,9 +69,9 @@ priv fn can_land<Msg: Copy>(ctx: Context<Msg>, i: u64, seat: u64) -> bool {
 }
 
 /// The same, whoever else is on it.
-priv fn fits<Msg: Copy>(ctx: Context<Msg>, i: u64, seat: u64) -> bool {
+priv fn fits<Msg: Copy>(ctx: Context<Msg>, i: u64, seat: u64, by: LandBy = .Focus) -> bool {
     let e = ctx.focus_items[i]
-    !e.gone && e.seats & seat_bit(seat.to_u32()) != 0u32 && e.layer >= ctx.top[seat]
+    !e.gone && e.seats & seat_bit(seat.to_u32()) != 0u32 && e.layer >= ctx.top[seat] && (by == .Pointer || can_focus(ctx.nodes[e.node_idx]))
 }
 
 priv fn is_alone<Msg: Copy>(ctx: Context<Msg>, i: u64) -> bool { let set = ctx.focus_items[i].set; set > 0u32 && ctx.sets[set.to_u64() - 1].alone }
@@ -79,10 +86,10 @@ priv struct ScrollRec { id: u64, node: u64, layer: u32 = 0u32, seats: u32 = ALL_
 /// Pixels of content, in its own units, to a notch of the wheel.
 priv const WHEEL_STEP: f32 = 60.0f32
 
-priv fn find_open<Msg: Copy>(ctx: Context<Msg>, id: u64, seat: u64) -> Option<u64> {
+priv fn find_open<Msg: Copy>(ctx: Context<Msg>, id: u64, seat: u64, by: LandBy = .Focus) -> Option<u64> {
     if id == 0u64 { return .None }
     for i in 0..ctx.focus_items.len() {
-        if ctx.focus_items[i].id == id && can_land(ctx, i, seat) { return .Some(i) }
+        if ctx.focus_items[i].id == id && can_land(ctx, i, seat, by) { return .Some(i) }
     }
     .None
 }
@@ -247,7 +254,7 @@ priv fn use_mouse<Msg: Copy>(mut ctx: Context<Msg>, nav: SeatNav, mut msgs: Vec<
     ctx.mouse_y = nav.mouse_y
     if !nav.mouse_down { ctx.grabbed = 0u64 }
     if ctx.grabbed != 0u64 {
-        let .Some(i) = find_open(ctx, ctx.grabbed, 0) else { ctx.grabbed = 0u64; return }
+        let .Some(i) = find_open(ctx, ctx.grabbed, 0, .Pointer) else { ctx.grabbed = 0u64; return }
         ctx.hovered = ctx.grabbed
         if dragged_to(ctx, ctx.focus_items[i], p) is .Some(t) { ctx.dragged = .Some((ctx.grabbed, t)) }
         return
@@ -262,19 +269,21 @@ priv fn mouse_on_item<Msg: Copy>(ctx: Context<Msg>, p: core.V2) -> Option<u64> {
     let i = ctx.focus_items.len()
     while i > 0 {
         i -= 1
-        if can_land(ctx, i, 0) && is_under(ctx, ctx.focus_items[i].node_idx, p) { return .Some(i) }
+        if can_land(ctx, i, 0, .Pointer) && is_under(ctx, ctx.focus_items[i].node_idx, p) { return .Some(i) }
     }
     .None
 }
 
 /// A click that waited for the keys of its frame: on what it hit then, if the mouse may still have that, at the same place of it,
-/// wherever that is now. A click on nothing ends the writing and does nothing else.
-priv fn press_held<Msg: Copy>(mut ctx: Context<Msg>, c: HeldClick, mut msgs: Vec<Msg>) {
+/// wherever that is now. A click on nothing ends the writing and does nothing else. `now` is the mouse of this frame: what is for
+/// the pointer alone is dragged on from here while it still holds that press. A slider is only set.
+priv fn press_held<Msg: Copy>(mut ctx: Context<Msg>, c: HeldClick, now: SeatNav, mut msgs: Vec<Msg>) {
     ctx.writing.boxes[0] = 0u64
-    let .Some(i) = find_open(ctx, c.id, 0) else { return }
+    let .Some(i) = find_open(ctx, c.id, 0, .Pointer) else { return }
     let n = ctx.nodes[ctx.focus_items[i].node_idx]
     let p = ctx.spaces[n.space.to_u64()].to_target.point(core.V2.new(n.x + c.u * n.w, n.y + c.v * n.h))
-    press_item(mut ctx, i, p, false, SeatNav { active: true, mouse_x: p.x, mouse_y: p.y, mouse_clicked: true }, mut msgs)
+    let mouse_down = now.mouse_down && !now.mouse_clicked && !can_focus(n)
+    press_item(mut ctx, i, p, false, SeatNav { active: true, mouse_x: p.x, mouse_y: p.y, mouse_clicked: true, mouse_down }, mut msgs)
 }
 
 /// What the mouse does to what it is on.
@@ -282,7 +291,7 @@ priv fn press_item<Msg: Copy>(mut ctx: Context<Msg>, i: u64, p: core.V2, moved: 
     let e = ctx.focus_items[i]
     ctx.hovered = e.id
     // What the pointer goes to is in view already. While the seat writes, only a click takes its focus away: hovering shows.
-    if moved && ctx.writing.boxes[0] == 0u64 || nav.mouse_clicked { ctx.focus[0] = e.id; ctx.shown[0] = e.id }
+    if (moved && ctx.writing.boxes[0] == 0u64 || nav.mouse_clicked) && can_focus(ctx.nodes[e.node_idx]) { ctx.focus[0] = e.id; ctx.shown[0] = e.id }
     if !nav.mouse_clicked { return }
     if e.erases != 0u64 { empty_box(mut ctx, 0, e.erases, true); return }
     // Of two parts that lie on each other, the one declared later is on top, and alone is hit.
@@ -431,7 +440,7 @@ priv fn settle<Msg: Copy>(mut ctx: Context<Msg>, seats: [SeatNav], mut msgs: Vec
     ctx.writing.ended_for = [0u64; 4]
     // A click that waited for the keys of its frame comes now, after them, and before what is new.
     let mouse_on = !seats.is_empty() && seats[0].active
-    if ctx.writing.click is .Some(c) && mouse_on { press_held(mut ctx, c, mut msgs) }
+    if ctx.writing.click is .Some(c) && mouse_on { press_held(mut ctx, c, seats[0], mut msgs) }
     ctx.writing.click = .None
     let begun = begin_asked(mut ctx, seats)
 

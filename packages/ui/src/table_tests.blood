@@ -1,0 +1,791 @@
+namespace ui
+
+/// Exhibits: a name that takes two shares and a year that takes one, with a hall between them that nobody sorts by.
+priv fn table_columns() -> Vec<TableColumn> {
+    [
+        TableColumn { key: "name", title: "Name", w: .Flex(2.0f32), min: 80.0f32, max: 260.0f32, sortable: true },
+        TableColumn { key: "hall", title: "Hall", w: .Fixed(80.0f32) },
+        TableColumn { key: "year", title: "Year", w: .Flex(1.0f32), min: 60.0f32, align: .End, sortable: true, first: .Descending },
+    ]
+}
+
+/// 100 for the name, 110 for the hall and 120 for the year, and one more for descending.
+priv fn table_sort_msg(s: TableSort) -> StageMsg {
+    let by = if s.is_by("name") { 100u32 } else if s.is_by("hall") { 110u32 } else if s.is_by("year") { 120u32 } else { 900u32 }
+    StageMsg.Set(by + if s.dir == .Descending { 1u32 } else { 0u32 })
+}
+priv fn table_flex(key: str, k: f32, min: f32, max: f32) -> TableColumn { TableColumn { key: key.clone(), w: .Flex(k), min, max } }
+
+/// A table `w` by 200 at (20, 10), with a header of 30 and twelve rows of 25 that scroll. Every cell has a mark of 20 by 10.
+priv fn table_draw(mut v: View<StageMsg>, w: f32, columns: [TableColumn], mut table: TableState, mut list: ScrollState, sort: Option<TableSort>, seats: [SeatNav], mut msgs: Vec<StageMsg>) {
+    v.begin(800.0f32, 600.0f32, Insets.zero())
+    v.pane("page", core.Rect.new(20.0f32, 10.0f32, w, 200.0f32), .None) { mut v =>
+        v.table("t", Box { w: .Fill, h: .Fill }, columns, mut table, TableSpec { header_h: 30.0f32, gap: 10.0f32, pad: 5.0f32, sort }, table_sort_msg) { mut v, grid =>
+            table_rows(mut v, grid, columns, mut list)
+        }
+    }
+    v.finish_draws(seats, mut msgs)
+}
+priv fn table_rows(mut v: View<StageMsg>, grid: TableGrid, columns: [TableColumn], mut list: ScrollState) {
+    let keys = ["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11"]
+    v.scroll("rows", Box { w: .Fill, h: .Fill }, mut list) { mut v =>
+        v.col("c", Box {}) { mut v =>
+            for i in 0..keys.len() {
+                v.pressable(keys[i], grid.row_box(25.0f32), .Set(i.to_u32())) { mut v =>
+                    for k in 0..columns.len() { v.table_cell(grid, columns[k].key) { mut v => v.rect("mark", sized(20.0f32, 10.0f32)) } }
+                }
+            }
+        }
+    }
+}
+
+/// What a game keeps for one table.
+priv struct TableBench { v: View<StageMsg>, columns: Vec<TableColumn>, table: TableState = TableState {}, list: ScrollState = ScrollState {}, sort: Option<TableSort> = .None, w: f32 = 400.0f32, msgs: Vec<StageMsg> = [] }
+priv fn table_bench(w: f32 = 400.0f32) -> TableBench { TableBench { v: stage_view(), columns: table_columns(), w } }
+priv fn TableBench.frame(mut b: TableBench, nav: SeatNav) -> Vec<StageMsg> {
+    table_draw(mut b.v, b.w, b.columns, mut b.table, mut b.list, b.sort, [nav], mut b.msgs)
+    b.msgs.clone()
+}
+/// The mouse comes to the edge at `from` and takes it in one frame, goes to `to` and lets go, all in the header. The last frame
+/// shows the new width.
+priv fn TableBench.drag(mut b: TableBench, from: f32, to: f32) {
+    let at = SeatNav { active: true, mouse_x: from, mouse_y: 25.0f32 }
+    assert b.frame(SeatNav { mouse_clicked: true, mouse_down: true, ..at }).is_empty()
+    assert b.frame(SeatNav { mouse_down: true, mouse_x: to, ..at }).is_empty()
+    assert b.frame(SeatNav { mouse_x: to, ..at }).is_empty()
+}
+
+priv fn table_id(path: [str]) -> u64 { let id = hash_key(hash_key(hash_key(hash_key(1u64, "page"), "t"), "across"), "all"); for p in path { id = hash_key(id, p) }; id }
+priv fn table_heading_id(key: str) -> u64 { table_id(["header", key.clone(), "sort"]) }
+/// Where the words of a heading go, and the box of the cell in a row.
+priv fn table_head_box(v: View<StageMsg>, key: str) -> core.Rect { screen_of(v, if key == "hall" { table_id(["header", key.clone(), "in"]) } else { table_id(["header", key.clone(), "sort", "in"]) }) }
+priv fn table_cell_box(v: View<StageMsg>, row: str, key: str) -> core.Rect { screen_of(v, table_id(["body", "rows", "c", row.clone(), key.clone(), "in"])) }
+/// Every heading is as wide as its cells in the first and the last row, and at the same place across.
+priv fn table_lines_up(b: TableBench) -> bool {
+    for c in b.columns {
+        let head = table_head_box(b.v, c.key)
+        for row in ["r0", "r11"] {
+            let cell = table_cell_box(b.v, row, c.key)
+            if !(head.w > 0.0f32) || !near(head.x, cell.x) || !near(head.w, cell.w) { return false }
+        }
+    }
+    true
+}
+priv fn table_widths(b: TableBench, name: f32, hall: f32, year: f32) -> bool {
+    let s = b.table.grid.spans
+    s.len() == 3 && near(s[0].w, name) && near(s[1].w, hall) && near(s[2].w, year)
+}
+
+/// Seat 0 is there and does nothing; its mouse is nowhere.
+priv const TABLE_REST: SeatNav = SeatNav { active: true }
+
+// -------- widths --------
+
+test "flexible columns share what is left by their weights, within their limits" {
+    for (weights, least, most, room, want) in [
+        ([1.0f32, 3.0f32, 4.0f32], [0.0f32, 0.0f32, 0.0f32], [900.0f32, 900.0f32, 900.0f32], 400.0f32, [50.0f32, 150.0f32, 200.0f32]),
+        // One that needs more takes it from both others, by their weights.
+        ([1.0f32, 1.0f32, 3.0f32], [200.0f32, 0.0f32, 0.0f32], [900.0f32, 900.0f32, 900.0f32], 400.0f32, [200.0f32, 50.0f32, 150.0f32]),
+        // What one may not use goes to the others.
+        ([2.0f32, 1.0f32, 1.0f32], [0.0f32, 0.0f32, 0.0f32], [100.0f32, 900.0f32, 900.0f32], 400.0f32, [100.0f32, 150.0f32, 150.0f32]),
+        // One too narrow and one too wide at once.
+        ([1.0f32, 2.0f32, 1.0f32], [0.0f32, 0.0f32, 100.0f32], [50.0f32, 900.0f32, 900.0f32], 300.0f32, [50.0f32, 150.0f32, 100.0f32]),
+        // No room at all.
+        ([1.0f32, 1.0f32, 1.0f32], [30.0f32, 40.0f32, 50.0f32], [900.0f32, 900.0f32, 900.0f32], 0.0f32, [30.0f32, 40.0f32, 50.0f32]),
+    ] {
+        let columns = [table_flex("a", weights[0], least[0], most[0]), table_flex("b", weights[1], least[1], most[1]), table_flex("c", weights[2], least[2], most[2])]
+        let g = TableGrid {}
+        table_know(mut g, columns)
+        table_lay_out(mut g, columns, room, 0.0f32, false)
+        for i in 0..3 { assert near(g.spans[i].w, want[i]) }
+        assert near(g.spans[2].x, want[0] + want[1]) && near(g.w, std.f32.max(room, want[0] + want[1] + want[2]))
+    }
+}
+
+test "a heading and the cells under it have one place, also when the rows scroll" {
+    let b = table_bench()
+    let _ = b.frame(TABLE_REST)
+    assert table_widths(b, 200.0f32, 80.0f32, 100.0f32) && table_lines_up(b)
+    assert near(table_head_box(b.v, "hall").x, 230.0f32) && near(table_head_box(b.v, "year").x, 320.0f32)
+    // Words and marks begin or end at the same edge: names on the left, years on the right.
+    let (name, name_mark) = (screen_of(b.v, table_id(["header", "name", "sort", "in", "line"])), screen_of(b.v, table_id(["body", "rows", "c", "r0", "name", "in", "mark"])))
+    let (year, year_mark) = (screen_of(b.v, table_id(["header", "year", "sort", "in", "line"])), screen_of(b.v, table_id(["body", "rows", "c", "r0", "year", "in", "mark"])))
+    assert near(name.x, 25.0f32) && near(name_mark.x, 25.0f32) && near(year.x + year.w, 415.0f32) && near(year_mark.x + year_mark.w, 415.0f32)
+    assert near(table_cell_box(b.v, "r0", "name").y, 40.0f32)
+    let _ = b.frame(SeatNav { mouse_x: 100.0f32, mouse_y: 120.0f32, scroll_y: -2.0f32, ..TABLE_REST })
+    let _ = b.frame(SeatNav { mouse_x: 100.0f32, mouse_y: 120.0f32, ..TABLE_REST })
+    assert b.list.y == 120.0f32 && b.list.max_y == 130.0f32 && b.table.across.y == 0.0f32 && b.table.across.max_y == 0.0f32
+    assert near(table_cell_box(b.v, "r0", "name").y, -80.0f32) && near(table_head_box(b.v, "name").y, 10.0f32) && table_lines_up(b)
+    // The row under the mouse, and none where the header covers it.
+    assert b.frame(mouse_at(100.0f32, 50.0f32)) == [StageMsg.Set(5u32)].to_vec()
+    assert b.frame(mouse_at(260.0f32, 30.0f32)).is_empty() && b.v.ctx.faults.is_empty()
+}
+
+test "a table that is too narrow keeps the least widths and goes sideways as one" {
+    let b = table_bench(150.0f32)
+    let _ = b.frame(TABLE_REST)
+    let _ = b.frame(TABLE_REST)
+    assert table_widths(b, 80.0f32, 80.0f32, 60.0f32) && b.table.grid.w == 240.0f32 && b.table.across.max_x == 90.0f32 && table_lines_up(b)
+    // A pad that goes to the last heading brings it and its cells into sight, in that frame.
+    let _ = b.frame(dir(.Right))
+    assert b.v.ctx.focus[0] == table_heading_id("year") && near(table_head_box(b.v, "year").x, 110.0f32) && table_lines_up(b)
+    // The wheel does it too, over the rows.
+    let over = SeatNav { mouse_x: 60.0f32, mouse_y: 100.0f32, ..TABLE_REST }
+    let _ = b.frame(SeatNav { scroll_x: -1.0f32, ..over })
+    assert near(table_head_box(b.v, "year").x, 170.0f32) && table_lines_up(b)
+    let _ = b.frame(over)
+    assert b.table.across.x == 30.0f32 && table_lines_up(b)
+    // With room again there is nothing to scroll.
+    b.w = 400.0f32
+    for _ in 0..3 { let _ = b.frame(over) }
+    assert b.table.across.x == 0.0f32 && table_widths(b, 200.0f32, 80.0f32, 100.0f32) && near(table_head_box(b.v, "name").x, 20.0f32)
+}
+
+test "a table that hugs is as large as its header, its rows and its least widths" {
+    let (v, table, msgs) = (stage_view(), TableState {}, Vec.new<StageMsg>())
+    let columns = table_columns()
+    v.begin(800.0f32, 600.0f32, Insets.zero())
+    v.table("t", Box {}, columns, mut table, TableSpec { header_h: 30.0f32, gap: 10.0f32 }, table_sort_msg) { mut v, grid =>
+        v.col("c", Box {}) { mut v =>
+            v.overlay("a", grid.row_box(25.0f32)) { mut v => v.table_cell(grid, "year") { mut v => v.rect("mark", sized(20.0f32, 10.0f32)) } }
+            v.overlay("b", grid.row_box(25.0f32)) { mut _v => }
+        }
+    }
+    v.finish_draws([TABLE_REST], mut msgs)
+    assert near(table.grid.w, 240.0f32) && v.ctx.faults.is_empty()
+    let across = screen_of(v, hash_key(hash_key(hash_key(1u64, "t"), "across"), "all"))
+    assert near(across.w, 240.0f32) && near(across.h, 80.0f32)
+}
+
+// -------- dragging an edge --------
+
+test "the mouse drags the edge of a column, and its cells and those after it follow" {
+    let b = table_bench()
+    let _ = b.frame(TABLE_REST)
+    // The edge of the name is in the gap after it, at 225. Taken there it does not jump.
+    b.drag(225.0f32, 225.0f32)
+    assert table_widths(b, 200.0f32, 80.0f32, 100.0f32) && b.table.grid.spans[0].dragged is .None
+    b.drag(225.0f32, 255.0f32)
+    assert table_widths(b, 230.0f32, 80.0f32, 70.0f32) && near(b.table.grid.w, 400.0f32) && table_lines_up(b)
+    assert near(table_cell_box(b.v, "r3", "year").x, 350.0f32) && near(table_head_box(b.v, "year").x, 350.0f32)
+    // Let go, it stays there wherever the mouse goes.
+    let _ = b.frame(SeatNav { mouse_x: 600.0f32, mouse_y: 400.0f32, ..TABLE_REST })
+    let _ = b.frame(TABLE_REST)
+    assert table_widths(b, 230.0f32, 80.0f32, 70.0f32)
+    // Its own min and max stop it, however far the mouse goes. The year keeps its min, and the table goes sideways.
+    b.drag(255.0f32, 5.0f32)
+    assert table_widths(b, 80.0f32, 80.0f32, 220.0f32) && table_lines_up(b)
+    b.drag(105.0f32, 790.0f32)
+    assert table_widths(b, 260.0f32, 80.0f32, 60.0f32) && near(b.table.grid.w, 420.0f32) && table_lines_up(b)
+    b.table.reset_widths()
+    let _ = b.frame(TABLE_REST)
+    assert table_widths(b, 200.0f32, 80.0f32, 100.0f32) && b.v.ctx.faults.is_empty()
+}
+
+test "a column after flexible ones is dragged without its left edge going away" {
+    let b = table_bench()
+    let _ = b.frame(TABLE_REST)
+    // The edge of the hall, at 20 + 290 and half the gap.
+    let at = SeatNav { mouse_x: 315.0f32, mouse_y: 25.0f32, ..TABLE_REST }
+    let _ = b.frame(at)
+    let _ = b.frame(SeatNav { mouse_clicked: true, mouse_down: true, ..at })
+    for _ in 0..6 { let _ = b.frame(SeatNav { mouse_down: true, mouse_x: 335.0f32, ..at }) }
+    assert table_widths(b, 200.0f32, 100.0f32, 80.0f32) && near(table_head_box(b.v, "hall").x, 230.0f32) && table_lines_up(b)
+}
+
+test "an edge at the end of a table that went sideways stays under the mouse" {
+    let b = table_bench(300.0f32)
+    b.columns = [TableColumn { key: "name", title: "Name", w: .Fixed(200.0f32), sortable: true }, TableColumn { key: "year", title: "Year", w: .Fixed(200.0f32), sortable: true }]
+    // The pad goes to the last heading, and the table with it.
+    let _ = b.frame(TABLE_REST)
+    let _ = b.frame(dir(.Right))
+    let at = SeatNav { mouse_x: 315.0f32, mouse_y: 25.0f32, ..TABLE_REST }
+    let _ = b.frame(at)
+    assert b.table.across.x == 110.0f32
+    let _ = b.frame(at)
+    let _ = b.frame(SeatNav { mouse_clicked: true, mouse_down: true, ..at })
+    // The columns are narrower now, and the table does not slide until the mouse lets go.
+    for _ in 0..6 { let _ = b.frame(SeatNav { mouse_down: true, mouse_x: 285.0f32, ..at }) }
+    assert near(b.table.grid.spans[1].w, 170.0f32) && near(b.table.across.x, 110.0f32)
+    for _ in 0..3 { let _ = b.frame(TABLE_REST) }
+    assert near(b.table.grid.spans[1].w, 170.0f32) && near(b.table.grid.w, 380.0f32) && near(b.table.across.x, 80.0f32)
+}
+
+test "a column that is not resizable has no edge to take, and its heading is pressed there" {
+    let b = table_bench()
+    for i in 0..b.columns.len() { b.columns[i].resizable = false }
+    let at = SeatNav { mouse_x: 217.0f32, mouse_y: 25.0f32, ..TABLE_REST }
+    let _ = b.frame(at)
+    let _ = b.frame(at)
+    assert b.frame(SeatNav { mouse_clicked: true, mouse_down: true, ..at }) == [StageMsg.Set(100u32)].to_vec()
+    for _ in 0..3 { let _ = b.frame(SeatNav { mouse_down: true, mouse_x: 260.0f32, ..at }) }
+    assert table_widths(b, 200.0f32, 80.0f32, 100.0f32)
+}
+
+test "an edge under the mouse does not keep the focus of the pad" {
+    let b = table_bench()
+    let _ = b.frame(TABLE_REST)
+    for _ in 0..3 { let _ = b.frame(dir(.Down)) }
+    let on = b.v.ctx.focus[0]
+    assert on == table_id(["body", "rows", "c", "r2"])
+    // Over the edge, with a small move on it, and away to where nothing is.
+    for (x, y) in [(225.0f32, 25.0f32), (225.0f32, 25.0f32), (226.0f32, 25.0f32), (226.0f32, 25.0f32)] { let _ = b.frame(SeatNav { mouse_x: x, mouse_y: y, ..TABLE_REST }) }
+    assert b.v.ctx.focus[0] == on
+    for _ in 0..2 { let _ = b.frame(SeatNav { mouse_x: 700.0f32, mouse_y: 500.0f32, ..TABLE_REST }) }
+    assert b.v.ctx.focus[0] == on && b.list.y == 0.0f32
+    // With the mouse at rest, up from the rows leads to a heading and never to an edge.
+    for _ in 0..3 { let _ = b.frame(SeatNav { up: true, mouse_x: 700.0f32, mouse_y: 500.0f32, ..TABLE_REST }) }
+    assert b.v.ctx.focus[0] == table_heading_id("name")
+}
+
+test "widths go with their columns when these change places, and through a save" {
+    let b = table_bench()
+    let _ = b.frame(TABLE_REST)
+    b.drag(225.0f32, 255.0f32)
+    let saved = std.json.encode(b.table)
+    let lines = Vec.new<str>()
+    core.HotState.describe<TableState>("table", mut lines)
+    assert lines.any({ l => l == "table.grid.spans[].id: u64" })
+    // A new view, as after a reload, with the name last.
+    let c = table_bench()
+    c.table = std.json.decode<TableState>(saved) ?? TableState {}
+    assert c.table == b.table
+    let all = table_columns()
+    c.columns = [TableColumn { key: "hall", title: "Hall", w: .Fixed(80.0f32) }, TableColumn { key: "year", title: "Year", w: .Flex(1.0f32), min: 60.0f32, sortable: true }, TableColumn { key: "name", title: "Name", w: all[0].w, min: 80.0f32, max: 260.0f32, sortable: true }]
+    let _ = c.frame(TABLE_REST)
+    assert table_widths(c, 80.0f32, 70.0f32, 230.0f32) && table_lines_up(c)
+    // One that was away comes back as its column says.
+    c.columns = [TableColumn { key: "hall", title: "Hall", w: .Fixed(80.0f32) }]
+    let _ = c.frame(TABLE_REST)
+    c.columns = table_columns()
+    let _ = c.frame(TABLE_REST)
+    assert table_widths(c, 200.0f32, 80.0f32, 100.0f32)
+}
+
+// -------- sorting --------
+
+test "a sortable heading asks for a sort, and for the other way when it is sorted already" {
+    let b = table_bench()
+    assert b.frame(TABLE_REST).is_empty() && b.v.ctx.focus[0] == table_heading_id("name")
+    assert b.frame(confirm()) == [StageMsg.Set(100u32)].to_vec()
+    // It asks for the same until the game says that it did it.
+    assert b.frame(confirm()) == [StageMsg.Set(100u32)].to_vec()
+    b.sort = .Some(TableSort.by("name"))
+    assert b.frame(confirm()) == [StageMsg.Set(101u32)].to_vec()
+    // Right goes past the hall, which nobody sorts by, to the year, which begins with the latest.
+    assert b.frame(dir(.Right)).is_empty() && b.v.ctx.focus[0] == table_heading_id("year")
+    assert b.frame(confirm()) == [StageMsg.Set(121u32)].to_vec()
+    b.sort = .Some(TableSort.by("year", .Descending))
+    assert b.frame(confirm()) == [StageMsg.Set(120u32)].to_vec()
+    assert b.frame(dir(.Left)).is_empty() && b.v.ctx.focus[0] == table_heading_id("name") && b.frame(confirm()) == [StageMsg.Set(100u32)].to_vec()
+    // And down into the rows.
+    let _ = b.frame(dir(.Down))
+    assert b.frame(confirm()) == [StageMsg.Set(0u32)].to_vec()
+}
+
+test "the mouse presses the headings that sort, and the others do nothing" {
+    let b = table_bench()
+    let _ = b.frame(TABLE_REST)
+    assert b.frame(mouse_at(60.0f32, 25.0f32)) == [StageMsg.Set(100u32)].to_vec()
+    assert b.frame(mouse_at(260.0f32, 25.0f32)).is_empty()
+    assert b.frame(mouse_at(370.0f32, 25.0f32)) == [StageMsg.Set(121u32)].to_vec()
+    assert !b.v.dump_tree().nodes.any({ n => n.id == table_id(["header", "hall"]) && n.focusable })
+}
+
+test "the sign of the sort is at one heading and leaves the words of a right-aligned one at their edge" {
+    let b = table_bench()
+    let _ = b.frame(TABLE_REST)
+    let words = screen_of(b.v, table_id(["header", "year", "sort", "in", "line", "title"]))
+    b.sort = .Some(TableSort.by("year", .Descending))
+    let _ = b.frame(TABLE_REST)
+    let sign = screen_of(b.v, table_id(["header", "year", "sort", "in", "line", "descending"]))
+    assert near_rect(screen_of(b.v, table_id(["header", "year", "sort", "in", "line", "title"])), words) && sign.w > 0.0f32 && sign.x + sign.w < words.x
+    assert !b.v.dump_tree().nodes.any({ n => n.id == table_id(["header", "name", "sort", "in", "line", "ascending"]) || n.id == table_id(["header", "year", "sort", "in", "line", "ascending"]) })
+}
+
+test "two seats sort by a heading each" {
+    let (b, msgs) = (table_bench(), Vec.new<StageMsg>())
+    for navs in [[TABLE_REST, TABLE_REST], [TABLE_REST, dir(.Right)], [confirm(), confirm()]] { table_draw(mut b.v, 400.0f32, b.columns, mut b.table, mut b.list, .None, navs, mut msgs) }
+    assert msgs == [StageMsg.Set(100u32), StageMsg.Set(121u32)].to_vec() && b.v.ctx.sent[1].seat == 1u32
+}
+
+// -------- cells and mistakes --------
+
+test "a cell has anything in it, such as a button of its own" {
+    let (v, columns, table, msgs) = (stage_view(), table_columns(), TableState {}, Vec.new<StageMsg>())
+    for nav in [TABLE_REST, mouse_at(350.0f32, 45.0f32)] {
+        v.begin(800.0f32, 600.0f32, Insets.zero())
+        v.table("t", sized(400.0f32, 200.0f32), columns, mut table, TableSpec { header_h: 30.0f32, gap: 10.0f32 }, table_sort_msg) { mut v, grid =>
+            v.overlay("row", grid.row_box(30.0f32)) { mut v =>
+                // In any order.
+                v.table_cell(grid, "year") { mut v => v.button("open", "Open", Box { w: .Fill, h: .Fill }, .C) }
+                v.table_cell(grid, "name") { mut v => v.text("t", "A VERY LONG NAME FOR AN EXHIBIT THAT GOES ON", Style {}) }
+            }
+        }
+        v.finish_draws([nav], mut msgs)
+    }
+    assert msgs == [StageMsg.C].to_vec() && v.ctx.faults.is_empty()
+    // A name that is too long is cut at the edge of its column.
+    let d = v.dump_tree()
+    let long = [n.clone() for n in d.nodes if n.text.starts_with("A VERY")]
+    assert long.len() == 1 && long[0].screen.w > 200.0f32 && long[0].clip.x + long[0].clip.w <= 200.0f32
+}
+
+test "columns and cells that cannot be are told, and the rest goes on" {
+    let b = table_bench()
+    let nan = 0.0f32 / 0.0f32
+    b.columns = [
+        TableColumn { key: "a", w: .Fixed(nan) },
+        TableColumn { key: "b", w: .Flex(0.0f32) },
+        TableColumn { key: "c", min: 90.0f32, max: 20.0f32 },
+        TableColumn { key: "a" },
+    ]
+    let _ = b.frame(TABLE_REST)
+    let fields = [f.field.clone() for f in b.v.ctx.faults if f.code == "ui.bad_column"]
+    assert fields.len() == 4 && fields[0] == "w" && fields[1] == "w" && fields[2] == "min, max" && fields[3] == "key"
+    for s in b.table.grid.spans { assert std.f32.is_finite(s.x) && std.f32.is_finite(s.w) && s.w > 0.0f32 }
+    assert near(b.table.grid.spans[2].w, 90.0f32)
+
+    let (v, columns, table, msgs) = (stage_view(), table_columns(), TableState {}, Vec.new<StageMsg>())
+    v.begin(800.0f32, 600.0f32, Insets.zero())
+    v.table("t", sized(400.0f32, 200.0f32), columns, mut table, TableSpec { gap: nan }, table_sort_msg) { mut v, grid =>
+        assert grid.span("none") is .None && grid.span("hall") is .Some(_)
+        v.table_cell(grid, "none") { mut v => v.button("lost", "Lost", Box {}, .A) }
+    }
+    v.finish_draws([TABLE_REST], mut msgs)
+    assert has_fault(v, "ui.no_column") && has_fault(v, "ui.bad_table") && !v.dump_tree().nodes.any({ n => n.text == "Lost" })
+    // Nothing at all is a table too.
+    b.columns = []
+    b.v = stage_view()
+    let _ = b.frame(TABLE_REST)
+    assert b.v.ctx.faults.is_empty() && b.table.grid.spans.is_empty()
+}
+
+// -------- the edges, the pad and the mouse in one frame --------
+
+/// Two columns of 100 that sort and touch each other, in a table of 300 by 200 in the corner, under a header of 32.
+priv fn table_touching() -> Vec<TableColumn> {
+    [TableColumn { key: "name", title: "Name", w: .Fixed(100.0f32), sortable: true }, TableColumn { key: "year", title: "Year", w: .Fixed(100.0f32), sortable: true }]
+}
+priv fn table_touching_frame(mut v: View<StageMsg>, columns: [TableColumn], mut table: TableState, nav: SeatNav, mut msgs: Vec<StageMsg>) {
+    v.begin(800.0f32, 600.0f32, Insets.zero())
+    v.table("t", sized(300.0f32, 200.0f32), columns, mut table, TableSpec {}, table_sort_msg) { mut v, grid =>
+        v.button("open", "Open", grid.row_box(30.0f32), .A)
+    }
+    v.finish_draws([nav], mut msgs)
+}
+
+test "a mouse that comes to an edge and presses in one frame drags it and sorts nothing" {
+    let (v, columns, table, msgs) = (stage_view(), table_touching(), TableState {}, Vec.new<StageMsg>())
+    let away = SeatNav { mouse_x: 250.0f32, mouse_y: 150.0f32, ..TABLE_REST }
+    for _ in 0..3 { table_touching_frame(mut v, columns, mut table, away, mut msgs) }
+    let press = SeatNav { mouse_x: 99.0f32, mouse_y: 16.0f32, mouse_clicked: true, mouse_down: true, ..TABLE_REST }
+    table_touching_frame(mut v, columns, mut table, press, mut msgs)
+    assert msgs.is_empty()
+    for _ in 0..2 { table_touching_frame(mut v, columns, mut table, SeatNav { mouse_x: 129.0f32, mouse_clicked: false, ..press }, mut msgs) }
+    assert msgs.is_empty() && near(table.grid.spans[0].w, 130.0f32) && near(table.grid.spans[1].x, 130.0f32)
+    table_touching_frame(mut v, columns, mut table, away, mut msgs)
+    // Beside the edge the heading is pressed as before, also in the frame the mouse comes.
+    table_touching_frame(mut v, columns, mut table, SeatNav { mouse_x: 60.0f32, ..press }, mut msgs)
+    assert msgs == [StageMsg.Set(100u32)].to_vec() && near(table.grid.spans[0].w, 130.0f32)
+}
+
+/// A table that nobody can sort, and under it a button, on a stage of 1920 by 1080.
+priv fn table_still_page(mut v: View<StageMsg>, w: f32, h: f32, mut table: TableState, with_button: bool, nav: SeatNav, mut msgs: Vec<StageMsg>) {
+    let columns = [TableColumn { key: "name", w: .Fixed(400.0f32) }, TableColumn { key: "hall", w: .Fixed(400.0f32) }]
+    v.begin(w, h, Insets.zero())
+    v.stage("s", StageSpec {}) { mut v =>
+        v.pane("p", core.Rect.new(100.0f32, 100.0f32, 600.0f32, 200.0f32), .None) { mut v =>
+            v.table("t", Box { w: .Fill, h: .Fill }, columns, mut table, TableSpec {}, table_sort_msg) { mut _v, _grid => }
+        }
+        if with_button { v.pane("q", core.Rect.new(100.0f32, 400.0f32, 200.0f32, 50.0f32), .None) { mut v => v.button("b", "Go", Box { w: .Fill, h: .Fill }, .A) } }
+    }
+    v.finish_draws([nav], mut msgs)
+}
+
+test "an edge is there for the mouse in every frame, and never for a pad" {
+    // On a stage at its own size, and smaller and larger.
+    for (w, h, k) in [(1920.0f32, 1080.0f32, 1.0f32), (480.0f32, 270.0f32, 0.25f32), (3840.0f32, 2160.0f32, 2.0f32)] {
+        let (v, table, msgs) = (stage_view(), TableState {}, Vec.new<StageMsg>())
+        let button = hash_key(hash_key(hash_key(1u64, "s"), "q"), "b")
+        for nav in [TABLE_REST, dir(.Up), dir(.Left), dir(.Down), dir(.Right), TABLE_REST] {
+            table_still_page(mut v, w, h, mut table, true, nav, mut msgs)
+            assert v.ctx.focus[0] == button && msgs.is_empty()
+        }
+        // From nowhere onto the edge of the name, at 500 of the stage.
+        let press = SeatNav { mouse_x: 498.0f32 * k, mouse_y: 116.0f32 * k, mouse_clicked: true, mouse_down: true, ..TABLE_REST }
+        table_still_page(mut v, w, h, mut table, true, press, mut msgs)
+        for _ in 0..2 { table_still_page(mut v, w, h, mut table, true, SeatNav { mouse_clicked: false, mouse_x: 448.0f32 * k, ..press }, mut msgs) }
+        assert near(table.grid.spans[0].w, 350.0f32) && msgs.is_empty()
+        // What is taken is as large as it looks, and no seat's to go to.
+        let grip = table_grip_id(hash_key(hash_key(hash_key(1u64, "s"), "p"), "t"), "name")
+        let edges = [n.clone() for n in v.dump_tree().nodes if n.id == grip]
+        assert edges.len() == 1 && !edges[0].focusable && edges[0].open_to.is_empty() && edges[0].focused_by.is_empty()
+        assert near_rect(edges[0].screen, core.Rect.new(445.0f32 * k, 100.0f32 * k, 10.0f32 * k, 32.0f32 * k))
+        for _ in 0..2 { table_still_page(mut v, w, h, mut table, true, TABLE_REST, mut msgs) }
+        table_still_page(mut v, w, h, mut table, true, confirm(), mut msgs)
+        assert v.ctx.focus[0] == button && msgs == [StageMsg.A].to_vec()
+        for n in v.dump_tree().nodes { assert std.f32.is_finite(n.x) && std.f32.is_finite(n.w) && std.f32.is_finite(n.h) && std.f32.is_finite(n.screen.x) && std.f32.is_finite(n.screen.w) && std.f32.is_finite(n.screen.h) }
+        assert is_sound(v.ctx.draws)
+    }
+}
+
+test "a table with nothing to focus does not scroll to an edge, and gives a button that comes later its focus" {
+    let (v, table, msgs) = (stage_view(), TableState {}, Vec.new<StageMsg>())
+    for nav in [TABLE_REST, dir(.Right), dir(.Left), confirm(), TABLE_REST] {
+        table_still_page(mut v, 1920.0f32, 1080.0f32, mut table, false, nav, mut msgs)
+        assert v.ctx.focus[0] == 0u64
+    }
+    assert table.across.x == 0.0f32 && table.across.max_x == 200.0f32 && msgs.is_empty()
+    // Nor does it get one from the mouse, which drags it all the same.
+    let held = SeatNav { mouse_x: 448.0f32, mouse_y: 116.0f32, mouse_down: true, ..TABLE_REST }
+    for nav in [SeatNav { mouse_x: 498.0f32, mouse_clicked: true, confirm: true, ..held }, held, held, TABLE_REST] {
+        table_still_page(mut v, 1920.0f32, 1080.0f32, mut table, false, nav, mut msgs)
+        assert v.ctx.focus[0] == 0u64 && msgs.is_empty() && table.across.x == 0.0f32
+    }
+    assert near(table.grid.spans[0].w, 350.0f32)
+    table_still_page(mut v, 1920.0f32, 1080.0f32, mut table, true, TABLE_REST, mut msgs)
+    assert v.ctx.focus[0] == hash_key(hash_key(hash_key(1u64, "s"), "q"), "b")
+}
+
+/// Two buttons, of which the second is nearer to a table in the corner.
+priv fn table_ask_buttons(mut v: View<StageMsg>) {
+    v.pane("a", core.Rect.new(600.0f32, 500.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("no", "No", Box {}, .A) }
+    v.pane("b", core.Rect.new(0.0f32, 0.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("yes", "Yes", Box {}, .B) }
+}
+
+test "a page with a table begins with the button declared first, whether or not the table has edges" {
+    // The mouse away, and on the edge.
+    for (resizable, x, y) in [(false, 400.0f32, 300.0f32), (true, 400.0f32, 300.0f32), (true, 199.0f32, 16.0f32)] {
+        let (v, table, msgs) = (stage_view(), TableState {}, Vec.new<StageMsg>())
+        let columns = [TableColumn { key: "name", w: .Fixed(200.0f32), resizable }]
+        v.begin(800.0f32, 600.0f32, Insets.zero())
+        v.table("t", sized(300.0f32, 200.0f32), columns, mut table, TableSpec {}, table_sort_msg) { mut _v, _grid => }
+        table_ask_buttons(mut v)
+        v.finish_draws([SeatNav { mouse_x: x, mouse_y: y, ..confirm() }], mut msgs)
+        assert msgs == [StageMsg.A].to_vec() && v.ctx.focus[0] == hash_key(hash_key(1u64, "a"), "no")
+    }
+}
+
+test "a pad acts in the frame in which the mouse takes an edge, and each seat keeps its focus" {
+    let (b, msgs) = (table_bench(), Vec.new<StageMsg>())
+    let held = SeatNav { mouse_x: 225.0f32, mouse_y: 25.0f32, mouse_down: true, ..TABLE_REST }
+    let (r0, r1) = (table_id(["body", "rows", "c", "r0"]), table_id(["body", "rows", "c", "r1"]))
+    for navs in [[TABLE_REST, TABLE_REST], [dir(.Down), dir(.Right)]] { table_draw(mut b.v, 400.0f32, b.columns, mut b.table, mut b.list, .None, navs, mut msgs) }
+    // Seat 0 confirms a row as its mouse presses the edge, goes on as it drags, and lets go far outside of the table.
+    for (nav, sent, on, w) in [
+        (SeatNav { mouse_clicked: true, confirm: true, ..held }, 1u64, r0, 200.0f32),
+        (SeatNav { mouse_x: 255.0f32, down: true, ..held }, 0u64, r1, 200.0f32),
+        (SeatNav { mouse_x: 790.0f32, mouse_y: 590.0f32, ..held }, 0u64, r1, 230.0f32),
+        (SeatNav { mouse_x: 790.0f32, mouse_y: 590.0f32, ..TABLE_REST }, 0u64, r1, 260.0f32),
+    ] {
+        table_draw(mut b.v, 400.0f32, b.columns, mut b.table, mut b.list, .None, [nav, TABLE_REST], mut msgs)
+        assert msgs.len() == sent && (sent == 0 || msgs[0] == StageMsg.Set(0u32))
+        assert b.v.ctx.focus[0] == on && b.v.ctx.focus[1] == table_heading_id("year") && near(b.table.grid.spans[0].w, w)
+    }
+}
+
+test "a dialog that comes during a drag ends it, and covers the edge" {
+    let (v, columns, table, state, msgs) = (stage_view(), table_touching(), TableState {}, DialogState {}, Vec.new<StageMsg>())
+    let held = SeatNav { mouse_x: 129.0f32, mouse_y: 16.0f32, mouse_down: true, ..TABLE_REST }
+    let press = SeatNav { mouse_clicked: true, ..held }
+    // The last move before the dialog counts, and nothing after it: not the drag that goes on, and not a new press on the edge.
+    for (open, nav, w) in [
+        (false, TABLE_REST, 100.0f32), (false, SeatNav { mouse_x: 99.0f32, ..press }, 100.0f32), (false, held, 100.0f32),
+        (true, SeatNav { mouse_x: 160.0f32, ..held }, 130.0f32), (true, SeatNav { mouse_x: 190.0f32, ..held }, 130.0f32), (true, TABLE_REST, 130.0f32),
+        (true, press, 130.0f32), (true, SeatNav { mouse_x: 190.0f32, ..held }, 130.0f32), (true, TABLE_REST, 130.0f32),
+    ] {
+        v.begin(800.0f32, 600.0f32, Insets.zero())
+        v.table("t", sized(300.0f32, 200.0f32), columns, mut table, TableSpec {}, table_sort_msg) { mut _v, _grid => }
+        v.dialog("ask", open, mut state, .None) { mut v => table_ask_buttons(mut v) }
+        v.finish_draws([nav], mut msgs)
+        assert msgs.is_empty() && near(table.grid.spans[0].w, w)
+        assert !open || v.ctx.focus[0] == hash_key(hash_key(hash_key(1u64, "ask"), "a"), "no")
+    }
+}
+
+/// All to the left of 99, through the middle of the edge of a column of 100.
+priv fn table_cut_shape(mut c: Canvas) { c.polygon([core.V2 {}, core.V2.new(99.0f32, 0.0f32), core.V2.new(99.0f32, 200.0f32), core.V2.new(0.0f32, 200.0f32)], .Flat(Color.white())) }
+
+test "an edge is taken only where a mask leaves it" {
+    let (v, columns, table, msgs) = (stage_view(), table_touching(), TableState {}, Vec.new<StageMsg>())
+    let grip = table_grip_id(hash_key(hash_key(hash_key(1u64, "top"), "mask"), "t"), "name")
+    let held = SeatNav { mouse_x: 142.0f32, mouse_y: 16.0f32, mouse_down: true, ..TABLE_REST }
+    for (nav, on, w) in [
+        (SeatNav { mouse_x: 102.0f32, mouse_clicked: true, ..held }, 0u64, 100.0f32), (held, 0u64, 100.0f32), (TABLE_REST, 0u64, 100.0f32),
+        (SeatNav { mouse_x: 96.0f32, mouse_clicked: true, ..held }, grip, 100.0f32), (SeatNav { mouse_x: 126.0f32, ..held }, grip, 100.0f32), (TABLE_REST, 0u64, 130.0f32),
+    ] {
+        v.begin(800.0f32, 600.0f32, Insets.zero())
+        top(mut v) { mut v => v.clip_shape("mask", sized(300.0f32, 200.0f32), table_cut_shape) { mut v =>
+            v.table("t", sized(300.0f32, 200.0f32), columns, mut table, TableSpec {}, table_sort_msg) { mut _v, _grid => }
+        } }
+        v.finish_draws([nav], mut msgs)
+        assert msgs.is_empty() && v.ctx.hovered == on && near(table.grid.spans[0].w, w)
+    }
+}
+
+test "a click on an edge in a frame with letters ends the writing after them, and takes no focus" {
+    let (v, columns, table, name, msgs) = (stage_view(), table_touching(), TableState {}, TextBuf {}, Vec.new<StageMsg>())
+    let (writer, at) = (hash_key(hash_key(1u64, "top"), "find"), SeatNav { mouse_x: 99.0f32, mouse_y: 16.0f32, ..TABLE_REST })
+    for (typed, nav, text, writes) in [
+        ("", TABLE_REST, "", false), ("", confirm(), "", true),
+        // Over the edge the writing goes on.
+        ("a", at, "", true), ("b", SeatNav { mouse_clicked: true, mouse_down: true, ..at }, "a", true),
+        ("", SeatNav { mouse_down: true, ..at }, "ab", false), ("", at, "ab", false),
+    ] {
+        v.begin(800.0f32, 600.0f32, Insets.zero())
+        v.keyboard(keys_of(typed, []))
+        v.pane("top", core.Rect.new(0.0f32, 300.0f32, 200.0f32, 40.0f32), .None) { mut v => let _ = v.text_input("find", Box { w: .Fill }, mut name) }
+        v.table("t", sized(300.0f32, 200.0f32), columns, mut table, TableSpec {}, table_sort_msg) { mut _v, _grid => }
+        v.finish_draws([nav], mut msgs)
+        assert msgs.is_empty() && name.text() == text && v.ctx.focus[0] == writer && (v.ctx.writing.box_of(0u32) == writer) == writes
+    }
+    assert near(table.grid.spans[0].w, 100.0f32)
+}
+
+/// Seat 0 writes "ab" in a box under a table of two touching columns, and its mouse presses the edge of the first at 99 in the
+/// frame of the "b", so that the press waits. Then come `steps`: what the mouse does, whether a dialog is open, how wide the
+/// column shows, whether the mouse has the edge, and how many messages there are. Seat 1 does nothing, and nothing happens to it.
+priv fn table_press_waits(steps: [(SeatNav, bool, f32, bool, u64)]) {
+    let (v, columns, table, name, state, msgs) = (stage_view(), table_touching(), TableState {}, TextBuf {}, DialogState {}, Vec.new<StageMsg>())
+    let (writer, grip) = (hash_key(hash_key(1u64, "top"), "find"), table_grip_id(hash_key(1u64, "t"), "name"))
+    for (typed, nav, text) in [("", TABLE_REST, ""), ("", confirm(), ""), ("a", table_mouse(99.0f32, false), ""), ("b", SeatNav { mouse_clicked: true, ..table_mouse(99.0f32, true) }, "a")] {
+        table_writer_frame(mut v, columns, mut table, mut name, typed, false, mut state, nav, mut msgs)
+        assert msgs.is_empty() && name.text() == text && near(table.grid.spans[0].w, 100.0f32) && v.ctx.grabbed == 0u64
+    }
+    assert v.ctx.writing.box_of(0u32) == writer
+    for (nav, open, w, has, sent) in steps {
+        table_writer_frame(mut v, columns, mut table, mut name, "", open, mut state, nav, mut msgs)
+        // The letters are there once and in their order, and the writing is over.
+        assert name.text() == "ab" && v.ctx.writing.box_of(0u32) == 0u64
+        assert msgs.len() == sent && near(table.grid.spans[0].w, w) && (v.ctx.grabbed == grip) == has
+        assert !has || v.ctx.focus[0] == writer
+        assert open || v.ctx.focus[1] == writer
+    }
+}
+priv fn table_mouse(x: f32, down: bool) -> SeatNav { SeatNav { mouse_x: x, mouse_y: 16.0f32, mouse_down: down, ..TABLE_REST } }
+priv fn table_writer_frame(mut v: View<StageMsg>, columns: [TableColumn], mut table: TableState, mut name: TextBuf, typed: str, open: bool, mut state: DialogState, nav: SeatNav, mut msgs: Vec<StageMsg>) {
+    v.begin(800.0f32, 600.0f32, Insets.zero())
+    v.keyboard(keys_of(typed, []))
+    v.pane("top", core.Rect.new(0.0f32, 300.0f32, 200.0f32, 40.0f32), .None) { mut v => let _ = v.text_input("find", Box { w: .Fill }, mut name) }
+    v.table("t", sized(300.0f32, 200.0f32), columns, mut table, TableSpec {}, table_sort_msg) { mut _v, _grid => }
+    v.dialog("ask", open, mut state, .None) { mut v => table_ask_buttons(mut v) }
+    v.finish_draws([nav, TABLE_REST], mut msgs)
+}
+
+test "a press on an edge that waited for letters drags on from where it was, while the mouse still holds" {
+    // It moves in the very frame in which the press is taken up. Let go, nothing takes the edge again.
+    table_press_waits([
+        (table_mouse(120.0f32, true), false, 100.0f32, true, 0u64), (table_mouse(140.0f32, true), false, 121.0f32, true, 0u64),
+        (table_mouse(140.0f32, false), false, 141.0f32, false, 0u64), (table_mouse(170.0f32, false), false, 141.0f32, false, 0u64),
+        (table_mouse(190.0f32, true), false, 141.0f32, false, 0u64), (table_mouse(230.0f32, true), false, 141.0f32, false, 0u64),
+    ])
+    // It rests in that frame, and moves in the next.
+    table_press_waits([
+        (table_mouse(99.0f32, true), false, 100.0f32, true, 0u64), (table_mouse(120.0f32, true), false, 100.0f32, true, 0u64),
+        (table_mouse(140.0f32, true), false, 121.0f32, true, 0u64), (table_mouse(140.0f32, false), false, 141.0f32, false, 0u64),
+    ])
+    // One move, and it lets go: the move counts, as in any drag.
+    table_press_waits([(table_mouse(120.0f32, true), false, 100.0f32, true, 0u64), (table_mouse(120.0f32, false), false, 121.0f32, false, 0u64), (table_mouse(160.0f32, false), false, 121.0f32, false, 0u64)])
+}
+
+test "a press on an edge that waited for letters drags nothing once the mouse let go, pressed again or lost the edge to a dialog" {
+    table_press_waits([(table_mouse(120.0f32, false), false, 100.0f32, false, 0u64), (table_mouse(140.0f32, true), false, 100.0f32, false, 0u64), (table_mouse(160.0f32, true), false, 100.0f32, false, 0u64)])
+    // The new press is that of the heading it is on.
+    table_press_waits([(SeatNav { mouse_clicked: true, ..table_mouse(150.0f32, true) }, false, 100.0f32, false, 1u64), (table_mouse(170.0f32, true), false, 100.0f32, false, 0u64), (table_mouse(190.0f32, true), false, 100.0f32, false, 0u64)])
+    // A dialog that comes before the press is taken up, and one that comes after.
+    table_press_waits([(table_mouse(120.0f32, true), true, 100.0f32, false, 0u64), (table_mouse(140.0f32, true), false, 100.0f32, false, 0u64), (table_mouse(160.0f32, true), false, 100.0f32, false, 0u64)])
+    table_press_waits([(table_mouse(120.0f32, true), false, 100.0f32, true, 0u64), (table_mouse(140.0f32, true), true, 121.0f32, false, 0u64), (table_mouse(160.0f32, true), false, 121.0f32, false, 0u64), (table_mouse(180.0f32, true), false, 121.0f32, false, 0u64)])
+}
+
+test "a press on a slider that waited for letters sets it once and takes its focus, as before" {
+    let (v, name, msgs) = (stage_view(), TextBuf {}, Vec.new<StageMsg>())
+    let slider = hash_key(hash_key(1u64, "low"), "loud")
+    let along = core.Rect {}
+    for (typed, nav, at, sent) in [
+        ("", TABLE_REST, 0.0f32, 0u32), ("", confirm(), 0.0f32, 0u32), ("a", SeatNav { mouse_clicked: true, mouse_down: true, ..TABLE_REST }, 0.3f32, 0u32),
+        ("", SeatNav { mouse_down: true, ..TABLE_REST }, 0.6f32, 0u32), ("", SeatNav { mouse_down: true, ..TABLE_REST }, 0.8f32, 30u32), ("", SeatNav { mouse_down: true, ..TABLE_REST }, 0.9f32, 0u32), ("", TABLE_REST, 0.9f32, 0u32),
+    ] {
+        v.begin(800.0f32, 600.0f32, Insets.zero())
+        v.keyboard(keys_of(typed, []))
+        v.pane("top", core.Rect.new(0.0f32, 300.0f32, 200.0f32, 40.0f32), .None) { mut v => let _ = v.text_input("find", Box { w: .Fill }, mut name) }
+        v.pane("low", core.Rect.new(0.0f32, 400.0f32, 600.0f32, 60.0f32), .None) { mut v => v.slider("loud", "Loud", "", 0.0f32, 0.05f32, { x => .Set(std.f32.round(x * 100.0f32).to_u32()) }) }
+        let mouse = if at > 0.0f32 { SeatNav { mouse_x: along.x + at * along.w, mouse_y: along.y + along.h * 0.5f32, ..nav } } else { nav }
+        v.finish_draws([mouse], mut msgs)
+        along = screen_of(v, hash_key(slider, "track"))
+        assert along.w > 0.0f32 && v.ctx.grabbed == 0u64
+        assert if sent > 0u32 { msgs == [StageMsg.Set(sent)].to_vec() } else { msgs.is_empty() }
+    }
+    assert name.text() == "a" && v.ctx.focus[0] == slider
+}
+
+test "a dialog over a table with nothing to focus begins with its first button" {
+    let (v, table, state, msgs) = (stage_view(), TableState {}, DialogState {}, Vec.new<StageMsg>())
+    let columns = [TableColumn { key: "name", w: .Fixed(100.0f32) }]
+    for open in [false, false, true, true] {
+        v.begin(800.0f32, 600.0f32, Insets.zero())
+        v.table("t", sized(300.0f32, 200.0f32), columns, mut table, TableSpec {}, table_sort_msg) { mut _v, _grid => }
+        v.dialog("ask", open, mut state, .None) { mut v => table_ask_buttons(mut v) }
+        v.finish_draws([TABLE_REST], mut msgs)
+    }
+    assert v.ctx.focus[0] == hash_key(hash_key(hash_key(1u64, "ask"), "a"), "no")
+}
+
+// -------- headings that do not show, and large weights --------
+
+test "a heading without a height or a width is nobody's to focus or to press" {
+    let (v, columns, table, msgs) = (stage_view(), table_touching(), TableState {}, Vec.new<StageMsg>())
+    v.begin(800.0f32, 600.0f32, Insets.zero())
+    v.table("t", sized(300.0f32, 200.0f32), columns, mut table, TableSpec { header_h: 0.0f32 }, table_sort_msg) { mut v, grid => v.button("open", "Open", grid.row_box(30.0f32), .A) }
+    v.finish_draws([confirm()], mut msgs)
+    assert msgs == [StageMsg.A].to_vec()
+    // The first of three has no width: the seat begins with the second, and left leads nowhere else.
+    let three = table_touching()
+    three.insert(0, TableColumn { key: "hall", w: .Fixed(0.0f32), min: 0.0f32, sortable: true })?
+    let (u, other) = (stage_view(), TableState {})
+    table_touching_frame(mut u, three, mut other, confirm(), mut msgs)
+    assert other.grid.spans[0].w == 0.0f32 && msgs == [StageMsg.Set(100u32)].to_vec()
+    table_touching_frame(mut u, three, mut other, dir(.Right), mut msgs)
+    table_touching_frame(mut u, three, mut other, confirm(), mut msgs)
+    assert msgs == [StageMsg.Set(120u32)].to_vec()
+    for _ in 0..2 { table_touching_frame(mut u, three, mut other, dir(.Left), mut msgs) }
+    table_touching_frame(mut u, three, mut other, confirm(), mut msgs)
+    assert !msgs.contains(StageMsg.Set(110u32)) && u.ctx.faults.is_empty()
+}
+
+/// A row that is no button itself, with a button in each of two columns. Nobody sorts by these.
+priv fn table_two_buttons(mut v: View<StageMsg>, first_w: f32, mut table: TableState, nav: SeatNav, mut msgs: Vec<StageMsg>) {
+    let columns = [TableColumn { key: "a", w: .Fixed(first_w), min: 0.0f32, resizable: false }, TableColumn { key: "b", w: .Fixed(100.0f32), resizable: false }]
+    v.begin(800.0f32, 600.0f32, Insets.zero())
+    v.table("t", sized(300.0f32, 200.0f32), columns, mut table, TableSpec {}, table_sort_msg) { mut v, grid =>
+        v.overlay("row", grid.row_box(30.0f32)) { mut v =>
+            v.table_cell(grid, "a") { mut v => v.button("press", "First", Box { w: .Fill, h: .Fill }, .A) }
+            v.table_cell(grid, "b") { mut v => v.button("press", "Second", Box { w: .Fill, h: .Fill }, .B) }
+        }
+    }
+    v.finish_draws([nav], mut msgs)
+}
+
+test "a button in a column without a width is nobody's to press, and its neighbor goes on" {
+    // On a fresh view, and from every side.
+    let (v, table, msgs) = (stage_view(), TableState {}, Vec.new<StageMsg>())
+    for nav in [confirm(), SeatNav { left: true, ..confirm() }, SeatNav { right: true, ..confirm() }, mouse_at(50.0f32, 47.0f32)] {
+        table_two_buttons(mut v, 0.0f32, mut table, nav, mut msgs)
+        assert msgs == [StageMsg.B].to_vec()
+    }
+    assert v.ctx.faults.is_empty() && !v.dump_tree().nodes.any({ n => n.text == "First" })
+    // The column of the focus loses its width, in the very frame of a confirm, and gets it back.
+    let (u, other) = (stage_view(), TableState {})
+    for (w, want) in [(100.0f32, StageMsg.A), (0.0f32, StageMsg.B), (0.0f32, StageMsg.B), (100.0f32, StageMsg.B)] {
+        table_two_buttons(mut u, w, mut other, confirm(), mut msgs)
+        assert msgs == [want].to_vec()
+    }
+    table_two_buttons(mut u, 100.0f32, mut other, SeatNav { left: true, ..confirm() }, mut msgs)
+    assert msgs == [StageMsg.A].to_vec() && u.ctx.faults.is_empty()
+}
+
+test "a button that fills a column with room for its padding alone is nobody's to press" {
+    // Cells have 8 on each side, so that up to 16 nothing is left between them.
+    for (w, want) in [(6.0f32, StageMsg.B), (10.0f32, StageMsg.B), (16.0f32, StageMsg.B), (20.0f32, StageMsg.A)] {
+        let (v, table, msgs) = (stage_view(), TableState {}, Vec.new<StageMsg>())
+        table_two_buttons(mut v, w, mut table, confirm(), mut msgs)
+        assert msgs == [want].to_vec()
+        table_two_buttons(mut v, w, mut table, SeatNav { left: true, ..confirm() }, mut msgs)
+        assert (want == .A || msgs == [StageMsg.B].to_vec()) && v.ctx.faults.is_empty()
+    }
+    // The column of the focus gets that narrow in the frame of a confirm, and wide again.
+    let (u, other) = (stage_view(), TableState {})
+    let msgs = Vec.new<StageMsg>()
+    for (w, want) in [(100.0f32, StageMsg.A), (10.0f32, StageMsg.B), (100.0f32, StageMsg.B)] {
+        table_two_buttons(mut u, w, mut other, confirm(), mut msgs)
+        assert msgs == [want].to_vec()
+    }
+}
+
+test "a button with a width of its own shows in the padding of a narrow column, and is pressed there" {
+    // In the middle of a column of 16 all of it shows, though there is no room between the paddings.
+    let columns = [TableColumn { key: "icon", w: .Fixed(16.0f32), min: 0.0f32, align: .Center, resizable: false }]
+    for nav in [confirm(), mouse_at(3.0f32, 47.0f32), mouse_at(13.0f32, 47.0f32)] {
+        let (v, table, msgs) = (stage_view(), TableState {}, Vec.new<StageMsg>())
+        v.begin(800.0f32, 600.0f32, Insets.zero())
+        v.table("t", sized(300.0f32, 200.0f32), columns, mut table, TableSpec {}, table_sort_msg) { mut v, grid =>
+            v.overlay("row", grid.row_box(30.0f32)) { mut v => v.table_cell(grid, "icon") { mut v => v.button("press", "", sized(16.0f32, 16.0f32), .A) } }
+        }
+        v.finish_draws([nav], mut msgs)
+        assert msgs == [StageMsg.A].to_vec()
+    }
+}
+
+test "weights share by their proportion however large or small they are" {
+    for (a, b, want) in [(1.0e38f32, 1.0e38f32, 200.0f32), (3.0e38f32, 1.0e38f32, 300.0f32), (3.0e38f32, 3.0e38f32, 200.0f32), (1.0e-38f32, 1.0e-38f32, 200.0f32), (1.0e38f32, 1.0f32, 400.0f32)] {
+        let (g, columns) = (TableGrid {}, [table_flex("a", a, 0.0f32, COLUMN_MOST), table_flex("b", b, 0.0f32, COLUMN_MOST)])
+        table_know(mut g, columns)
+        table_lay_out(mut g, columns, 400.0f32, 0.0f32, false)
+        assert near(g.spans[0].w, want) && near(g.spans[1].w, 400.0f32 - want) && near(g.w, 400.0f32)
+    }
+}
+
+// -------- rows in panes --------
+
+/// Rows that lie in panes of their own, right in a scroll, as those of a long list do.
+priv fn table_pane_draw(mut v: View<StageMsg>, area: core.Rect, columns: [TableColumn], mut table: TableState, mut list: ScrollState, nav: SeatNav, mut msgs: Vec<StageMsg>) {
+    let keys = ["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11"]
+    v.begin(800.0f32, 600.0f32, Insets.zero())
+    v.pane("page", area, .None) { mut v =>
+        v.table("t", Box { w: .Fill, h: .Fill }, columns, mut table, TableSpec {}, table_sort_msg) { mut v, grid =>
+            let body = v.table_body(grid, area)
+            v.pane("list", body, .None) { mut v =>
+                v.scroll("s", Box { w: .Fill, h: .Fill }, mut list) { mut v =>
+                    for i in 0..keys.len() {
+                        v.pane(keys[i], core.Rect.new(body.x, body.y + i.to_f32() * 25.0f32, body.w, 25.0f32), .None) { mut v =>
+                            v.overlay("row", grid.row_box(25.0f32)) { mut v =>
+                                for k in 0..columns.len() { v.table_cell(grid, columns[k].key) { mut v => v.rect("mark", sized(20.0f32, 10.0f32)) } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    v.finish_draws([nav], mut msgs)
+}
+
+test "rows in panes keep under their headings after a sideways scroll, and when the table changes its width" {
+    let (v, table, list, msgs) = (stage_view(), TableState {}, ScrollState {}, Vec.new<StageMsg>())
+    let columns = [TableColumn { key: "name", title: "Name", w: .Fixed(150.0f32), sortable: true }, TableColumn { key: "year", title: "Year", w: .Fixed(250.0f32), sortable: true }]
+    let over = SeatNav { mouse_x: 50.0f32, mouse_y: 100.0f32, ..TABLE_REST }
+    let turned = SeatNav { scroll_x: 1.0f32, ..over }
+    // How wide the table is, what the mouse does, and where the columns then begin. At 200 there are 200 more to see.
+    for (w, nav, want) in [
+        (200.0f32, over, 0.0f32), (200.0f32, over, 0.0f32), (200.0f32, turned, -60.0f32), (200.0f32, over, -60.0f32), (200.0f32, over, -60.0f32),
+        (150.0f32, over, -60.0f32), (150.0f32, over, -60.0f32), (350.0f32, over, -50.0f32), (350.0f32, over, -50.0f32), (500.0f32, over, 0.0f32), (500.0f32, over, 0.0f32),
+        (200.0f32, over, 0.0f32), (200.0f32, turned, -60.0f32), (200.0f32, SeatNav { scroll_y: -1.0f32, ..over }, -60.0f32), (200.0f32, over, -60.0f32),
+    ] {
+        table_pane_draw(mut v, core.Rect.new(0.0f32, 0.0f32, w, 200.0f32), columns, mut table, mut list, nav, mut msgs)
+        // The body is as wide as a row and under the header, so the rows have nothing to scroll sideways on their own.
+        assert near_rect(screen_of(v, table_id(["body", "list"])), core.Rect.new(want, 32.0f32, table.grid.w, 168.0f32)) && table.grid.w >= 400.0f32 && list.max_x == 0.0f32
+        for c in columns {
+            let (head, cell) = (screen_of(v, table_id(["header", c.key.clone(), "sort", "in"])), screen_of(v, table_id(["body", "list", "s", "r0", "row", c.key.clone(), "in"])))
+            assert near(head.x, want + if c.key == "year" { 150.0f32 } else { 0.0f32 }) && near(cell.x, head.x) && near(cell.w, head.w) && head.w > 0.0f32
+        }
+    }
+    assert list.y == 60.0f32 && near(screen_of(v, table_id(["body", "list", "s", "r0", "row"])).y, -28.0f32) && v.ctx.faults.is_empty()
+}
+
+// -------- Allocation --------
+
+@budget(max_heap_allocs: 0)
+priv fn table_steady(mut v: View<StageMsg>, columns: [TableColumn], mut table: TableState, mut list: ScrollState, sort: Option<TableSort>, seats: [SeatNav], mut msgs: Vec<StageMsg>) { table_draw(mut v, 400.0f32, columns, mut table, mut list, sort, seats, mut msgs) }
+
+test "a table allocates nothing once it runs, also while an edge is dragged" {
+    let (b, msgs) = (table_bench(), Vec.with_capacity<StageMsg>(8))
+    let sort = Option.Some(TableSort.by("year"))
+    let at = SeatNav { mouse_x: 225.0f32, mouse_y: 25.0f32, ..TABLE_REST }
+    let (rest, press, pulled) = ([at, dir(.Right)], [SeatNav { mouse_clicked: true, mouse_down: true, ..at }, confirm()], [SeatNav { mouse_down: true, mouse_x: 245.0f32, ..at }, dir(.Down)])
+    for _ in 0..2 {
+        for seats in [rest, press, pulled, pulled, rest] { table_draw(mut b.v, 400.0f32, b.columns, mut b.table, mut b.list, sort, seats, mut msgs) }
+        b.table.reset_widths()
+    }
+    for seats in [rest, rest, press, pulled, pulled] { table_steady(mut b.v, b.columns, mut b.table, mut b.list, sort, seats, mut msgs) }
+    assert near(b.table.grid.spans[0].w, 220.0f32) && b.v.ctx.faults.is_empty()
+}

@@ -1,0 +1,1027 @@
+namespace ui
+
+/// A window of 200 at (50, 20). With rows of 50, four fit.
+priv const VLIST_AREA: core.Rect = core.Rect { x: 50.0f32, y: 20.0f32, w: 300.0f32, h: 200.0f32 }
+priv const VLIST_REST: SeatNav = SeatNav { active: true }
+/// The mouse over the list, 40 below its upper edge.
+priv const VLIST_OVER: SeatNav = SeatNav { active: true, mouse_x: 200.0f32, mouse_y: 60.0f32 }
+
+/// Each row is a button that sends its key.
+priv fn vlist_draw(mut v: View<StageMsg>, mut s: ListState, keys: [u64], row_h: f32, seats: [SeatNav], mut msgs: Vec<StageMsg>) -> ListWindow {
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let win = v.virtual_list("list", VLIST_AREA, ListSpec { count: keys.len(), row_h, beyond: 3u32 }, mut s, { i => keys[i] }) { mut v, i => v.button("hit", "", Box { w: .Fill, h: .Fill }, .Set(keys[i].to_u32())) }
+    v.finish_draws(seats, mut msgs)
+    win
+}
+priv fn vlist_frame(mut v: View<StageMsg>, mut s: ListState, keys: [u64], seats: [SeatNav], row_h: f32 = 50.0f32) -> (ListWindow, Vec<StageMsg>) {
+    let msgs = Vec.new<StageMsg>()
+    let win = vlist_draw(mut v, mut s, keys, row_h, seats, mut msgs)
+    (win, msgs)
+}
+priv fn vlist_keys(n: u64) -> Vec<u64> { [i for i in 0u64..n] }
+priv fn vlist_row(key: u64) -> u64 { list_row_id(hash_key(1u64, "list"), key) }
+priv fn vlist_id(key: u64) -> u64 { hash_key(vlist_row(key), "hit") }
+priv fn vlist_buttons(v: View<StageMsg>) -> u64 { [n.id for n in v.dump_tree().nodes if n.kind == "button"].len() }
+
+test "the window of a list is what is in sight, and a few rows more on both sides" {
+    let l = ListSpec { count: 100u64, row_h: 50.0f32 }
+    assert l.window(0.0f32, 200.0f32) == ListWindow { first: 0u64, end: 4u64, from: 0u64, to: 12u64 }
+    // On the edge of a row exactly, and a little before and after it.
+    assert l.window(500.0f32, 200.0f32) == ListWindow { first: 10u64, end: 14u64, from: 2u64, to: 22u64 }
+    assert l.window(499.5f32, 200.0f32) == ListWindow { first: 9u64, end: 14u64, from: 1u64, to: 22u64 }
+    assert l.window(500.5f32, 200.0f32) == ListWindow { first: 10u64, end: 15u64, from: 2u64, to: 23u64 }
+    // Past its ends it is at them.
+    assert l.window(1.0e9f32, 200.0f32) == ListWindow { first: 96u64, end: 100u64, from: 88u64, to: 100u64 } && l.window(-70.0f32, 200.0f32) == l.window(0.0f32, 200.0f32)
+    assert (ListSpec { count: 2u64, ..l }).window(500.0f32, 200.0f32) == ListWindow { first: 0u64, end: 2u64, from: 0u64, to: 2u64 }
+    assert (ListSpec { beyond: 0u32, ..l }).window(500.0f32, 200.0f32) == ListWindow { first: 10u64, end: 14u64, from: 10u64, to: 14u64 }
+    assert l.extent() == 5000.0f32 && l.row_rect(VLIST_AREA, 3u64) == core.Rect.new(50.0f32, 170.0f32, 300.0f32, 50.0f32)
+}
+
+test "a list with no rows, no room or no numbers has an empty window" {
+    let (l, nan) = (ListSpec { count: 100u64, row_h: 50.0f32 }, 0.0f32 / 0.0f32)
+    let none = ListWindow {}
+    assert (ListSpec { count: 0u64, ..l }).window(50.0f32, 200.0f32) == none && l.window(0.0f32, 0.0f32) == none && l.window(0.0f32, -5.0f32) == none
+    assert l.window(nan, 200.0f32) == none && l.window(0.0f32, nan) == none
+    for row_h in [0.0f32, -1.0f32, 0.5f32, nan, 1.0f32 / 0.0f32] { assert (ListSpec { row_h, ..l }).window(0.0f32, 200.0f32) == none }
+}
+
+test "an empty list is drawn, asked for rows and filled later" {
+    let (v, s) = (stage_view(), ListState {})
+    s.scroll.y = 500.0f32
+    s.focus_row(3u64)
+    let (win, msgs) = vlist_frame(mut v, mut s, [], [mouse_at(200.0f32, 60.0f32)])
+    assert win == ListWindow {} && msgs.is_empty() && s.scroll.y == 0.0f32 && s.scroll.max_y == 0.0f32 && v.ctx.focus[0] == 0u64 && v.ctx.faults.is_empty()
+    let (then, _) = vlist_frame(mut v, mut s, vlist_keys(2u64), [VLIST_REST])
+    assert then.end == 2u64 && v.ctx.focus[0] == vlist_id(0u64)
+    // And empty again, with a seat on a row.
+    let _ = vlist_frame(mut v, mut s, [], [VLIST_REST])
+    assert v.ctx.focus[0] == 0u64 && v.ctx.faults.is_empty()
+}
+
+test "of many rows only those near the window are made, and the wheel reaches all of them" {
+    let (v, s, keys) = (stage_view(), ListState {}, vlist_keys(10000u64))
+    let (win, _) = vlist_frame(mut v, mut s, keys, [VLIST_OVER], 20.0f32)
+    assert win == ListWindow { first: 0u64, end: 10u64, from: 0u64, to: 13u64 } && vlist_buttons(v) == 13u64 && s.scroll.max_y == 199800.0f32
+    // 100 notches of 60, and a click on what is there in the frame after.
+    let _ = vlist_frame(mut v, mut s, keys, [SeatNav { scroll_y: -100.0f32, ..VLIST_OVER }], 20.0f32)
+    let (far, msgs) = vlist_frame(mut v, mut s, keys, [SeatNav { mouse_clicked: true, ..VLIST_OVER }], 20.0f32)
+    assert s.scroll.y == 6000.0f32 && far.first == 300u64 && far.end == 310u64 && msgs == [StageMsg.Set(302u32)].to_vec()
+    // Further than it goes.
+    let _ = vlist_frame(mut v, mut s, keys, [SeatNav { scroll_y: -1000000.0f32, ..VLIST_OVER }], 20.0f32)
+    let (last, _) = vlist_frame(mut v, mut s, keys, [VLIST_OVER], 20.0f32)
+    assert s.scroll.y == 199800.0f32 && last == ListWindow { first: 9990u64, end: 10000u64, from: 9987u64, to: 10000u64 }
+    assert screen_of(v, vlist_id(9999u64)) == core.Rect.new(50.0f32, 200.0f32, 300.0f32, 20.0f32)
+    // The rows of the window, and the one with the focus between its neighbours.
+    assert vlist_buttons(v) <= 16u64 && v.ctx.faults.is_empty()
+}
+
+test "a click in the frame of a small turn of the wheel hits the row that comes there" {
+    let (v, s, keys) = (stage_view(), ListState {}, vlist_keys(100u64))
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_OVER])
+    let (_, msgs) = vlist_frame(mut v, mut s, keys, [SeatNav { scroll_y: -2.0f32, mouse_clicked: true, mouse_y: 215.0f32, ..VLIST_OVER }])
+    assert msgs == [StageMsg.Set(6u32)].to_vec()
+}
+
+test "when a list gets shorter its remaining rows are in reach in the first frame" {
+    let (v, s) = (stage_view(), ListState {})
+    s.scroll.y = 4800.0f32
+    let (win, _) = vlist_frame(mut v, mut s, vlist_keys(100u64), [VLIST_REST])
+    assert win.first == 96u64 && s.scroll.y == 4800.0f32
+    let (less, msgs) = vlist_frame(mut v, mut s, vlist_keys(6u64), [mouse_at(200.0f32, 219.0f32)])
+    assert less == ListWindow { first: 2u64, end: 6u64, from: 0u64, to: 6u64 } && msgs == [StageMsg.Set(5u32)].to_vec()
+    assert s.scroll.y == 100.0f32 && s.scroll.max_y == 100.0f32 && screen_of(v, vlist_id(2u64)).y == 20.0f32
+    // So few that all of them fit.
+    let (few, _) = vlist_frame(mut v, mut s, vlist_keys(2u64), [VLIST_REST])
+    assert few.end == 2u64 && s.scroll.y == 0.0f32 && screen_of(v, vlist_id(0u64)).y == 20.0f32
+    let _ = vlist_frame(mut v, mut s, vlist_keys(2u64), [VLIST_REST])
+    assert s.scroll.y == 0.0f32 && s.scroll.max_y == 0.0f32
+}
+
+test "rows of a broken height lie where they belong, and are pressed only where they show" {
+    let keys = vlist_keys(40u64)
+    for (y, want) in [(20.0f32, Option.Some(1u32)), (219.5f32, .Some(7u32)), (19.5f32, .None), (220.0f32, .None), (5.0f32, .None), (240.0f32, .None)] {
+        let (v, s) = (stage_view(), ListState {})
+        s.scroll.y = 50.25f32
+        // On a row that is all in sight, for the seat not to scroll to the first one, of which a part is cut off.
+        s.focus_row(3u64)
+        let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST], 33.5f32)
+        assert v.ctx.focus[0] == vlist_id(3u64) && s.scroll.y == 50.25f32
+        let (win, msgs) = vlist_frame(mut v, mut s, keys, [mouse_at(200.0f32, y)], 33.5f32)
+        assert win == ListWindow { first: 1u64, end: 8u64, from: 0u64, to: 11u64 } && screen_of(v, vlist_id(1u64)).y == 3.25f32
+        if want is .Some(k) { assert msgs == [StageMsg.Set(k)].to_vec() } else { assert msgs.is_empty() }
+        // The pointer never scrolls the row it is on into view.
+        let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST], 33.5f32)
+        assert s.scroll.y == 50.25f32
+    }
+}
+
+test "a row is brought into sight by its place, in that very frame and no further than needed" {
+    let (v, s, keys) = (stage_view(), ListState {}, vlist_keys(50u64))
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_OVER])
+    // Also when the wheel was turned just before.
+    let _ = vlist_frame(mut v, mut s, keys, [SeatNav { scroll_y: -3.0f32, ..VLIST_OVER }])
+    s.reveal(20u64)
+    let (win, _) = vlist_frame(mut v, mut s, keys, [VLIST_OVER])
+    assert win.first == 17u64 && win.end == 21u64 && s.scroll.y == 850.0f32 && screen_of(v, vlist_id(20u64)).y == 170.0f32
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_OVER])
+    assert s.scroll.y == 850.0f32
+    // One that is in sight moves nothing, one above goes to the top, and past the end is the last.
+    for (row, want) in [(18u64, 850.0f32), (10u64, 500.0f32), (999u64, 2300.0f32), (0u64, 0.0f32)] {
+        s.reveal(row)
+        let _ = vlist_frame(mut v, mut s, keys, [VLIST_OVER])
+        assert s.scroll.y == want
+    }
+}
+
+test "a seat begins with a row that is in sight" {
+    let (v, s) = (stage_view(), ListState {})
+    s.scroll.y = 1000.0f32
+    for _ in 0..2 { let _ = vlist_frame(mut v, mut s, vlist_keys(50u64), [VLIST_REST]) }
+    assert v.ctx.focus[0] == vlist_id(20u64) && s.scroll.y == 1000.0f32
+}
+
+test "keys go from row to row and scroll, also from a row that the wheel took out of sight" {
+    let (v, s, keys) = (stage_view(), ListState {}, vlist_keys(50u64))
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_OVER])
+    assert v.ctx.focus[0] == vlist_id(0u64)
+    for k in 1u64..13u64 {
+        let _ = vlist_frame(mut v, mut s, keys, [SeatNav { down: true, ..VLIST_OVER }])
+        assert v.ctx.focus[0] == vlist_id(k)
+    }
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_OVER])
+    assert s.scroll.y == 450.0f32
+    let _ = vlist_frame(mut v, mut s, keys, [SeatNav { scroll_y: 100.0f32, ..VLIST_OVER }])
+    let (win, _) = vlist_frame(mut v, mut s, keys, [VLIST_OVER])
+    assert s.scroll.y == 0.0f32 && win.to < 12u64 && v.ctx.focus[0] == vlist_id(12u64)
+    // It is there for confirm as well, and the next key goes on from it.
+    let (_, msgs) = vlist_frame(mut v, mut s, keys, [SeatNav { confirm: true, ..VLIST_OVER }])
+    assert msgs == [StageMsg.Set(12u32)].to_vec()
+    let _ = vlist_frame(mut v, mut s, keys, [SeatNav { down: true, ..VLIST_OVER }])
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_OVER])
+    assert v.ctx.focus[0] == vlist_id(13u64) && s.scroll.y == 500.0f32 && screen_of(v, vlist_id(13u64)).y == 170.0f32
+    assert v.ctx.faults.is_empty()
+}
+
+/// The list between a button above it and one just below, or without them.
+priv fn vlist_between(mut v: View<StageMsg>, mut s: ListState, keys: [u64], with: bool, nav: SeatNav) {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    if with { v.pane("head", core.Rect.new(50.0f32, 0.0f32, 300.0f32, 15.0f32), .None) { mut v => v.button("b", "HEAD", Box { w: .Fill, h: .Fill }, .A) } }
+    let _ = v.virtual_list("list", VLIST_AREA, ListSpec { count: keys.len(), row_h: 50.0f32 }, mut s, { i => keys[i] }) { mut v, i => v.button("hit", "ROW", Box { w: .Fill, h: .Fill }, .Set(keys[i].to_u32())) }
+    if with { v.pane("foot", core.Rect.new(50.0f32, 225.0f32, 300.0f32, 30.0f32), .None) { mut v => v.button("b", "FOOT", Box { w: .Fill, h: .Fill }, .B) } }
+    v.finish_draws([nav], mut msgs)
+}
+
+test "keys leave a list only at its ends, and stay where nothing is beyond" {
+    let (v, s, keys) = (stage_view(), ListState {}, vlist_keys(6u64))
+    vlist_between(mut v, mut s, keys, true, VLIST_REST)
+    assert focus_text(v, 0) == "button HEAD"
+    // The button below is nearer than the fifth row, and is not the next one.
+    for k in 0u64..6u64 { vlist_between(mut v, mut s, keys, true, dir(.Down)); assert v.ctx.focus[0] == vlist_id(k) }
+    vlist_between(mut v, mut s, keys, true, dir(.Down))
+    assert focus_text(v, 0) == "button FOOT"
+    s.focus_row(0u64)
+    vlist_between(mut v, mut s, keys, true, dir(.Up))
+    assert focus_text(v, 0) == "button HEAD"
+    let (w, t) = (stage_view(), ListState {})
+    vlist_between(mut w, mut t, keys, false, dir(.Up))
+    assert w.ctx.focus[0] == vlist_id(0u64)
+    t.focus_row(5u64)
+    for d in [Dir.Down, .Right, .Down, .Left] { vlist_between(mut w, mut t, keys, false, dir(d)); assert w.ctx.focus[0] == vlist_id(5u64) }
+}
+
+test "the focus goes along with the key of its row, wherever that is put" {
+    let (v, s, keys) = (stage_view(), ListState {}, vlist_keys(40u64))
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST])
+    for _ in 0..5 { let _ = vlist_frame(mut v, mut s, keys, [dir(.Down)]) }
+    assert v.ctx.focus[0] == vlist_id(5u64)
+    // Three more above it.
+    let more: Vec<u64> = [100u64, 101u64, 102u64]
+    for k in keys { more.push(k) }
+    let _ = vlist_frame(mut v, mut s, more, [VLIST_REST])
+    assert v.ctx.focus[0] == vlist_id(5u64)
+    let _ = vlist_frame(mut v, mut s, more, [dir(.Down)])
+    assert v.ctx.focus[0] == vlist_id(6u64)
+    // To the end of the list, far out of sight: the list stays where it is.
+    more.retain({ k => k != 6u64 })
+    more.push(6u64)
+    let y = s.scroll.y
+    let (win, _) = vlist_frame(mut v, mut s, more, [VLIST_REST])
+    let _ = vlist_frame(mut v, mut s, more, [VLIST_REST])
+    assert v.ctx.focus[0] == vlist_id(6u64) && win.to < 42u64 && s.scroll.y >= y && s.scroll.y < 500.0f32
+    let _ = vlist_frame(mut v, mut s, more, [dir(.Up)])
+    assert v.ctx.focus[0] == vlist_id(39u64)
+    // Gone: what stands in its place has the focus.
+    more.retain({ k => k != 39u64 })
+    let _ = vlist_frame(mut v, mut s, more, [VLIST_REST])
+    assert v.ctx.focus[0] == vlist_id(6u64) && v.ctx.faults.is_empty()
+}
+
+test "a row that a click moves away keeps the focus that the click gave it" {
+    let (v, s, keys) = (stage_view(), ListState {}, vlist_keys(40u64))
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST])
+    let (_, msgs) = vlist_frame(mut v, mut s, keys, [mouse_at(200.0f32, 130.0f32)])
+    assert msgs == [StageMsg.Set(2u32)].to_vec()
+    keys.retain({ k => k != 2u64 })
+    keys.push(2u64)
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST])
+    assert v.ctx.focus[0] == vlist_id(2u64) && s.scroll.y == 0.0f32
+}
+
+test "a row that goes out of sight with the focus does not pull the list to it" {
+    let (v, s, keys) = (stage_view(), ListState {}, vlist_keys(40u64))
+    s.focus_row(30u64)
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST])
+    s.reveal(0u64)
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST])
+    keys.retain({ k => k != 30u64 })
+    for _ in 0..2 { let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST]) }
+    assert v.ctx.focus[0] == vlist_id(31u64) && s.scroll.y == 0.0f32
+}
+
+test "two seats go their own ways in one list, far apart" {
+    let (v, s, keys) = (stage_view(), ListState {}, vlist_keys(50u64))
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST, VLIST_REST])
+    s.focus_row(30u64, 1u32)
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST, VLIST_REST])
+    assert v.ctx.focus[0] == vlist_id(0u64) && v.ctx.focus[1] == vlist_id(30u64) && s.scroll.y == 1350.0f32
+    // Both at once: the list ends with the second one, and the first is where it went all the same.
+    let _ = vlist_frame(mut v, mut s, keys, [dir(.Down), dir(.Up)])
+    let (_, msgs) = vlist_frame(mut v, mut s, keys, [confirm(), confirm()])
+    assert msgs == [StageMsg.Set(1u32), StageMsg.Set(29u32)].to_vec() && v.ctx.sent[1].seat == 1u32
+    // A seat that is not there is on no row.
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST])
+    assert v.ctx.focus[0] == vlist_id(1u64) && v.ctx.focus[1] == 0u64
+}
+
+test "in a set for one seat at a time a row that is taken is passed over" {
+    let (v, s, keys) = (stage_view(), ListState {}, vlist_keys(20u64))
+    for first in [VLIST_REST, dir(.Down)] {
+        let msgs = Vec.new<StageMsg>()
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        v.focus_set("all", ALONE) { mut v =>
+            let _ = v.virtual_list("list", VLIST_AREA, ListSpec { count: keys.len(), row_h: 50.0f32 }, mut s, { i => keys[i] }) { mut v, i => v.button("hit", "", Box { w: .Fill, h: .Fill }, .Set(keys[i].to_u32())) }
+        }
+        v.finish_draws([first, VLIST_REST], mut msgs)
+    }
+    assert v.ctx.focus[0] == vlist_id(2u64) && v.ctx.focus[1] == vlist_id(1u64)
+}
+
+test "a dialog gives the focus back to a row that is out of sight by then" {
+    let (v, s, st, keys) = (stage_view(), ListState {}, DialogState {}, vlist_keys(50u64))
+    s.focus_row(30u64)
+    for (open, top_row) in [(false, 30u64), (true, 30u64), (true, 0u64), (true, 0u64), (false, 0u64)] {
+        let msgs = Vec.new<StageMsg>()
+        s.reveal(top_row)
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        let _ = v.virtual_list("list", VLIST_AREA, ListSpec { count: keys.len(), row_h: 50.0f32 }, mut s, { i => keys[i] }) { mut v, i => v.button("hit", "ROW", Box { w: .Fill, h: .Fill }, .Set(keys[i].to_u32())) }
+        v.dialog("ask", open, mut st, .None) { mut v => v.pane("p", core.Rect.new(0.0f32, 250.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("ok", "OK", Box { w: .Fill, h: .Fill }, .A) } }
+        v.finish_draws([VLIST_REST], mut msgs)
+        if open { assert focus_text(v, 0) == "button OK" } else { assert v.ctx.focus[0] == vlist_id(30u64) }
+    }
+}
+
+/// Every third row is a heading, and the others have two buttons beside each other.
+priv fn vlist_groups(mut v: View<StageMsg>, mut s: ListState, nav: SeatNav) {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let _ = v.virtual_list("list", VLIST_AREA, ListSpec { count: 30u64, row_h: 50.0f32, beyond: 0u32 }, mut s, { i => i }) { mut v, i =>
+        if i % 3 == 0 { v.text("heading", "GROUP", Style {}) } else {
+            v.row("line", Box { w: .Fill, h: .Fill }) { mut v =>
+                v.button("a", "A", sized(100.0f32, 50.0f32), .A)
+                v.button("b", "B", sized(100.0f32, 50.0f32), .B)
+            }
+        }
+    }
+    v.finish_draws([nav], mut msgs)
+}
+priv fn vlist_group_id(row: u64, key: str) -> u64 { hash_key(hash_key(vlist_row(row), "line"), key) }
+
+test "up and down pass over headings and keep to their column, out of sight as well" {
+    let (v, s) = (stage_view(), ListState {})
+    vlist_groups(mut v, mut s, VLIST_REST)
+    assert v.ctx.focus[0] == vlist_group_id(1u64, "a")
+    vlist_groups(mut v, mut s, dir(.Right))
+    assert v.ctx.focus[0] == vlist_group_id(1u64, "b")
+    for row in [2u64, 4u64, 5u64, 7u64, 8u64] { vlist_groups(mut v, mut s, dir(.Down)); assert v.ctx.focus[0] == vlist_group_id(row, "b") }
+    vlist_groups(mut v, mut s, dir(.Left))
+    for row in [7u64, 5u64, 4u64] { vlist_groups(mut v, mut s, dir(.Up)); assert v.ctx.focus[0] == vlist_group_id(row, "a") }
+    assert v.ctx.faults.is_empty()
+}
+
+/// Two buttons in each row, and in row 2 a grip between them: an entry for seat 0's pointer, whose node says that nothing focuses it.
+/// It is low in its row, for right in row 1 to have the button there nearer than the grip.
+priv fn vlist_gripped(mut v: View<StageMsg>, mut s: ListState, nav: SeatNav) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let _ = v.virtual_list("list", VLIST_AREA, ListSpec { count: 30u64, row_h: 50.0f32, beyond: 0u32 }, mut s, { i => i }) { mut v, i =>
+        v.row("line", Box { w: .Fill, h: .Fill, align: .End }) { mut v =>
+            v.button("a", "A", sized(100.0f32, 50.0f32), .A)
+            if i == 2 {
+                let (id, node) = (v.id("grip"), v.ctx.nodes.len())
+                v.rect("grip", sized(6.0f32, 10.0f32))
+                v.ctx.focus_items.push(FocusEntry { seats: seat_bit(0u32), track: node.to_u32(), ..focus_entry(v, id, node) })
+            }
+            v.button("b", "B", sized(100.0f32, 50.0f32), .B)
+        }
+    }
+    v.finish_draws([nav], mut msgs)
+    msgs
+}
+
+test "up and down keep to their column past an entry that is for the pointer only" {
+    let (v, s) = (stage_view(), ListState {})
+    s.focus_row(1u64)
+    let _ = vlist_gripped(mut v, mut s, VLIST_REST)
+    assert v.ctx.focus[0] == vlist_group_id(1u64, "a")
+    // The grip is a real entry with a real place, and only its node tells it from a button.
+    let grips = [e.node_idx for e in v.ctx.focus_items if e.id == vlist_group_id(2u64, "grip")]
+    assert grips.len() == 1 && !can_focus(v.ctx.nodes[grips[0]]) && screen_of(v, vlist_group_id(2u64, "grip")) == core.Rect.new(150.0f32, 160.0f32, 6.0f32, 10.0f32)
+    let _ = vlist_gripped(mut v, mut s, dir(.Right))
+    assert v.ctx.focus[0] == vlist_group_id(1u64, "b")
+    let _ = vlist_gripped(mut v, mut s, dir(.Down))
+    assert v.ctx.focus[0] == vlist_group_id(2u64, "b")
+    assert vlist_gripped(mut v, mut s, confirm()) == [StageMsg.B].to_vec()
+    assert v.ctx.focus[0] == vlist_group_id(2u64, "b") && v.ctx.faults.is_empty()
+    // A link of the game's to the grip leads to no row, so right is taken to stay in its own.
+    assert list_spot_free(v.ctx, vlist_group_id(2u64, "b"), 0) && !list_spot_free(v.ctx, vlist_group_id(2u64, "grip"), 0)
+    v.focus_override(vlist_group_id(1u64, "b"), .Right, vlist_group_id(2u64, "grip"))
+    assert list_leads_to(v.ctx, s.kept.spots, ListSpot { id: vlist_group_id(1u64, "b"), row: 1u64 }, .Right, 0) == .Some(1u64)
+}
+
+test "what is anchored in a row far down keeps to that row" {
+    let (v, s, msgs) = (stage_view(), ListState {}, Vec.new<StageMsg>())
+    s.scroll.y = 4000.0f32
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let _ = v.virtual_list("list", VLIST_AREA, ListSpec { count: 100u64, row_h: 50.0f32 }, mut s, { i => i }) { mut v, _i => v.anchor("a", .BottomRight, Insets.zero()) { mut v => v.rect("mark", sized(10.0f32, 10.0f32)) } }
+    v.finish_draws([VLIST_REST], mut msgs)
+    assert screen_of(v, hash_key(hash_key(vlist_row(80u64), "a"), "mark")) == core.Rect.new(340.0f32, 60.0f32, 10.0f32, 10.0f32)
+}
+
+test "a list that cannot be, two rows of one key and a seat that is none are told" {
+    let (v, s, nan) = (stage_view(), ListState {}, 0.0f32 / 0.0f32)
+    for row_h in [0.0f32, nan] {
+        let (win, msgs) = vlist_frame(mut v, mut s, vlist_keys(5u64), [mouse_at(200.0f32, 60.0f32)], row_h)
+        assert has_fault(v, "ui.bad_list") && win == ListWindow {} && msgs.is_empty()
+    }
+    let _ = vlist_frame(mut v, mut s, [1u64, 2u64, 1u64], [VLIST_REST])
+    assert has_fault(v, "ui.same_row") && !has_fault(v, "ui.bad_list")
+    s.focus_row(1u64, 9u32)
+    let _ = vlist_frame(mut v, mut s, [1u64, 2u64, 3u64], [VLIST_REST])
+    assert has_fault(v, "ui.bad_seat") && !has_fault(v, "ui.same_row")
+    let _ = vlist_frame(mut v, mut s, [1u64, 2u64, 3u64], [VLIST_REST])
+    assert v.ctx.faults.is_empty()
+}
+
+test "the state of a list outlives a reload, with the focus on a row out of sight" {
+    let (v, s, keys) = (stage_view(), ListState {}, vlist_keys(50u64))
+    s.focus_row(30u64)
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST])
+    s.reveal(0u64)
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST])
+    let back = std.json.decode<ListState>(std.json.encode(s)) ?? ListState {}
+    assert back == s && back != ListState {}
+    let lines: Vec<str> = []
+    core.HotState.describe<ListState>("list", mut lines)
+    assert lines.any({ l => l == "list.scroll.y: f32" })
+    let fresh = stage_view()
+    fresh.ctx.focus = v.ctx.focus
+    let _ = vlist_frame(mut fresh, mut back, keys, [dir(.Down)])
+    assert fresh.ctx.focus[0] == vlist_id(31u64)
+}
+
+test "a sliver of a row is in sight, and more rows than can be counted in an f32 are no trap" {
+    let l = ListSpec { count: 20u64, row_h: 32.0f32 }
+    assert l.window(0.0f32, 64.0f32).end == 2u64 && l.window(0.000001f32, 64.0f32) == ListWindow { first: 0u64, end: 3u64, from: 0u64, to: 11u64 }
+    let most = 18446744073709551615u64
+    let all = ListSpec { count: most, row_h: 1.0f32 }
+    assert all.window(0.0f32, 200.0f32).end == 200u64
+    let last = all.window(1.0e30f32, 200.0f32)
+    assert last.first < last.end && last.end <= last.to && last.to <= most
+}
+
+/// A window of 60 at the corner, on 100 rows of 20.
+priv fn vlist_corner(mut v: View<StageMsg>, mut s: ListState, nav: SeatNav, beyond: u32 = 8u32) -> (ListWindow, Vec<StageMsg>) {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let list = ListSpec { count: 100u64, row_h: 20.0f32, beyond }
+    let win = v.virtual_list("list", core.Rect.new(0.0f32, 0.0f32, 200.0f32, 60.0f32), list, mut s, { i => i }) { mut v, i => v.button("hit", "", Box { w: .Fill, h: .Fill }, .Set(i.to_u32())) }
+    v.finish_draws([nav], mut msgs)
+    (win, msgs)
+}
+priv const VLIST_CORNER: SeatNav = SeatNav { active: true, mouse_x: 10.0f32, mouse_y: 10.0f32 }
+
+test "on the edge between two rows the pointer is on the one in sight, and a seat begins there" {
+    for beyond in [8u32, 0u32] {
+        let (v, s) = (stage_view(), ListState {})
+        s.scroll.y = 20.0f32
+        let _ = vlist_corner(mut v, mut s, VLIST_REST, beyond)
+        assert v.ctx.focus[0] == vlist_id(1u64)
+        // Row 0 ends where row 1 begins.
+        let (win, msgs) = vlist_corner(mut v, mut s, mouse_at(10.0f32, 0.0f32), beyond)
+        assert win.first == 1u64 && msgs == [StageMsg.Set(1u32)].to_vec() && v.ctx.focus[0] == vlist_id(1u64)
+        let _ = vlist_corner(mut v, mut s, VLIST_REST, beyond)
+        assert s.scroll.y == 20.0f32
+    }
+}
+
+test "rows above that a turn of the wheel brings into sight are pressed up to their edge" {
+    for (y, want) in [(9.0f32, 23u32), (10.0f32, 24u32), (29.0f32, 24u32), (30.0f32, 25u32)] {
+        let (v, s) = (stage_view(), ListState {})
+        s.scroll.y = 500.0f32
+        let _ = vlist_corner(mut v, mut s, VLIST_REST)
+        // From row 25 at the top to 30 above it.
+        let (_, msgs) = vlist_corner(mut v, mut s, SeatNav { scroll_y: 0.5f32, ..mouse_at(10.0f32, y) })
+        assert msgs == [StageMsg.Set(want)].to_vec()
+    }
+}
+
+test "a large turn of the wheel that is taken first has its rows at once, for a click that comes with it" {
+    let both = SeatNav { scroll_y: -4.0f32, mouse_clicked: true, ..VLIST_CORNER }
+    // Taken late, as by any scroll: row 12 is not there yet.
+    let (late, t) = (stage_view(), ListState {})
+    let _ = vlist_corner(mut late, mut t, VLIST_CORNER)
+    let (_, none) = vlist_corner(mut late, mut t, both)
+    assert none.is_empty()
+
+    let (v, s) = (stage_view(), ListState {})
+    let _ = vlist_corner(mut v, mut s, VLIST_CORNER)
+    let nav = v.take_wheel(both)
+    assert nav.scroll_y == 0.0f32 && nav.mouse_clicked && nav.mouse_y == 10.0f32
+    let (win, msgs) = vlist_corner(mut v, mut s, nav)
+    assert msgs == [StageMsg.Set(12u32)].to_vec() && s.scroll.y == 240.0f32
+    // With no more rows than for any other window, but for the one that had the focus and its neighbour.
+    assert win == ListWindow { first: 12u64, end: 15u64, from: 4u64, to: 23u64 } && vlist_buttons(v) <= 21u64
+    for _ in 0..2 { let _ = vlist_corner(mut v, mut s, VLIST_CORNER) }
+    assert s.scroll.y == 240.0f32 && v.ctx.focus[0] == vlist_id(12u64)
+    // And as far back, further than it goes.
+    let back = v.take_wheel(SeatNav { scroll_y: 50.0f32, mouse_clicked: true, ..VLIST_CORNER })
+    let (_, top) = vlist_corner(mut v, mut s, back)
+    assert top == [StageMsg.Set(0u32)].to_vec() && s.scroll.y == 0.0f32
+}
+
+test "a wheel that nothing takes first is left for the end of the frame, and turns once" {
+    let (v, s) = (stage_view(), ListState {})
+    let down = SeatNav { scroll_y: -1.0f32, ..VLIST_CORNER }
+    // Before the first frame.
+    assert v.take_wheel(down).scroll_y == -1.0f32
+    let _ = vlist_corner(mut v, mut s, VLIST_CORNER)
+    // Beside the list, at its end that way, and of a seat that is not there.
+    assert v.take_wheel(SeatNav { mouse_x: 300.0f32, ..down }).scroll_y == -1.0f32
+    assert v.take_wheel(SeatNav { scroll_y: 1.0f32, ..VLIST_CORNER }).scroll_y == 1.0f32
+    assert v.take_wheel(SeatNav { active: false, ..down }).scroll_y == -1.0f32
+    // After `begin` it is too late.
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    assert v.take_wheel(down).scroll_y == -1.0f32
+    let (w, t) = (stage_view(), ListState {})
+    let first = w.take_wheel(down)
+    let _ = vlist_corner(mut w, mut t, first)
+    let _ = vlist_corner(mut w, mut t, VLIST_CORNER)
+    assert t.scroll.y == 60.0f32
+}
+
+/// The list with an ordinary scroll beside it, and the wheel taken first.
+priv fn vlist_beside(mut v: View<StageMsg>, mut s: ListState, mut other: ScrollState, nav: SeatNav) {
+    let (msgs, left) = (Vec.new<StageMsg>(), v.take_wheel(nav))
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let _ = v.virtual_list("list", core.Rect.new(0.0f32, 0.0f32, 200.0f32, 60.0f32), ListSpec { count: 100u64, row_h: 20.0f32 }, mut s, { i => i }) { mut v, i => v.button("hit", "", Box { w: .Fill, h: .Fill }, .Set(i.to_u32())) }
+    v.pane("side", core.Rect.new(210.0f32, 0.0f32, 100.0f32, 60.0f32), .None) { mut v =>
+        v.scroll("other", Box { w: .Fill, h: .Fill }, mut other) { mut v => v.rect("tall", sized(50.0f32, 500.0f32)) }
+    }
+    v.finish_draws([left], mut msgs)
+}
+
+test "the wheel moves only what the pointer is on, once, also when it is taken first" {
+    let (v, s, other) = (stage_view(), ListState {}, ScrollState {})
+    let on_other = SeatNav { mouse_x: 220.0f32, ..VLIST_CORNER }
+    vlist_beside(mut v, mut s, mut other, on_other)
+    vlist_beside(mut v, mut s, mut other, SeatNav { scroll_y: -2.0f32, ..on_other })
+    assert other.y == 120.0f32 && s.scroll.y == 0.0f32
+    vlist_beside(mut v, mut s, mut other, SeatNav { scroll_y: -10.0f32, ..VLIST_CORNER })
+    assert other.y == 120.0f32 && s.scroll.y == 600.0f32
+    vlist_beside(mut v, mut s, mut other, VLIST_CORNER)
+    assert other.y == 120.0f32 && s.scroll.y == 600.0f32
+}
+
+test "a seat that is none moves nothing, and takes back no row that was asked for" {
+    let (v, s) = (stage_view(), ListState {})
+    let _ = vlist_corner(mut v, mut s, VLIST_REST)
+    s.focus_row(99u64, 9u32)
+    let _ = vlist_corner(mut v, mut s, VLIST_REST)
+    assert s.scroll.y == 0.0f32 && has_fault(v, "ui.bad_seat") && v.ctx.focus[0] == vlist_id(0u64)
+    s.reveal(50u64)
+    s.focus_row(99u64, 4u32)
+    let _ = vlist_corner(mut v, mut s, VLIST_REST)
+    assert s.scroll.y == 960.0f32 && has_fault(v, "ui.bad_seat")
+}
+
+test "a row that a late turn of the wheel moves just out of sight is not pressed on its lower edge" {
+    let turn = SeatNav { scroll_y: -1.0f32, ..mouse_at(10.0f32, 0.0f32) }
+    // The very first frame: nothing takes the wheel early, and row 2 ends where the window begins.
+    let (v, s) = (stage_view(), ListState {})
+    let nav = v.take_wheel(turn)
+    assert nav.scroll_y == -1.0f32
+    let (win, msgs) = vlist_corner(mut v, mut s, nav, 0u32)
+    assert win.to == 3u64 && msgs.is_empty() && v.ctx.focus[0] != vlist_id(2u64)
+    // Later on, when the seat has its row already and the turn stays.
+    let (w, t) = (stage_view(), ListState {})
+    let _ = vlist_corner(mut w, mut t, VLIST_REST, 0u32)
+    let (_, none) = vlist_corner(mut w, mut t, turn, 0u32)
+    assert none.is_empty() && screen_of(w, vlist_id(2u64)) == core.Rect.new(0.0f32, -20.0f32, 200.0f32, 20.0f32)
+    // The rows are there in the next frame.
+    let (_, then) = vlist_corner(mut w, mut t, mouse_at(10.0f32, 0.0f32), 0u32)
+    assert then == [StageMsg.Set(3u32)].to_vec() && t.scroll.y == 60.0f32
+}
+
+/// As `vlist_corner`, but row 3 is a heading.
+priv fn vlist_heads(mut v: View<StageMsg>, mut s: ListState, nav: SeatNav) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let list = ListSpec { count: 100u64, row_h: 20.0f32, beyond: 2u32 }
+    let _ = v.virtual_list("list", core.Rect.new(0.0f32, 0.0f32, 200.0f32, 60.0f32), list, mut s, { i => i }) { mut v, i =>
+        if i == 3 { v.text("heading", "GROUP", Style {}) } else { v.button("hit", "", Box { w: .Fill, h: .Fill }, .Set(i.to_u32())) }
+    }
+    v.finish_draws([nav], mut msgs)
+    msgs
+}
+
+test "a heading in sight does not pass a click on to the row before it" {
+    for (y, turn, want) in [
+        // Row 2 goes just out of sight above the heading, by a turn in the frame of the click.
+        (0.0f32, -1.0f32, Option.None<u32>), (19.5f32, -1.0f32, .None), (20.0f32, -1.0f32, .Some(4u32)),
+        // Both in sight.
+        (19.5f32, -0.6666667f32, .Some(2u32)), (20.0f32, -0.6666667f32, .None),
+    ] {
+        let (v, s) = (stage_view(), ListState {})
+        let _ = vlist_heads(mut v, mut s, VLIST_REST)
+        let msgs = vlist_heads(mut v, mut s, SeatNav { scroll_y: turn, ..mouse_at(10.0f32, y) })
+        if want is .Some(k) { assert msgs == [StageMsg.Set(k)].to_vec() } else { assert msgs.is_empty() }
+    }
+}
+
+/// 10 000 rows of 50 with a button as high as `h` in each, told of the keys first.
+priv fn vlist_ahead(mut v: View<StageMsg>, mut s: ListState, seats: [SeatNav], h: f32, mut msgs: Vec<StageMsg>) {
+    s.expect_moves(seats)
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let list = ListSpec { count: 10000u64, row_h: 50.0f32, beyond: 3u32 }
+    let _ = v.virtual_list("list", VLIST_AREA, list, mut s, { i => i }) { mut v, i => v.button("hit", "", Box { w: .Fill, h: .Fixed(h) }, .Set(i.to_u32())) }
+    v.finish_draws(seats, mut msgs)
+}
+/// Where the list is at the end of a frame, when every row in sight there was declared; else -1.
+priv fn vlist_full_at(v: View<StageMsg>) -> f32 {
+    let y = v.ctx.scrolls[0].to_y
+    let win = (ListSpec { count: 10000u64, row_h: 50.0f32 }).window(y, 200.0f32)
+    for k in win.first..win.end { if screen_of(v, vlist_row(k)) != core.Rect.new(50.0f32, 20.0f32 + k.to_f32() * 50.0f32 - y, 300.0f32, 50.0f32) { return -1.0f32 } }
+    y
+}
+
+test "a key from a row far out of sight has all rows where it leads, in that very frame" {
+    for (away, d, row, y) in [
+        (0u64, Dir.Down, 5001u64, 249900.0f32), (0u64, .Up, 4999u64, 249800.0f32), (9999u64, .Down, 5001u64, 250050.0f32), (9999u64, .Up, 4999u64, 249950.0f32),
+    ] {
+        for h in [50.0f32, 10.0f32] {
+            let (v, s, msgs) = (stage_view(), ListState {}, Vec.new<StageMsg>())
+            s.focus_row(5000u64)
+            vlist_ahead(mut v, mut s, [VLIST_REST], h, mut msgs)
+            s.reveal(away)
+            vlist_ahead(mut v, mut s, [VLIST_REST], h, mut msgs)
+            // Without a key there is no more than the window and the row with the focus between its neighbours.
+            let idle = vlist_buttons(v)
+            assert v.ctx.focus[0] == vlist_id(5000u64) && idle == 10u64
+            vlist_ahead(mut v, mut s, [dir(d)], h, mut msgs)
+            assert v.ctx.focus[0] == vlist_id(row) && vlist_full_at(v) >= 0.0f32
+            if h == 50.0f32 { assert v.ctx.scrolls[0].to_y == y }
+            // However far it was, no more than a window of 4 and the rows cut off at its ends.
+            assert vlist_buttons(v) <= idle + 6u64
+            vlist_ahead(mut v, mut s, [VLIST_REST], h, mut msgs)
+            assert vlist_full_at(v) >= 0.0f32 && vlist_buttons(v) == 10u64 && v.ctx.faults.is_empty()
+        }
+    }
+}
+
+test "without being told of the key a list has a gap for one frame, and a seat that is not there makes no rows" {
+    let (v, s, msgs) = (stage_view(), ListState {}, Vec.new<StageMsg>())
+    s.focus_row(5000u64)
+    vlist_ahead(mut v, mut s, [VLIST_REST], 50.0f32, mut msgs)
+    s.reveal(0u64)
+    vlist_ahead(mut v, mut s, [VLIST_REST, SeatNav { down: true }], 50.0f32, mut msgs)
+    assert vlist_buttons(v) == 10u64
+    let keys = vlist_keys(10000u64)
+    let _ = vlist_frame(mut v, mut s, keys, [dir(.Down)])
+    assert v.ctx.focus[0] == vlist_id(5001u64) && vlist_full_at(v) == -1.0f32
+    let _ = vlist_frame(mut v, mut s, keys, [VLIST_REST])
+    assert vlist_full_at(v) == 249900.0f32
+}
+
+test "two seats that move at once have the rows where the second one leaves the list" {
+    let (v, s, msgs) = (stage_view(), ListState {}, Vec.new<StageMsg>())
+    s.focus_row(5000u64)
+    s.focus_row(300u64, 1u32)
+    vlist_ahead(mut v, mut s, [VLIST_REST, VLIST_REST], 50.0f32, mut msgs)
+    s.reveal(9999u64)
+    vlist_ahead(mut v, mut s, [VLIST_REST, VLIST_REST], 50.0f32, mut msgs)
+    let idle = vlist_buttons(v)
+    vlist_ahead(mut v, mut s, [dir(.Up), dir(.Down)], 50.0f32, mut msgs)
+    assert v.ctx.focus[0] == vlist_id(4999u64) && v.ctx.focus[1] == vlist_id(301u64)
+    // Down from the first seat's row at 249950 to the top of the second's.
+    assert vlist_full_at(v) == 15050.0f32 && vlist_buttons(v) <= idle + 6u64
+}
+
+/// The button of a row in `vlist_asked`.
+priv fn vlist_line_id(row: u64) -> u64 { hash_key(hash_key(vlist_row(row), "line"), "hit") }
+/// As `vlist_ahead`, with so many rows beyond the window. The button is in a column, as right in a row it would be as high as that.
+priv fn vlist_asked(mut v: View<StageMsg>, mut s: ListState, seats: [SeatNav], h: f32, beyond: u32, mut msgs: Vec<StageMsg>) {
+    s.expect_moves(seats)
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let list = ListSpec { count: 10000u64, row_h: 50.0f32, beyond }
+    let _ = v.virtual_list("list", VLIST_AREA, list, mut s, { i => i }) { mut v, i =>
+        v.col("line", Box { w: .Fill, h: .Fill }) { mut v => v.button("hit", "", Box { w: .Fill, h: .Fixed(h) }, .Set(i.to_u32())) }
+    }
+    v.finish_draws(seats, mut msgs)
+}
+
+test "two seats that are sent to rows far apart have all rows in the very first frame, in either order" {
+    let seats = [VLIST_REST, VLIST_REST]
+    for beyond in [3u32, 0u32] { for h in [50.0f32, 10.0f32] { for far in [5000u64, 9000u64] { for rows in [[far, 300u64], [300u64, far]] { for last in [0u64, 1u64] {
+        let (v, s, msgs) = (stage_view(), ListState {}, Vec.new<StageMsg>())
+        s.focus_row(rows[1 - last], (1 - last).to_u32())
+        s.focus_row(rows[last], last.to_u32())
+        vlist_asked(mut v, mut s, seats, h, beyond, mut msgs)
+        assert v.ctx.focus[0] == vlist_line_id(rows[0]) && v.ctx.focus[1] == vlist_line_id(rows[1]) && screen_of(v, vlist_line_id(rows[1])).h == h
+        // The second seat has the last word, whoever was sent last: up to the top of its row, or down to the end of its button.
+        let y = if rows[1] == 300 { 15000.0f32 } else { far.to_f32() * 50.0f32 + h - 200.0f32 }
+        assert vlist_full_at(v) == y
+        // The window, and for each seat its row, the neighbours of that and the rest of a window: nothing of what is between them.
+        assert vlist_buttons(v) <= 2u64 * beyond.to_u64() + 16u64
+        // Once they are there, the rows of the seats have only their neighbours again. The end of a low button cuts a fifth row off.
+        vlist_asked(mut v, mut s, seats, h, beyond, mut msgs)
+        assert vlist_full_at(v) == y && vlist_buttons(v) <= 2u64 * beyond.to_u64() + (if h == 50.0f32 { 8u64 } else { 9u64 }) && v.ctx.faults.is_empty()
+    } } } } }
+}
+
+test "a seat that is sent to a row has the rows there also when the list was then told to go elsewhere" {
+    for beyond in [3u32, 0u32] { for (row, away, y) in [(300u64, 5000u64, 15000.0f32), (5000u64, 0u64, 249850.0f32)] {
+        let (v, s, msgs) = (stage_view(), ListState {}, Vec.new<StageMsg>())
+        s.focus_row(row)
+        s.reveal(away)
+        vlist_asked(mut v, mut s, [VLIST_REST], 50.0f32, beyond, mut msgs)
+        assert v.ctx.focus[0] == vlist_line_id(row) && vlist_full_at(v) == y && vlist_buttons(v) <= 2u64 * beyond.to_u64() + 10u64
+    } }
+    // One that is in sight where the list goes needs no more than that window and its neighbour.
+    for (beyond, buttons) in [(3u32, 10u64), (0u32, 5u64)] {
+        let (v, s, msgs) = (stage_view(), ListState {}, Vec.new<StageMsg>())
+        s.focus_row(5000u64)
+        vlist_asked(mut v, mut s, [VLIST_REST], 50.0f32, beyond, mut msgs)
+        assert vlist_full_at(v) == 249850.0f32 && vlist_buttons(v) == buttons
+    }
+}
+
+test "seats that are sent to rows and press a key at once have the rows where the last one leaves the list" {
+    for beyond in [3u32, 0u32] { for (first, second, row, y) in [
+        (VLIST_REST, dir(.Down), 301u64, 15050.0f32), (VLIST_REST, dir(.Up), 299u64, 14950.0f32), (dir(.Down), VLIST_REST, 300u64, 15000.0f32),
+        // Nothing lies beside the button, so the seat stays on its row and the list goes there all the same.
+        (dir(.Up), dir(.Right), 300u64, 15000.0f32),
+    ] { for last in [0u64, 1u64] {
+        let (v, s, msgs) = (stage_view(), ListState {}, Vec.new<StageMsg>())
+        if last == 0 { s.focus_row(300u64, 1u32); s.focus_row(5000u64) } else { s.focus_row(5000u64); s.focus_row(300u64, 1u32) }
+        vlist_asked(mut v, mut s, [first, second], 50.0f32, beyond, mut msgs)
+        assert v.ctx.focus[1] == vlist_line_id(row) && vlist_full_at(v) == y && vlist_buttons(v) <= 2u64 * beyond.to_u64() + 40u64
+    } } }
+}
+
+test "of four seats that are sent far apart the last one has all rows, whoever was sent last" {
+    let rows = [5000u64, 300u64, 7000u64, 2000u64]
+    for beyond in [3u32, 0u32] { for last in 0u64..4u64 {
+        let (v, s, msgs) = (stage_view(), ListState {}, Vec.new<StageMsg>())
+        for i in 1u64..5u64 { let seat = (last + i) % 4; s.focus_row(rows[seat], seat.to_u32()) }
+        vlist_asked(mut v, mut s, [VLIST_REST, VLIST_REST, VLIST_REST, VLIST_REST], 50.0f32, beyond, mut msgs)
+        assert v.ctx.focus == [vlist_line_id(5000u64), vlist_line_id(300u64), vlist_line_id(7000u64), vlist_line_id(2000u64)]
+        // Up from row 7000. No more than two windows for each seat.
+        assert vlist_full_at(v) == 100000.0f32 && vlist_buttons(v) <= 2u64 * beyond.to_u64() + 64u64
+    } }
+}
+
+/// As `vlist_ahead`, with one button in each row or two beside each other.
+priv fn vlist_halves(mut v: View<StageMsg>, mut s: ListState, seats: [SeatNav], two: bool, mut msgs: Vec<StageMsg>) {
+    s.expect_moves(seats)
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let list = ListSpec { count: 10000u64, row_h: 50.0f32, beyond: 3u32 }
+    let _ = v.virtual_list("list", VLIST_AREA, list, mut s, { i => i }) { mut v, _i =>
+        v.row("line", Box { w: .Fill, h: .Fill }) { mut v =>
+            v.button("a", "A", sized(100.0f32, 50.0f32), .A)
+            if two { v.button("b", "B", sized(100.0f32, 50.0f32), .B) }
+        }
+    }
+    v.finish_draws(seats, mut msgs)
+}
+
+test "whether a second seat can move or not, the rows are there where the list ends up" {
+    for (first, second, two, y) in [
+        // Nothing lies beside the second seat's button: the list stays with the first one's row 4999.
+        (Dir.Up, Dir.Right, false, 249950.0f32), (.Up, .Left, false, 249950.0f32), (.Up, .Left, true, 249950.0f32),
+        // Something does, and the list goes to row 300.
+        (.Up, .Right, true, 15000.0f32),
+        // It is the first one that stays, or both do.
+        (.Right, .Down, false, 15050.0f32), (.Left, .Up, false, 14950.0f32), (.Right, .Left, false, 499800.0f32),
+    ] {
+        let (v, s, msgs) = (stage_view(), ListState {}, Vec.new<StageMsg>())
+        s.focus_row(5000u64)
+        s.focus_row(300u64, 1u32)
+        vlist_halves(mut v, mut s, [VLIST_REST, VLIST_REST], two, mut msgs)
+        s.reveal(9999u64)
+        vlist_halves(mut v, mut s, [VLIST_REST, VLIST_REST], two, mut msgs)
+        let (idle, in_row) = (vlist_buttons(v), if two { 2u64 } else { 1u64 })
+        vlist_halves(mut v, mut s, [dir(first), dir(second)], two, mut msgs)
+        assert vlist_full_at(v) == y
+        // For each seat no more than a window of 4 and the rows cut off at its ends, and nothing of what is between them.
+        assert vlist_buttons(v) <= idle + 12u64 * in_row && v.ctx.faults.is_empty()
+    }
+}
+
+test "four seats that press at once, two of them for nothing, have the rows where the third one leaves the list" {
+    let (v, s, msgs) = (stage_view(), ListState {}, Vec.new<StageMsg>())
+    for (row, seat) in [(5000u64, 0u32), (300u64, 1u32), (7000u64, 2u32), (2000u64, 3u32)] { s.focus_row(row, seat) }
+    vlist_ahead(mut v, mut s, [VLIST_REST, VLIST_REST, VLIST_REST, VLIST_REST], 50.0f32, mut msgs)
+    s.reveal(9999u64)
+    vlist_ahead(mut v, mut s, [VLIST_REST, VLIST_REST, VLIST_REST, VLIST_REST], 50.0f32, mut msgs)
+    let idle = vlist_buttons(v)
+    vlist_ahead(mut v, mut s, [dir(.Up), dir(.Right), dir(.Down), dir(.Left)], 50.0f32, mut msgs)
+    assert v.ctx.focus == [vlist_id(4999u64), vlist_id(300u64), vlist_id(7001u64), vlist_id(2000u64)]
+    // Row 7001 is the last one in sight. A place is reached from above or from below, so two windows for each seat at most.
+    assert vlist_full_at(v) == 349900.0f32 && vlist_buttons(v) <= idle + 48u64
+}
+
+test "a dialog that takes the second seat in the frame of its key leaves the rows where the first one went" {
+    let (v, s, st, msgs) = (stage_view(), ListState {}, DialogState {}, Vec.new<StageMsg>())
+    s.focus_row(5000u64)
+    s.focus_row(300u64, 1u32)
+    for (away, open, seats) in [(false, false, [VLIST_REST, VLIST_REST]), (true, false, [VLIST_REST, VLIST_REST]), (true, true, [dir(.Up), dir(.Down)])] {
+        if away { s.reveal(9999u64) }
+        s.expect_moves(seats)
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        let list = ListSpec { count: 10000u64, row_h: 50.0f32, beyond: 3u32 }
+        let _ = v.virtual_list("list", VLIST_AREA, list, mut s, { i => i }) { mut v, i => v.button("hit", "", Box { w: .Fill, h: .Fill }, .Set(i.to_u32())) }
+        v.dialog("ask", open, mut st, .Some(1u32)) { mut v => v.pane("p", core.Rect.new(0.0f32, 250.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("ok", "OK", Box { w: .Fill, h: .Fill }, .A) } }
+        v.finish_draws(seats, mut msgs)
+    }
+    assert v.ctx.focus[0] == vlist_id(4999u64) && focus_text(v, 1) == "button OK" && vlist_full_at(v) == 249950.0f32
+}
+
+/// Rows of 50 and a dialog declared after them, for one seat or for all.
+priv fn vlist_asking(mut v: View<StageMsg>, mut s: ListState, mut st: DialogState, list: ListSpec, open: bool, seat: Option<u32>, seats: [SeatNav], mut msgs: Vec<StageMsg>) -> ListWindow {
+    s.expect_moves(seats)
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let win = v.virtual_list("list", VLIST_AREA, list, mut s, { i => i }) { mut v, i => v.button("hit", "", Box { w: .Fill, h: .Fill }, .Set(i.to_u32())) }
+    v.dialog("ask", open, mut st, seat) { mut v => v.pane("p", core.Rect.new(0.0f32, 250.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("ok", "OK", Box { w: .Fill, h: .Fill }, .A) } }
+    v.finish_draws(seats, mut msgs)
+    win
+}
+
+test "a dialog that shuts has all rows around the one it gives back, in that very frame" {
+    let (v, s, st, msgs) = (stage_view(), ListState {}, DialogState {}, Vec.new<StageMsg>())
+    let list = ListSpec { count: 50u64, row_h: 50.0f32 }
+    let _ = vlist_asking(mut v, mut s, mut st, list, false, .None, [VLIST_OVER], mut msgs)
+    assert v.ctx.focus[0] == vlist_id(0u64)
+    // The wheel takes the list away, and the seat stays on its row.
+    let nav = v.take_wheel(SeatNav { scroll_y: -20.0f32, ..VLIST_OVER })
+    let turned = vlist_asking(mut v, mut s, mut st, list, false, .None, [nav], mut msgs)
+    assert turned.first == 24u64 && v.ctx.focus[0] == vlist_id(0u64) && v.ctx.scrolls[0].to_y == 1200.0f32
+    // A key in the dialog is not one for the list.
+    for over in [VLIST_OVER, VLIST_OVER, SeatNav { down: true, ..VLIST_OVER }] {
+        let _ = vlist_asking(mut v, mut s, mut st, list, true, .None, [over], mut msgs)
+        assert focus_text(v, 0) == "button OK" && v.ctx.scrolls[0].to_y == 1200.0f32 && vlist_full_at(v) == 1200.0f32
+        // 20 for the window, the one of the dialog, and 5 from row 0 on: what has the focus may be low in its row, which cuts a fifth off.
+        assert vlist_buttons(v) <= 26u64
+    }
+    let _ = vlist_asking(mut v, mut s, mut st, list, false, .None, [VLIST_OVER], mut msgs)
+    assert v.ctx.focus[0] == vlist_id(0u64) && v.ctx.scrolls[0].to_y == 0.0f32
+    for k in 0u64..4u64 { assert screen_of(v, vlist_row(k)) == core.Rect.new(50.0f32, 20.0f32 + k.to_f32() * 50.0f32, 300.0f32, 50.0f32) }
+    assert vlist_buttons(v) <= 25u64 && v.ctx.faults.is_empty()
+}
+
+test "a dialog gives a row far above or below back with all rows around it, and none on the way" {
+    for beyond in [8u32, 0u32] { for (away, y) in [(0u64, 249850.0f32), (9999u64, 250000.0f32)] {
+        let (v, s, st, msgs) = (stage_view(), ListState {}, DialogState {}, Vec.new<StageMsg>())
+        let list = ListSpec { count: 10000u64, row_h: 50.0f32, beyond }
+        s.focus_row(5000u64)
+        for (open, is_away) in [(false, false), (false, true), (true, true), (true, true), (false, true)] {
+            if is_away { s.reveal(away) }
+            let _ = vlist_asking(mut v, mut s, mut st, list, open, .None, [VLIST_REST], mut msgs)
+            assert vlist_full_at(v) >= 0.0f32 && vlist_buttons(v) <= 2u64 * beyond.to_u64() + 10u64
+        }
+        assert v.ctx.focus[0] == vlist_id(5000u64) && vlist_full_at(v) == y && v.ctx.faults.is_empty()
+    } }
+}
+
+test "a dialog of one seat that shuts while the other seat presses has the rows where the list ends up" {
+    for (asked, seats, rows, y) in [
+        // Seat 1 comes back last, to row 5000 from above.
+        (1u32, [dir(.Up), VLIST_REST], [299u64, 5000u64], 249850.0f32),
+        // Seat 0 comes back first, and seat 1 goes on to row 5001 from below.
+        (0u32, [VLIST_REST, dir(.Down)], [300u64, 5001u64], 249900.0f32),
+    ] {
+        let (v, s, st, msgs) = (stage_view(), ListState {}, DialogState {}, Vec.new<StageMsg>())
+        let list = ListSpec { count: 10000u64, row_h: 50.0f32, beyond: 0u32 }
+        s.focus_row(300u64)
+        s.focus_row(5000u64, 1u32)
+        for open in [false, true, true] {
+            let _ = vlist_asking(mut v, mut s, mut st, list, open, .Some(asked), [VLIST_REST, VLIST_REST], mut msgs)
+            s.reveal(9999u64)
+        }
+        assert focus_text(v, asked.to_u64()) == "button OK"
+        let _ = vlist_asking(mut v, mut s, mut st, list, false, .Some(asked), seats, mut msgs)
+        assert v.ctx.focus[0] == vlist_id(rows[0]) && v.ctx.focus[1] == vlist_id(rows[1]) && vlist_full_at(v) == y
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vlist_warm_asking(mut v: View<StageMsg>, mut s: ListState, mut st: DialogState, open: bool, mut msgs: Vec<StageMsg>) {
+    let _ = vlist_asking(mut v, mut s, mut st, ListSpec { count: 10000u64, row_h: 50.0f32 }, open, .None, [VLIST_REST], mut msgs)
+}
+
+test "a dialog that opens and shuts over a list far away allocates nothing once it runs" {
+    let (v, s, st, msgs) = (stage_view(), ListState {}, DialogState {}, Vec.with_capacity<StageMsg>(8))
+    let list = ListSpec { count: 10000u64, row_h: 50.0f32 }
+    s.focus_row(5000u64)
+    for _ in 0..4 { for open in [false, true, true] { let _ = vlist_asking(mut v, mut s, mut st, list, open, .None, [VLIST_REST], mut msgs); s.reveal(0u64) } }
+    for _ in 0..4 {
+        vlist_warm_asking(mut v, mut s, mut st, false, mut msgs)
+        assert v.ctx.focus[0] == vlist_id(5000u64) && vlist_full_at(v) == 249850.0f32
+        for _ in 0..2 { s.reveal(0u64); vlist_warm_asking(mut v, mut s, mut st, true, mut msgs) }
+        s.reveal(0u64)
+    }
+    assert v.ctx.faults.is_empty()
+}
+
+test "a seat that joins while two are sent far apart is sent to a row too, or has a window of rows beyond" {
+    // The third case has neither, and a gap for that frame.
+    for (beyond, sent, y) in [(4u32, false, 249700.0f32), (0u32, true, 249700.0f32), (0u32, false, -1.0f32)] {
+        let (v, s, msgs) = (stage_view(), ListState {}, Vec.new<StageMsg>())
+        if sent { s.focus_row(4997u64, 2u32) }
+        s.focus_row(300u64, 1u32)
+        s.focus_row(5000u64)
+        let seats = [VLIST_REST, VLIST_REST, VLIST_REST]
+        vlist_asked(mut v, mut s, seats, 50.0f32, beyond, mut msgs)
+        assert v.ctx.focus[2] == vlist_line_id(4997u64) && v.ctx.scrolls[0].to_y == 249700.0f32 && vlist_full_at(v) == y
+        vlist_asked(mut v, mut s, seats, 50.0f32, beyond, mut msgs)
+        assert vlist_full_at(v) == 249700.0f32 && v.ctx.faults.is_empty()
+    }
+}
+
+/// The list at (60, 40), 200 by 200 with rows of 20, in a shape that shows what is above its diagonal. `turn` moves both about
+/// their middle.
+priv fn vlist_masked(mut v: View<StageMsg>, mut s: ListState, turn: core.Transform2D) {
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.anchor("a", .TopLeft, Insets { left: 60.0f32, top: 40.0f32 }) { mut v => v.transform("t", turn, core.V2.new(0.5f32, 0.5f32)) { mut v =>
+        v.clip_shape("m", sized(200.0f32, 200.0f32), corner_shape) { mut v =>
+            let list = ListSpec { count: 1000u64, row_h: 20.0f32, beyond: 3u32 }
+            let _ = v.virtual_list("list", core.Rect.new(60.0f32, 40.0f32, 200.0f32, 200.0f32), list, mut s, { i => i }) { mut v, i => v.button("hit", "", Box { w: .Fill, h: .Fill }, .Set(i.to_u32())) }
+        }
+    } }
+}
+priv fn vlist_masked_id(key: u64) -> u64 {
+    let id = 1u64
+    for part in ["a", "t", "m", "list"] { id = hash_key(id, part) }
+    hash_key(list_row_id(id, key), "hit")
+}
+
+test "a wheel that is taken first goes by the shape around a list, and turns once, after either end of a frame" {
+    for turn in [
+        core.Transform2D {}, core.Transform2D.scale(-1.0f32, 1.0f32), core.Transform2D.rotate_deg(90.0f32),
+        core.Transform2D.rotate_deg(33.0f32).mul(core.Transform2D { a: 0.9f32, c: 0.2f32, d: 0.8f32, tx: 6.0f32, ty: 4.0f32 }),
+    ] {
+        let whole = core.Transform2D.around_pivot(core.V2.new(160.0f32, 140.0f32), turn)
+        // The last two are in the list's box, and not in the shape.
+        for (x, y, row, hits) in [(50.0f32, 30.0f32, 1u64, true), (170.0f32, 10.0f32, 0u64, true), (190.0f32, 30.0f32, 0u64, false), (150.0f32, 130.0f32, 0u64, false)] {
+            let p = whole.point(core.V2.new(60.0f32 + x, 40.0f32 + y))
+            let over = SeatNav { active: true, mouse_x: p.x, mouse_y: p.y }
+            for plain in [false, true] {
+                let (v, s) = (stage_view(), ListState {})
+                s.scroll.y = 1000.0f32
+                vlist_masked(mut v, mut s, turn)
+                assert end_frame(mut v, plain, [over]).is_empty() && v.ctx.focus[0] == vlist_masked_id(50u64 + row)
+
+                // Down by 600. Outside of the shape the turn comes back whole, and the end of the frame does not use it either.
+                let left = v.take_wheel(SeatNav { scroll_y: -10.0f32, ..over })
+                assert left.scroll_y == if hits { 0.0f32 } else { -10.0f32 }
+                // Asked again there is nothing more to take.
+                let still = v.take_wheel(left)
+                assert still.scroll_y == left.scroll_y && still.mouse_x == p.x && still.mouse_y == p.y
+                vlist_masked(mut v, mut s, turn)
+                let y = if hits { 1600.0f32 } else { 1000.0f32 }
+                assert near(s.scroll.y, y) && end_frame(mut v, plain, [still]).is_empty() && near(v.ctx.scrolls[0].to_y, y)
+                // The seat is still on its row, which is out of sight by now where the list went.
+                assert v.ctx.focus[0] == vlist_masked_id(50u64 + row)
+
+                // Back up by 300, with a click.
+                let back = v.take_wheel(SeatNav { scroll_y: 5.0f32, mouse_clicked: true, ..over })
+                assert back.mouse_clicked && back.scroll_y == if hits { 0.0f32 } else { 5.0f32 }
+                vlist_masked(mut v, mut s, turn)
+                let msgs = end_frame(mut v, plain, [back])
+                let (now, on) = if hits { (1300.0f32, 65u64 + row) } else { (1000.0f32, 50u64) }
+                assert near(v.ctx.scrolls[0].to_y, now) && v.ctx.focus[0] == vlist_masked_id(on)
+                if hits { assert msgs == [StageMsg.Set(on.to_u32())].to_vec() } else { assert msgs.is_empty() }
+
+                // The keys go on from there, and nothing of the wheel is left.
+                vlist_masked(mut v, mut s, turn)
+                let _ = end_frame(mut v, plain, [SeatNav { down: true, ..over }])
+                assert v.ctx.focus[0] == vlist_masked_id(on + 1) && near(v.ctx.scrolls[0].to_y, now)
+            }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vlist_warm_masked(mut v: View<StageMsg>, mut s: ListState, nav: SeatNav, mut msgs: Vec<StageMsg>) {
+    let left = v.take_wheel(nav)
+    vlist_masked(mut v, mut s, core.Transform2D {})
+    v.finish_draws([left], mut msgs)
+}
+
+test "a list in a shape allocates nothing once it runs, with the wheel taken first" {
+    let (v, s, msgs) = (stage_view(), ListState {}, Vec.with_capacity<StageMsg>(8))
+    let over = SeatNav { active: true, mouse_x: 110.0f32, mouse_y: 70.0f32, mouse_clicked: true }
+    s.scroll.y = 1000.0f32
+    for _ in 0..4 { for by in [-20.0f32, 20.0f32] { let left = v.take_wheel(SeatNav { scroll_y: by, ..over }); vlist_masked(mut v, mut s, core.Transform2D {}); v.finish_draws([left], mut msgs) } }
+    let y = s.scroll.y
+    for _ in 0..4 {
+        vlist_warm_masked(mut v, mut s, SeatNav { scroll_y: -20.0f32, ..over }, mut msgs)
+        assert s.scroll.y == y + 1200.0f32 && msgs.len() == 1
+        vlist_warm_masked(mut v, mut s, SeatNav { scroll_y: 20.0f32, ..over }, mut msgs)
+        assert s.scroll.y == y && msgs.len() == 1
+    }
+}
+
+test "left and right in a row out of sight have the rows around it as well" {
+    let (v, s) = (stage_view(), ListState {})
+    s.focus_row(13u64)
+    vlist_groups(mut v, mut s, VLIST_REST)
+    s.reveal(0u64)
+    vlist_groups(mut v, mut s, VLIST_REST)
+    assert v.ctx.focus[0] == vlist_group_id(13u64, "a")
+    s.expect_moves([dir(.Right)])
+    vlist_groups(mut v, mut s, dir(.Right))
+    assert v.ctx.focus[0] == vlist_group_id(13u64, "b") && v.ctx.scrolls[0].to_y == 500.0f32
+    for k in 10u64..14u64 { assert screen_of(v, vlist_row(k)) == core.Rect.new(50.0f32, 20.0f32 + (k - 10).to_f32() * 50.0f32, 300.0f32, 50.0f32) }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vlist_warm_ahead(mut v: View<StageMsg>, mut s: ListState, seats: [SeatNav], mut msgs: Vec<StageMsg>) { vlist_ahead(mut v, mut s, seats, 50.0f32, mut msgs) }
+
+test "a key that brings a list from far away allocates nothing once it runs" {
+    let (v, s, msgs) = (stage_view(), ListState {}, Vec.with_capacity<StageMsg>(8))
+    s.focus_row(5000u64)
+    for _ in 0..4 { vlist_ahead(mut v, mut s, [dir(.Down)], 50.0f32, mut msgs); s.reveal(0u64) }
+    for _ in 0..4 { vlist_warm_ahead(mut v, mut s, [dir(.Down)], mut msgs); assert vlist_full_at(v) >= 249900.0f32; s.reveal(0u64) }
+    assert v.ctx.focus[0] == vlist_id(5008u64) && v.ctx.faults.is_empty()
+}
+
+test "two seats that press at once far apart allocate nothing once it runs" {
+    let (v, s, msgs) = (stage_view(), ListState {}, Vec.with_capacity<StageMsg>(8))
+    s.focus_row(5000u64)
+    s.focus_row(300u64, 1u32)
+    // The second one stays where it is.
+    let seats = [dir(.Down), dir(.Right)]
+    for _ in 0..4 { vlist_ahead(mut v, mut s, seats, 50.0f32, mut msgs); s.reveal(0u64) }
+    for _ in 0..4 { vlist_warm_ahead(mut v, mut s, seats, mut msgs); assert vlist_full_at(v) >= 249900.0f32; s.reveal(0u64) }
+    assert v.ctx.focus[0] == vlist_id(5008u64) && v.ctx.focus[1] == vlist_id(300u64) && v.ctx.faults.is_empty()
+}
+
+test "two seats that are sent far apart again and again allocate nothing once it runs" {
+    let (v, s, msgs) = (stage_view(), ListState {}, Vec.with_capacity<StageMsg>(8))
+    let seats = [VLIST_REST, VLIST_REST]
+    for i in 0u64..8u64 {
+        // Each time to other rows, for both to be news.
+        s.focus_row(300u64 + i % 2, 1u32)
+        s.focus_row(5000u64 + i % 2)
+        if i < 4 { vlist_ahead(mut v, mut s, seats, 50.0f32, mut msgs) } else { vlist_warm_ahead(mut v, mut s, seats, mut msgs) }
+        assert vlist_full_at(v) == 15000.0f32 + (i % 2).to_f32() * 50.0f32
+    }
+    assert v.ctx.focus[0] == vlist_id(5001u64) && v.ctx.focus[1] == vlist_id(301u64) && v.ctx.faults.is_empty()
+}
+
+/// A frame with the wheel taken first.
+@budget(max_heap_allocs: 0)
+priv fn vlist_warm_early(mut v: View<StageMsg>, mut s: ListState, keys: [u64], nav: SeatNav, mut msgs: Vec<StageMsg>) {
+    let left = v.take_wheel(nav)
+    let _ = vlist_draw(mut v, mut s, keys, 20.0f32, [left], mut msgs)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vlist_warm(mut v: View<StageMsg>, mut s: ListState, keys: [u64], seats: [SeatNav], mut msgs: Vec<StageMsg>) { let _ = vlist_draw(mut v, mut s, keys, 20.0f32, seats, mut msgs) }
+
+test "a list that is scrolled and walked through allocates nothing once it runs" {
+    let (v, s, keys, msgs) = (stage_view(), ListState {}, vlist_keys(10000u64), Vec.with_capacity<StageMsg>(8))
+    let seats = [SeatNav { scroll_y: -1.0f32, ..VLIST_OVER }, dir(.Down), confirm()]
+    for _ in 0..40 { let _ = vlist_draw(mut v, mut s, keys, 20.0f32, seats, mut msgs) }
+    for _ in 0..8 { vlist_warm(mut v, mut s, keys, seats, mut msgs) }
+    // Also when a seat is sent somewhere else.
+    s.focus_row(5000u64)
+    let _ = vlist_draw(mut v, mut s, keys, 20.0f32, seats, mut msgs)
+    s.focus_row(20u64)
+    vlist_warm(mut v, mut s, keys, seats, mut msgs)
+    let y = s.scroll.y
+    for _ in 0..4 { vlist_warm_early(mut v, mut s, keys, SeatNav { scroll_y: -20.0f32, mouse_clicked: true, ..VLIST_OVER }, mut msgs) }
+    assert s.scroll.y > y + 4000.0f32 && msgs.len() == 1
+    assert v.ctx.faults.is_empty() && v.ctx.nodes.len() < 100
+}
