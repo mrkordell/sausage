@@ -1,0 +1,519 @@
+/// Tables: one list of columns places both the headings and the cells, so they cannot drift apart.
+///
+///     // table: TableState, rows: ScrollState and sort: Option<TableSort> are the game's
+///     v.table("exhibits", Box { w: .Fill, h: .Fill }, columns, mut table, TableSpec { sort }, { by => .Sort(by) }) { mut v, grid =>
+///         v.scroll("rows", Box { w: .Fill, h: .Fill }, mut rows) { mut v =>
+///             v.col("all", Box {}) { mut v =>
+///                 for e in exhibits {
+///                     v.pressable(e.key, grid.row_box(28.0f32), .Open(e.id)) { mut v =>
+///                         v.table_cell(grid, "name") { mut v => v.text("t", e.name, style) }
+///                         v.table_cell(grid, "year") { mut v => v.text("t", e.year, style) }
+///                     }
+///                 }
+///             }
+///         }
+///     }
+///
+/// The game owns the rows and their order: a heading only asks for one, with a message. Under the header is whatever the body
+/// declares, such as a `scroll`. A table with clips and signs needs `finish_draws`.
+///
+/// Header and body lie in one sideways scroll. What layout places in the body goes along with it by itself. A `pane` does not, as
+/// its rect is absolute: a list of panes begins where `table_body` says, which is where the header is in this frame.
+///
+///     v.pane("page", area, .None) { mut v =>
+///         v.table("exhibits", Box { w: .Fill, h: .Fill }, columns, mut table, TableSpec { sort }, { by => .Sort(by) }) { mut v, grid =>
+///             let body = v.table_body(grid, area)
+///             v.pane("list", body, .None) { mut v => ...rows from body.x on, each as wide as body.w... }
+///         }
+///     }
+namespace ui
+
+/// No column gets wider.
+pub const COLUMN_MOST: f32 = 8192.0f32
+/// How wide the place is where the mouse takes the edge of a column.
+priv const COLUMN_GRIP: f32 = 10.0f32
+
+/// `Fixed` is a width; `Flex` is a share, by its weight, of what the fixed ones and the gaps leave.
+@derive(Copy, Eq)
+pub enum ColumnWidth { Fixed(f32), Flex(f32) }
+
+/// Where a heading and its cells have their content. Numbers go to the `End`.
+@derive(Copy, Eq, std.Json, core.HotState)
+pub enum ColumnAlign { Start, Center, End }
+
+@derive(Copy, Eq, std.Json, core.HotState)
+pub enum SortDir { Ascending, Descending }
+pub fn SortDir.flipped(d: SortDir) -> SortDir { match d { .Ascending => .Descending, .Descending => .Ascending } }
+
+/// The column of this key in a `TableSort` and a `TableSpan`, wherever it stands in the table.
+pub fn column_id(key: str) -> u64 { hash_key(0u64, key) }
+
+/// By which column to sort, and which way. A heading asks for it; the game sorts, and says in `TableSpec.sort` what it did.
+@derive(Copy, Eq, std.Json, core.HotState)
+pub struct TableSort {
+    pub column: u64 = 0u64
+    pub dir: SortDir = .Ascending
+}
+pub fn TableSort.by(key: str, dir: SortDir = .Ascending) -> TableSort { TableSort { column: column_id(key), dir } }
+pub fn TableSort.is_by(s: TableSort, key: str) -> bool { s.column == column_id(key) }
+
+pub struct TableColumn {
+    /// Names it for its cells, its sort and its width, so it stays the same when columns change places. One for each.
+    pub key: str = ""
+    pub title: str = ""
+    pub w: ColumnWidth = .Flex(1.0f32)
+    /// Also for the mouse. Where they contradict each other, `min` counts.
+    pub min: f32 = 40.0f32
+    pub max: f32 = COLUMN_MOST
+    pub align: ColumnAlign = .Start
+    /// Its heading can be focused and pressed.
+    pub sortable: bool = false
+    /// What the first press asks for. Each one after it turns that round.
+    pub first: SortDir = .Ascending
+    /// The mouse can drag its right edge.
+    pub resizable: bool = true
+}
+
+/// What its heading asks for next, while the rows are sorted by `now`.
+pub fn TableColumn.next_sort(c: TableColumn, now: Option<TableSort>) -> TableSort {
+    if now is .Some(s) && s.is_by(c.key) { return TableSort { dir: s.dir.flipped(), ..s } }
+    TableSort.by(c.key, c.first)
+}
+
+@derive(Copy, Eq)
+pub struct TableSpec {
+    pub header_h: f32 = 32.0f32
+    /// Between columns.
+    pub gap: f32 = 0.0f32
+    /// Left and right of what is in a heading and in a cell.
+    pub pad: f32 = 8.0f32
+    /// How the game sorted the rows, for the sign in the heading.
+    pub sort: Option<TableSort> = .None
+}
+
+/// Where a column is, from the left edge of its row.
+@derive(Copy, Eq, std.Json, core.HotState)
+pub struct TableSpan {
+    /// The `column_id` of its key.
+    pub id: u64 = 0u64
+    pub x: f32 = 0.0f32
+    pub w: f32 = 0.0f32
+    pub align: ColumnAlign = .Start
+    /// The width it was given with the mouse, or that it kept while a column after it was.
+    pub dragged: Option<f32> = .None
+    priv settled: bool = false
+}
+
+/// Where all columns are in this frame. The body of a table gets it, for its rows.
+@derive(Eq, std.Json, std.Default, core.HotState)
+pub struct TableGrid {
+    /// The width of a row: that of the table, or of all columns where they do not fit.
+    pub w: f32 = 0.0f32
+    pub pad: f32 = 0.0f32
+    /// How far below the top of the table its body begins.
+    pub header_h: f32 = 0.0f32
+    /// In the order of the columns.
+    pub spans: Vec<TableSpan> = []
+}
+pub fn TableGrid.span(g: TableGrid, key: str) -> Option<TableSpan> {
+    if table_column_at(g, key) is .Some(i) { .Some(g.spans[i]) } else { .None }
+}
+/// The box of a row, for an `overlay`, a `pressable` or a `custom_button` with `table_cell`s in it. It has no padding, which would
+/// move the cells away from their headings.
+pub fn TableGrid.row_box(g: TableGrid, h: f32, style: Style = Style {}) -> Box {
+    Box { w: .Fixed(g.w), h: .Fixed(h), style: Style { pad: Insets.zero(), ..style } }
+}
+
+/// What a table remembers. The game keeps one for each, as a `ScrollState`. A column that is taken out forgets its width, and
+/// one that changes its place does not.
+@derive(Eq, std.Json, core.HotState)
+pub struct TableState {
+    pub grid: TableGrid = TableGrid {}
+    /// How far it went sideways, header and rows at once, where the columns do not fit.
+    pub across: ScrollState = ScrollState {}
+    /// The edge that the mouse drags, 0 for none, and how far from it the mouse took it.
+    priv held: u64 = 0u64
+    priv hold: f32 = 0.0f32
+}
+/// Every column is as wide as its `TableColumn` says again.
+pub fn TableState.reset_widths(mut s: TableState) { for i in 0..s.grid.spans.len() { s.grid.spans[i].dragged = .None } }
+
+// -------- widths --------
+
+priv fn column_limits(c: TableColumn) -> (f32, f32) {
+    let least = std.f32.min(px_or_0(c.min), COLUMN_MOST)
+    (least, if c.max >= least { std.f32.min(c.max, COLUMN_MOST) } else { least })
+}
+priv fn column_weight(c: TableColumn) -> f64 { match c.w { .Flex(k) => if px_or_0(k) > 0.0f32 { k.to_f64() } else { 1.0f64 }, .Fixed(_) => 0.0f64 } }
+/// What a column gets of `left` when all weights together are `weights`. In 64 bits, where no weights of 32 are too large.
+priv fn column_share(c: TableColumn, left: f32, weights: f64) -> f32 { (left.to_f64() * column_weight(c) / weights).to_f32() }
+
+priv fn table_column_at(g: TableGrid, key: str) -> Option<u64> {
+    let id = column_id(key)
+    for i in 0..g.spans.len() { if g.spans[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// A span for each column, in their order. Those that were there keep their widths.
+priv fn table_know(mut g: TableGrid, columns: [TableColumn]) {
+    let same = g.spans.len() == columns.len()
+    if same { for i in 0..columns.len() { if g.spans[i].id != column_id(columns[i].key) { same = false } } }
+    if !same {
+        let old = std.mem.take(mut g.spans)
+        for i in 0..columns.len() {
+            let span = TableSpan { id: column_id(columns[i].key) }
+            for s in old { if s.id == span.id { span = s } }
+            g.spans.push(span)
+        }
+    }
+    for i in 0..columns.len() { g.spans[i].align = columns[i].align }
+}
+
+/// Shares `room` out. Where a share is under a column's `min` or over its `max`, the column has that, and the others share what is
+/// left. Where even the least widths do not fit, the row is wider than `room`. A table whose edge is `held` does not get
+/// narrower meanwhile: it would slide away under the mouse.
+priv fn table_lay_out(mut g: TableGrid, columns: [TableColumn], room: f32, gap: f32, held: bool) {
+    let count = columns.len()
+    let gaps = if count > 1 { gap * (count - 1).to_f32() } else { 0.0f32 }
+    for i in 0..count {
+        let (least, most) = column_limits(columns[i])
+        let given: Option<f32> = if g.spans[i].dragged is .Some(w) { .Some(w) } else { match columns[i].w { .Fixed(w) => .Some(px_or_0(w)), .Flex(_) => .None } }
+        g.spans[i].settled = given is .Some(_)
+        g.spans[i].w = std.f32.clamp(given ?? least, least, most)
+    }
+    // Each round settles one column or more.
+    for _ in 0..count {
+        let (left, weights) = (room - gaps, 0.0f64)
+        for i in 0..count { if g.spans[i].settled { left -= g.spans[i].w } else { weights += column_weight(columns[i]) } }
+        if !(weights > 0.0f64) { break }
+        left = std.f32.max(left, 0.0f32)
+        let bent = 0.0f32
+        for i in 0..count {
+            if g.spans[i].settled { continue }
+            let (least, most) = column_limits(columns[i])
+            let share = column_share(columns[i], left, weights)
+            g.spans[i].w = std.f32.clamp(share, least, most)
+            bent += g.spans[i].w - share
+        }
+        for i in 0..count {
+            if g.spans[i].settled { continue }
+            let by = g.spans[i].w - column_share(columns[i], left, weights)
+            g.spans[i].settled = bent == 0.0f32 || bent > 0.0f32 && by > 0.0f32 || bent < 0.0f32 && by < 0.0f32
+        }
+    }
+    let x = 0.0f32
+    for i in 0..count {
+        g.spans[i].x = x
+        x += g.spans[i].w + gap
+    }
+    let all = if count > 0 { x - gap } else { 0.0f32 }
+    // Shares that add up to a hair more than there is are no reason to scroll.
+    let wide = if all > room + 0.01f32 { all } else { room }
+    g.w = if held { std.f32.max(wide, g.w) } else { wide }
+}
+
+/// Gives column `at` a width. The flexible ones before it keep what they have, so that its left edge stays where it is; those
+/// after it share the rest.
+priv fn table_resize(mut g: TableGrid, columns: [TableColumn], at: u64, to: f32) {
+    let (least, most) = column_limits(columns[at])
+    let w = std.f32.clamp(to, least, most)
+    // The mouse that only pressed, and did not move, changes nothing.
+    if std.f32.abs(w - g.spans[at].w) < 0.01f32 { return }
+    for i in 0..at { if columns[i].w is .Flex(_) && g.spans[i].dragged is .None { g.spans[i].dragged = .Some(g.spans[i].w) } }
+    g.spans[at].dragged = .Some(w)
+}
+
+priv fn check_table_columns<Msg: Copy>(mut v: View<Msg>, key: str, columns: [TableColumn]) {
+    for i in 0..columns.len() {
+        let c = columns[i]
+        let twice = c.key.is_empty()
+        for k in 0..i { if columns[k].key == c.key { twice = true } }
+        if twice {
+            tell(mut v.ctx, core.Diagnostic {
+                code: "ui.bad_column", path: "${key}.columns[${i}]", field: "key", message: "a column has no key of its own", expected: "a key that no other column has", actual: "\"${c.key}\"",
+                fix: "give it one; until then its cells go to the first column with this key",
+            })
+        }
+        if !(c.min >= 0.0f32 && c.min <= COLUMN_MOST && c.max >= c.min) {
+            tell(mut v.ctx, core.Diagnostic {
+                code: "ui.bad_column", path: "${key}.columns[${i}]", field: "min, max", message: "a column cannot keep to these widths", expected: "min from 0 to ${COLUMN_MOST}, and max not below it", actual: "${c.min} to ${c.max}",
+                fix: "make max the larger one; until then min counts",
+            })
+        }
+        let sound = match c.w { .Fixed(w) => std.f32.is_finite(w) && w >= 0.0f32, .Flex(k) => std.f32.is_finite(k) && k > 0.0f32 }
+        if !sound {
+            tell(mut v.ctx, core.Diagnostic {
+                code: "ui.bad_column", path: "${key}.columns[${i}]", field: "w", message: "a column cannot be this wide", expected: "Fixed with 0 or more, or Flex with a weight above 0", actual: match c.w { .Fixed(w) => "Fixed(${w})", .Flex(k) => "Flex(${k})" },
+                fix: "check what it is computed from; until then a fixed one has its min, and a flexible one the weight 1",
+            })
+        }
+    }
+}
+
+// -------- the mouse on the edges --------
+
+priv fn table_grip_id(table: u64, key: str) -> u64 { hash_key(hash_key(table, "grip"), key) }
+
+/// Where the place for the mouse begins: in the middle of the gap, and that of the last column still in the table.
+priv fn table_grip_x(g: TableGrid, at: u64, gap: f32) -> f32 {
+    let span = g.spans[at]
+    std.f32.max(std.f32.min(span.x + span.w + (gap - COLUMN_GRIP) * 0.5f32, g.w - COLUMN_GRIP), span.x)
+}
+
+/// What the mouse dragged in the frame before. A press that waited for the letters of that frame is taken up in this one, by when
+/// the mouse may be elsewhere: how far from the edge it was is known from the click, with the columns still as they were then.
+priv fn table_drag<Msg: Copy>(mut v: View<Msg>, table: u64, columns: [TableColumn], mut s: TableState, gap: f32) {
+    let held = 0u64
+    if v.ctx.dragged is .Some((id, t)) {
+        for i in 0..columns.len() {
+            let grip = table_grip_id(table, columns[i].key)
+            if !columns[i].resizable || grip != id { continue }
+            held = grip
+            // The track begins where the column does.
+            let at = t * COLUMN_MOST
+            if s.held == grip { table_resize(mut s.grid, columns, i, at - s.hold) } else { s.hold = at - s.grid.spans[i].w }
+            break
+        }
+        if held != 0u64 { v.ctx.dragged = .None }
+    }
+    if v.ctx.writing.click is .Some(c) {
+        for i in 0..columns.len() {
+            if !columns[i].resizable || table_grip_id(table, columns[i].key) != c.id { continue }
+            held = c.id
+            s.hold = table_grip_x(s.grid, i, gap) + c.u * COLUMN_GRIP - s.grid.spans[i].x - s.grid.spans[i].w
+            break
+        }
+    }
+    s.held = held
+}
+
+/// The line at the right edge of a column, and around it the place where the mouse takes it. Its node has no `focus_idx`, so it is
+/// there for the pointer alone. `track` is what the drag is measured along, and no part of what is hit.
+priv fn table_grip<Msg: Copy>(mut v: View<Msg>, table: u64, grid: TableGrid, at: u64, key: str, gap: f32) {
+    let (span, look, id) = (grid.spans[at], v.ctx.look, table_grip_id(table, key))
+    let hot = v.ctx.hovered == id || v.ctx.grabbed == id
+    let _ = open_node(mut v, Node { kind: .Overlay, id: hash_key(id, "from"), box_cfg: column_place(span.x) })
+    let track = push_node(mut v, Node { kind: .Rect, id: hash_key(id, "track"), box_cfg: Box { w: .Fixed(COLUMN_MOST), h: .Fill } })
+    shut(mut v)
+    let _ = open_node(mut v, Node { kind: .Overlay, id: hash_key(id, "at"), box_cfg: column_place(table_grip_x(grid, at, gap)) })
+    let outer = open_table_clip(mut v, "place", Box { w: .Fixed(COLUMN_GRIP), h: .Fill })
+    let node = open_node(mut v, Node { kind: .Overlay, id, box_cfg: Box { w: .Fill, h: .Fill, justify: .Center } })
+    v.ctx.focus_items.push(FocusEntry { seats: v.ctx.here.seats & seat_bit(0u32), track: track.to_u32(), ..focus_entry(v, id, node) })
+    v.rect("line", Box { w: .Fixed(2.0f32), h: .Fill, style: Style { bg: if hot { look.accent } else { look.faint.with_alpha(look.faint.a * 0.35f32) }, ..Style {} } })
+    shut(mut v)
+    shut_table_clip(mut v, outer)
+    shut(mut v)
+}
+
+// -------- drawing --------
+
+/// Fills the row, with what is in it beginning at `x`.
+priv fn column_place(x: f32) -> Box { Box { w: .Fill, h: .Fill, pad: Insets { left: x, ..Insets {} } } }
+
+/// The box of a heading's words and of a cell's content, which is why they stand in one line.
+priv fn column_box(g: TableGrid, at: u64) -> Box {
+    let span = g.spans[at]
+    let justify: Justify = match span.align { .Start => .Start, .Center => .Center, .End => .End }
+    Box { w: .Fixed(span.w), h: .Fill, align: .Center, justify, pad: Insets.xy(g.pad, 0.0f32) }
+}
+
+/// Headings above whatever `body` declares, which gets the rest of the height and `grid` for its rows. Declare a `scroll` in it
+/// for rows that scroll under the header.
+///
+/// Give it a size or `.Fill`; one that hugs has its flexible columns at their `min`. Where the columns do not fit, header and
+/// body scroll sideways together, by `state.across`. One that fills knows its size from the frame before, and at first takes
+/// that of its pane.
+///
+/// Left and right go from one sortable heading to the next, and confirm or a click sends `on_sort`. The mouse drags the right
+/// edge of a `resizable` column between its `min` and `max`, also when it comes there and presses in one frame; the new width
+/// shows in the next. No direction leads to an edge. With a `header_h` of 0 there are no headings and no edges, and a column
+/// without a width has a heading that nobody can focus.
+///
+/// `Msg` owns what is in it, as the message of any game does.
+pub fn View.table<Msg: Copy + std.Storable>(
+    mut v: View<Msg>,
+    key: str,
+    cfg: Box,
+    columns: [TableColumn],
+    mut state: TableState,
+    spec: TableSpec,
+    on_sort: TableSort -> Msg,
+    body: (mut View<Msg>, TableGrid) -> (),
+) {
+    check_table_columns(mut v, key, columns)
+    let sound = TableSpec { header_h: px_or_0(spec.header_h), gap: px_or_0(spec.gap), pad: px_or_0(spec.pad), sort: spec.sort }
+    if sound != spec {
+        tell(mut v.ctx, core.Diagnostic {
+            code: "ui.bad_table", path: key.clone(), field: "header_h, gap, pad", message: "a table cannot have these sizes", expected: "finite numbers of 0 or more", actual: "${spec.header_h}, ${spec.gap}, ${spec.pad}", fix: "check what they are computed from; what is wrong counts as 0 until then",
+        })
+    }
+    let table = v.id(key)
+    table_know(mut state.grid, columns)
+    table_drag(mut v, table, columns, mut state, sound.gap)
+
+    let _ = open_node(mut v, Node { kind: .Overlay, id: table, box_cfg: Box { align: .Start, justify: .Start, ..cfg } })
+    // An empty canvas knows how large the table was.
+    v.canvas("room", Box { w: .Fill, h: .Fill }) { mut _c => }
+    let drawn = v.ctx.pen.done.len() - 1
+    let (seen_w, seen_h) = (v.ctx.pen.done[drawn].w, v.ctx.pen.done[drawn].h)
+    let room = match cfg.w { .Fixed(w) => w - cfg.pad.horiz(), .Fill => seen_w, .Hug => 0.0f32 }
+    // Not `.Fill`: in the scroll around it, that would be as high as all rows.
+    let tall: Size = match cfg.h { .Fixed(h) => .Fixed(px_or_0(h - cfg.pad.vert())), .Fill => .Fixed(seen_h), .Hug => .Hug }
+    table_lay_out(mut state.grid, columns, px_or_0(room), sound.gap, state.held != 0u64)
+    state.grid.pad = sound.pad
+    state.grid.header_h = sound.header_h
+    // Out of the state meanwhile, as `body` gets it beside the view. It keeps its room.
+    let grid = std.mem.take(mut state.grid)
+    table_inside(mut v, table, mut state.across, grid, columns, spec, tall, on_sort, body)
+    state.grid = grid
+    shut(mut v)
+}
+
+priv fn table_inside<Msg: Copy + std.Storable>(
+    mut v: View<Msg>,
+    table: u64,
+    mut across: ScrollState,
+    grid: TableGrid,
+    columns: [TableColumn],
+    spec: TableSpec,
+    tall: Size,
+    on_sort: TableSort -> Msg,
+    body: (mut View<Msg>, TableGrid) -> (),
+) {
+    // Around both, so that they go sideways as one, in the very frame of the wheel.
+    let (outer, node) = (v.ctx.here, v.ctx.nodes.len())
+    v.scroll("across", Box { w: .Fill, h: .Fill }, mut across) { mut _v => }
+    // Its content is declared here and not in a closure, which could not keep the messages that `on_sort` makes.
+    v.ctx.stack.push(node)
+    v.ctx.here = Here { clip: (v.ctx.clips.len() - 1).to_u32(), ..outer }
+    let all = v.id("all")
+    let _ = open_node(mut v, Node { kind: .Col, id: all, box_cfg: Box { w: .Fixed(grid.w), h: tall } })
+
+    let bar = Style { bg: v.ctx.look.field, ..Style {} }
+    let around = open_table_clip(mut v, "header", Box { w: .Fixed(grid.w), h: .Fixed(grid.header_h), style: bar })
+    // Of a header without a height nothing shows, and what does not show is not there to focus.
+    let (count, before) = (if grid.header_h > 0.0f32 { columns.len() } else { 0 }, 0u64)
+    for i in 0..count {
+        if !columns[i].sortable || !(grid.spans[i].w > 0.0f32) { table_heading(mut v, grid, columns[i], i, spec.sort, .None); continue }
+        let msg = on_sort(columns[i].next_sort(spec.sort))
+        table_heading(mut v, grid, columns[i], i, spec.sort, .Some(msg))
+        // By places a wide row below would be nearer than the next heading.
+        let id = hash_key(v.id(columns[i].key), "sort")
+        if before != 0u64 {
+            v.focus_override(before, .Right, id)
+            v.focus_override(id, .Left, before)
+        }
+        before = id
+    }
+    shut_table_clip(mut v, around)
+
+    let under = open_table_clip(mut v, "body", Box { w: .Fixed(grid.w), h: if tall is .Hug { .Hug } else { .Fill } })
+    body(mut v, grid)
+    shut_table_clip(mut v, under)
+    shut(mut v)
+    if count > 0 {
+        // Over the header, and no higher than the table, which it would scroll down otherwise.
+        let high = match tall { .Fixed(h) => std.f32.min(grid.header_h, h), .Hug | .Fill => grid.header_h }
+        let over = open_table_clip(mut v, "grips", Box { w: .Fixed(grid.w), h: .Fixed(high) })
+        for i in 0..count { if columns[i].resizable { table_grip(mut v, table, grid, i, columns[i].key, px_or_0(spec.gap)) } }
+        shut_table_clip(mut v, over)
+    }
+    shut(mut v)
+    v.ctx.here = outer
+}
+
+/// A `clip_rect` whose content is declared right here, until `shut_table_clip` with what this returns.
+priv fn open_table_clip<Msg: Copy>(mut v: View<Msg>, key: str, cfg: Box) -> Here {
+    let (outer, id) = (v.ctx.here, v.id(key))
+    let node = open_node(mut v, Node { kind: .Clip, id, box_cfg: cfg })
+    let clip = push_clip(mut v, node, 0u32)
+    v.ctx.here = Here { clip, ..outer }
+    outer
+}
+priv fn shut_table_clip<Msg: Copy>(mut v: View<Msg>, outer: Here) {
+    shut(mut v)
+    v.ctx.here = outer
+}
+
+priv fn table_heading<Msg: Copy + std.Storable>(mut v: View<Msg>, grid: TableGrid, c: TableColumn, at: u64, sort: Option<TableSort>, msg: Option<Msg>) {
+    let id = v.id(c.key)
+    let _ = open_node(mut v, Node { kind: .Overlay, id, box_cfg: column_place(grid.spans[at].x) })
+    if msg is .Some(m) {
+        let style = Style { bg: Color.transparent(), pad: Insets.zero(), radius: 0.0f32, ..v.ctx.look.row.style }
+        let press = v.id("sort")
+        let node = open_node(mut v, Node { kind: .Overlay, id: press, box_cfg: Box { w: .Fixed(grid.spans[at].w), h: .Fill, style }, focus_idx: v.ctx.focus_items.len().to_i32() })
+        v.ctx.focus_items.push(FocusEntry { press: .Some(m.clone()), ..focus_entry(v, press, node) })
+        table_title(mut v, grid, c, at, sort)
+        shut(mut v)
+    } else { table_title(mut v, grid, c, at, sort) }
+    shut(mut v)
+}
+
+/// The words of a heading, and the sign of the sort on the side where it does not move them off the edge they share with the
+/// cells.
+priv fn table_title<Msg: Copy + std.Storable>(mut v: View<Msg>, grid: TableGrid, c: TableColumn, at: u64, sort: Option<TableSort>) {
+    v.clip_rect("in", column_box(grid, at)) { mut v =>
+        v.row("line", Box { gap: 6.0f32, align: .Center }) { mut v =>
+            if c.align == .End { table_sort_sign(mut v, c, sort) }
+            v.text("title", c.title, words_of(v.ctx.look))
+            if c.align != .End { table_sort_sign(mut v, c, sort) }
+        }
+    }
+}
+
+/// Where the rows are sorted by this column, a triangle that points up for `Ascending`. Its key is the direction, so that
+/// `dump_tree` tells it.
+priv fn table_sort_sign<Msg: Copy + std.Storable>(mut v: View<Msg>, c: TableColumn, sort: Option<TableSort>) {
+    let .Some(by) = sort else { return }
+    if !by.is_by(c.key) { return }
+    let (em, color) = (em_of(words_of(v.ctx.look)), v.ctx.look.accent)
+    let place = Box { w: .Fixed(em * 0.5f32), h: .Fixed(em * 0.3f32) }
+    match by.dir {
+        .Ascending => v.canvas("ascending", place) { mut c => c.polygon([core.V2.new(c.w * 0.5f32, 0.0f32), core.V2.new(c.w, c.h), core.V2.new(0.0f32, c.h)], .Flat(color)) },
+        .Descending => v.canvas("descending", place) { mut c => c.polygon([core.V2 {}, core.V2.new(c.w, 0.0f32), core.V2.new(c.w * 0.5f32, c.h)], .Flat(color)) },
+    }
+}
+
+/// The rect of a table's body for a `pane` in it, whose place is absolute and does not go sideways with the header by itself: under
+/// the header, as wide as a row, and as far to the left as the header is in this frame. That is no further than the columns
+/// reach, also in the frame in which the table got wider. Rows in the pane begin at its `x`.
+///
+/// `area` is where the table is, in the units of the pane or stage around it and without its padding. Ask right in the body and
+/// each frame, not in a `scroll` of the body's own.
+pub fn View.table_body<Msg: Copy>(v: View<Msg>, grid: TableGrid, area: core.Rect) -> core.Rect {
+    let across = std.f32.clamp(v.scrolled().x, 0.0f32, std.f32.max(grid.w - area.w, 0.0f32))
+    core.Rect.new(area.x - across, area.y + grid.header_h, grid.w, std.f32.max(area.h - grid.header_h, 0.0f32))
+}
+
+/// What a row has in a column: anything, placed as the column's `align` says and cut off at its edges. Declare it in a row with
+/// `grid.row_box`, in any order. For a key that no column has it is told, and left out. In a column without a width nothing shows,
+/// so `body` does not run there and nothing in it can be focused; a focus that was in it goes on as from anything that is gone.
+/// Where a column has room for its padding alone, what is `.Fill` across has no width, and nobody can focus or press it. What has
+/// a width of its own may still show in the padding, and works.
+pub fn View.table_cell<Msg: Copy>(mut v: View<Msg>, grid: TableGrid, column: str, body: (mut View<Msg>) -> ()) {
+    let .Some(at) = table_column_at(grid, column) else {
+        tell(mut v.ctx, core.Diagnostic {
+            code: "ui.no_column", path: column.clone(), field: "column", message: "a cell is for a column that the table has not", expected: "the key of one of its ${grid.spans.len()} columns", actual: "\"${column}\"",
+            fix: "write the key as in its TableColumn, or leave the cell out with the column; it does not show until then",
+        })
+        return
+    }
+    if !(grid.spans[at].w > 0.0f32) { return }
+    let id = v.id(column)
+    let _ = open_node(mut v, Node { kind: .Overlay, id, box_cfg: column_place(grid.spans[at].x) })
+    let (cell, first) = (v.ctx.nodes.len(), v.ctx.focus_items.len())
+    v.clip_rect("in", column_box(grid, at), body)
+    shut(mut v)
+    if grid.spans[at].w > grid.pad * 2.0f32 { return }
+    for i in first..v.ctx.focus_items.len() { if fills_up_to(v.ctx.nodes, v.ctx.focus_items[i].node_idx, cell) { v.ctx.focus_items[i].seats = 0u32 } }
+}
+
+/// Whether a node and all around it, up to `top`, take the width that `top` has left.
+priv fn fills_up_to(nodes: [Node], idx: u64, top: u64) -> bool {
+    let at = idx
+    while at != top {
+        if !(nodes[at].box_cfg.w is .Fill) { return false }
+        at = nodes[at].parent.to_u64()
+    }
+    true
+}
