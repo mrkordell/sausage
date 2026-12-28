@@ -1,0 +1,439 @@
+/// Text to read, larger than its window: what `text.Kit` laid out, with a scroll, a selection and links. The game keeps the layout,
+/// the links and a `ProseState`, and hears which link was used. Nothing here opens or copies anything by itself.
+///
+///     let links = [ui.ProseLink.find(layout, 7, "the rules") ?? ui.ProseLink {}]                 // when the layout is made
+///
+///     v.prose("help", layout, kit.effects, typed, links, mut s.help, ui.Box { w: .Fill, h: .Fixed(400.0) })
+///     v.finish_draws(seats, mut msgs)
+///     v.read_prose(seats, layout, links, mut s.help, mut events)                                 // after it, with the same seats
+///     for e in events { if e is .Activated { link, .. } { ... } }
+///     if copy { let _ = platform.Window.set_clipboard(std.bytes.of_str(s.help.selected_text(layout))) }
+///
+/// The mouse selects by dragging, and uses a link where it goes down and up on it without a drag. With a pad, left and right go
+/// from link to link, confirm uses the one that is chosen, and up and down scroll, until there is no more that way. A link that a
+/// typewriter has not shown to its end is none yet. All places are glyphs of the layout, which stay the same at any width. It
+/// needs `finish_draws`, as every scroll does.
+namespace ui
+
+/// Pixels of the screen that the pointer may move, or the text under it, before a press is a drag.
+priv const PROSE_SLOP: f32 = 4.0f32
+priv const PROSE_NEWLINE: u32 = 10u32
+
+/// Glyphs `from .. to` of a layout are a link. `id` is the game's own. Links with one id are one link in several parts, and of two
+/// that lie on each other the later one counts. The markup of the text gives a link its color.
+@derive(Copy, Eq, std.Json, std.Default, core.HotState)
+pub struct ProseLink {
+    pub id: u64 = 0u64
+    pub from: u32 = 0u32
+    pub to: u32 = 0u32
+}
+
+/// A link on the first `words` at or after glyph `from`, or none when they are not there.
+pub fn ProseLink.find(layout: text.TextLayout, id: u64, words: str, from: u32 = 0u32) -> Option<ProseLink> {
+    if words.is_empty() { return .None }
+    for at in from.to_u64()..layout.glyphs.len() {
+        let (k, same) = (at, true)
+        for c in words.chars() {
+            if k >= layout.glyphs.len() || layout.glyphs[k].ch != c { same = false; break }
+            k += 1
+        }
+        if same { return .Some(ProseLink { id, from: at.to_u32(), to: k.to_u32() }) }
+    }
+    .None
+}
+
+/// How the marks around the letters look.
+@derive(Copy, Eq)
+pub struct ProseStyle {
+    pub selection: Color = Color { r: 0.11f32, g: 0.42f32, b: 0.94f32, a: 0.5f32 }
+    /// The line under a link. 0 px is none.
+    pub underline: Color = Color { r: 0.62f32, g: 0.68f32, b: 0.78f32, a: 1.0f32 }
+    pub underline_px: f32 = 1.0f32
+    /// Behind the link that a pad chose, while a seat is on the text.
+    pub chosen: Color = Color { r: 0.98f32, g: 0.84f32, b: 0.20f32, a: 0.3f32 }
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum ProseEvent {
+    /// A seat used the link with this id.
+    Activated { link: u64, seat: u32 }
+    /// The mouse let go of a new selection.
+    Selected
+}
+
+/// What is at a place of the screen: the nearest gap between two characters, as the number of glyphs before it, and the link there.
+@derive(Copy, Eq, std.Json)
+pub struct ProseHit {
+    pub caret: u32 = 0u32
+    pub link: Option<u64> = .None
+}
+
+/// How far a text went, what is selected in it, and what the mouse is doing. The game keeps one for each. All seats share it.
+@derive(Eq, std.Json, std.Default, core.HotState)
+pub struct ProseState {
+    pub scroll: ScrollState = ScrollState {}
+    /// Where the selection began, and where it was drawn to.
+    priv anchor: u32 = 0u32
+    priv head: u32 = 0u32
+    /// The link that a pad chose, and the one under the mouse.
+    priv chosen: Option<u64> = .None
+    priv over: Option<u64> = .None
+    /// The scroll's id, how many glyphs show, and the seats that were on it when it was declared, a bit each.
+    priv id: u64 = 0u64
+    priv shown: u32 = 0u32
+    priv seats: u32 = 0u32
+    /// The mouse went down on it, there in the text, and on this link. A drag stays one until it lets go.
+    priv held: bool = false
+    priv dragged: bool = false
+    priv pressed: Option<u64> = .None
+    priv from_x: f32 = 0.0f32
+    priv from_y: f32 = 0.0f32
+    /// The frame of the view that was read last.
+    priv frame: u64 = 0u64
+}
+
+/// The selected glyphs, the first and the one after the last.
+pub fn ProseState.selection(s: ProseState) -> (u32, u32) { (std.num.min(s.anchor, s.head), std.num.max(s.anchor, s.head)) }
+pub fn ProseState.has_selection(s: ProseState) -> bool { s.anchor != s.head }
+pub fn ProseState.clear_selection(mut s: ProseState) { s.anchor = 0u32; s.head = 0u32 }
+/// Selects glyphs `from .. to`, and more where that would cut a letter from its accent.
+pub fn ProseState.select_range(mut s: ProseState, layout: text.TextLayout, from: u32, to: u32) {
+    if from >= to { s.clear_selection(); return }
+    s.anchor = prose_snap(layout, from.to_u64(), false).to_u32()
+    s.head = prose_snap(layout, to.to_u64(), true).to_u32()
+}
+pub fn ProseState.select_all(mut s: ProseState, layout: text.TextLayout) { s.select_range(layout, 0u32, layout.glyphs.len().to_u32()) }
+/// The link under the mouse in the last frame, as for a hint.
+pub fn ProseState.hovered_link(s: ProseState) -> Option<u64> { s.over }
+/// The link that left and right chose.
+pub fn ProseState.chosen_link(s: ProseState) -> Option<u64> { s.chosen }
+
+/// What is selected, to be copied: a line that only the width broke goes on, a line break of the text stays, and an icon is its
+/// name in brackets, as in `TextLayout.plain_text`.
+pub fn ProseState.selected_text(s: ProseState, layout: text.TextLayout) -> str {
+    let (from, to) = s.selection()
+    let out = ""
+    if from == to { return out }
+    for k in prose_snap(layout, from.to_u64(), false)..prose_snap(layout, to.to_u64(), true) {
+        let g = layout.glyphs[k]
+        if g.icon > 0u32 { out.push("[${layout.prompts[g.icon.to_u64() - 1].shown}]") } else { std.text.push_scalar(mut out, g.ch) }
+    }
+    out
+}
+
+/// Forgets the press, so that nothing comes of it later.
+priv fn ProseState.let_go(mut s: ProseState) {
+    s.held = false
+    s.dragged = false
+    s.pressed = .None
+}
+
+// -------- places in the text --------
+
+/// Whether glyph `k` belongs to the one before it, as an accent or a part of a joined picture sign: what the layout keeps on one
+/// line, and what a text box takes as one. Nothing belongs to a line break.
+priv fn prose_joined(l: text.TextLayout, k: u64) -> bool {
+    if k == 0 || k >= l.glyphs.len() { return false }
+    let (before, ch) = (l.glyphs[k - 1].ch, l.glyphs[k].ch)
+    before != PROSE_NEWLINE && (text.is_mark(ch) || joins(ch) || before == 0x200Du32)
+}
+/// The nearest gap between whole characters, before `at` or after it.
+priv fn prose_snap(l: text.TextLayout, at: u64, on: bool) -> u64 {
+    let k = std.num.min(at, l.glyphs.len())
+    while prose_joined(l, k) { if on { k += 1 } else { k -= 1 } }
+    k
+}
+
+/// The room of all lines where the layout's alignment put them, and of its corner (0, 0). It begins above or to the left of the
+/// corner where a line does.
+priv fn prose_extent(l: text.TextLayout) -> core.Rect {
+    let (lo, hi) = (core.V2 {}, core.V2 {})
+    for i in 0..l.lines.len() {
+        let r = l.line_box(i)
+        lo = lo.min(core.V2.new(r.x, r.y))
+        hi = hi.max(core.V2.new(r.x + r.w, r.y + r.h))
+    }
+    core.Rect.new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+}
+
+/// The line at a height, or the last one. There has to be one.
+priv fn prose_line_at(l: text.TextLayout, y: f32) -> u64 {
+    let (lo, hi) = (0u64, l.lines.len() - 1)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let r = l.line_box(mid)
+        if y < r.y + r.h { hi = mid } else { lo = mid + 1 }
+    }
+    lo
+}
+
+/// The gap between characters nearest to `q`. Above the text it is the beginning, and below it the end.
+priv fn prose_caret_at(l: text.TextLayout, shown: u32, q: core.V2) -> u32 {
+    let n = std.num.min(shown.to_u64(), l.glyphs.len())
+    if n == 0 || l.lines.is_empty() || q.y < l.line_box(0).y { return 0u32 }
+    let i = prose_line_at(l, q.y)
+    let r = l.line_box(i)
+    if i + 1 == l.lines.len() && q.y >= r.y + r.h { return n.to_u32() }
+    let line = l.lines[i]
+    let (k, end) = (line.first.to_u64(), std.num.min(n, (line.first + line.count).to_u64()))
+    while k < end && l.glyphs[k].ch != PROSE_NEWLINE {
+        let next = std.num.min(prose_snap(l, k + 1, true), end)
+        let last = l.glyphs[next - 1]
+        if q.x < (l.glyphs[k].x + last.x + last.advance) * 0.5f32 { break }
+        k = next
+    }
+    prose_snap(l, std.num.min(k, n), false).to_u32()
+}
+
+/// Whether a link is on glyphs, all of them among the first `count`. With the glyphs that show, whether it can be used.
+priv fn prose_is_link(link: ProseLink, count: u64) -> bool { link.from < link.to && link.to.to_u64() <= count }
+
+/// The link right at `q`, none beside the letters.
+priv fn prose_link_at(l: text.TextLayout, links: [ProseLink], shown: u32, q: core.V2) -> Option<u64> {
+    if l.lines.is_empty() || links.is_empty() { return .None }
+    let i = prose_line_at(l, q.y)
+    let r = l.line_box(i)
+    if !(q.x >= r.x && q.x < r.x + r.w && q.y >= r.y && q.y < r.y + r.h) { return .None }
+    let line = l.lines[i]
+    for k in line.first..std.num.min(shown, line.first + line.count) {
+        let g = l.glyphs[k.to_u64()]
+        if q.x < g.x || q.x >= g.x + g.advance { continue }
+        let j = links.len()
+        while j > 0 {
+            j -= 1
+            if prose_is_link(links[j], shown.to_u64()) && k >= links[j].from && k < links[j].to { return .Some(links[j].id) }
+        }
+        return .None
+    }
+    .None
+}
+
+/// The first part of link `id` that can be used, a place in `links`.
+priv fn prose_first_part(links: [ProseLink], shown: u64, id: u64) -> Option<u64> {
+    for i in 0..links.len() { if links[i].id == id && prose_is_link(links[i], shown) { return .Some(i) } }
+    .None
+}
+
+/// Where left or right goes from the chosen link: the first part of another one. All parts of a link are one stop, where its first
+/// part is.
+priv fn prose_next_link(links: [ProseLink], shown: u64, chosen: Option<u64>, on: bool) -> Option<u64> {
+    let at: Option<u64> = .None
+    if chosen is .Some(id) { at = prose_first_part(links, shown, id) }
+    if on {
+        let from = if at is .Some(cur) { cur + 1 } else { 0u64 }
+        for i in from..links.len() { if prose_first_part(links, shown, links[i].id) == .Some(i) { return .Some(i) } }
+        return .None
+    }
+    let k = at ?? 0u64
+    while k > 0 {
+        k -= 1
+        if prose_first_part(links, shown, links[k].id) == .Some(k) { return .Some(k) }
+    }
+    .None
+}
+
+/// The box around glyphs `from .. to` in one line. With `breaks`, a line break among them shows as a little room.
+priv fn prose_span(l: text.TextLayout, i: u64, from: u32, to: u32, breaks: bool) -> Option<core.Rect> {
+    let line = l.lines[i]
+    let (a, b) = (std.num.max(from, line.first).to_u64(), std.num.min(to, line.first + line.count).to_u64())
+    if a >= b { return .None }
+    let (r, last) = (l.line_box(i), l.glyphs[b - 1])
+    let left = std.f32.min(l.glyphs[a].x, r.x + r.w)
+    let right = std.f32.min(last.x + last.advance, r.x + r.w) + if breaks && last.ch == PROSE_NEWLINE { last.size * 0.25f32 } else { 0.0f32 }
+    if right > left { .Some(core.Rect.new(left, r.y, right - left, r.h)) } else { .None }
+}
+
+// -------- drawing --------
+
+priv fn prose_box(mut c: Canvas, r: core.Rect, color: Color) {
+    c.polygon([core.V2.new(r.x, r.y), core.V2.new(r.x + r.w, r.y), core.V2.new(r.x + r.w, r.y + r.h), core.V2.new(r.x, r.y + r.h)], .Flat(color))
+}
+
+/// What lies under the letters. The layout's corner is at (x, y) of the canvas.
+priv fn prose_marks(mut c: Canvas, l: text.TextLayout, links: [ProseLink], s: ProseState, look: ProseStyle, x: f32, y: f32) {
+    for link in links {
+        if !prose_is_link(link, s.shown.to_u64()) { continue }
+        let on = s.seats != 0u32 && s.chosen == .Some(link.id)
+        for i in l.glyphs[link.from.to_u64()].line.to_u64()..=l.glyphs[link.to.to_u64() - 1].line.to_u64() {
+            let .Some(r) = prose_span(l, i, link.from, link.to, false) else { continue }
+            if on { prose_box(mut c, core.Rect.new(x + r.x, y + r.y, r.w, r.h), look.chosen) }
+            let px = px_or_0(look.underline_px)
+            if px > 0.0f32 { prose_box(mut c, core.Rect.new(x + r.x, y + l.lines[i].baseline + px, r.w, px), look.underline) }
+        }
+    }
+    let (from, to) = s.selection()
+    to = std.num.min(to, l.glyphs.len().to_u32())
+    if from >= to { return }
+    for i in l.glyphs[from.to_u64()].line.to_u64()..=l.glyphs[to.to_u64() - 1].line.to_u64() {
+        if prose_span(l, i, from, to, true) is .Some(r) { prose_box(mut c, core.Rect.new(x + r.x, y + r.y, r.w, r.h), look.selection) }
+    }
+}
+
+/// A window on a text that is laid out, as `View.rich` has it: for one that is there at once, `typed` is
+/// `text.Typewriter.done(layout)`, kept with the layout. Give `cfg` a size or `.Fill`. It is one thing to focus. Call `read_prose` after
+/// `finish_draws`, or it only shows and turns with the wheel. Every glyph of the layout is made each frame, so cut a book into chapters.
+pub fn View.prose<Msg: Copy>(
+    mut v: View<Msg>,
+    key: str,
+    layout: text.TextLayout,
+    effects: text.Effects,
+    typed: text.Typewriter,
+    links: [ProseLink],
+    mut state: ProseState,
+    cfg: Box = Box { w: .Fill, h: .Fill },
+    look: ProseStyle = ProseStyle {},
+) {
+    let (id, count) = (v.id(key), layout.glyphs.len())
+    for i in 0..links.len() {
+        if prose_is_link(links[i], count) { continue }
+        tell(mut v.ctx, core.Diagnostic {
+            code: "ui.bad_prose_link", path: key.clone(), field: "links[${i}]", message: "link ${links[i].id} is on no glyphs of this text", expected: "from below to, and to at most ${count}", actual: "${links[i].from} to ${links[i].to}",
+            fix: "find its words again with ProseLink.find when the text changes; it is left out until then",
+        })
+    }
+    if state.id != id { state.let_go(); state.over = .None }
+    state.id = id
+    state.shown = std.num.min(typed.shown, count.to_u32())
+    state.seats = 0u32
+    for s in 0..4 { if v.ctx.focus[s] == id { state.seats |= seat_bit(s.to_u32()) } }
+
+    // A text that nobody gave a look stays as it is when a seat comes to it, but for the border.
+    let style = if cfg.style == Style.plain() { cfg.style.with_focus_bg(Color.transparent()) } else { cfg.style }
+    // The page is as large as where the lines are, and so are both things on it: one that is smaller than its text is not drawn
+    // while its own box is out of sight.
+    let room = prose_extent(layout)
+    let (left, above, wide, tall) = (0.0f32 - room.x, 0.0f32 - room.y, std.f32.max(room.w, 1.0f32), std.f32.max(room.h, 1.0f32))
+    let (at, outer) = (v.ctx.nodes.len(), v.ctx.here)
+    v.scroll(key, Box { pad: own_pad(cfg), style, ..cfg }, mut state.scroll) { mut _v => () }
+    // What is in the scroll is declared right here, as the parts of a control are, and cut off by its clip, which is the newest.
+    v.ctx.here = Here { clip: v.ctx.clips.len().to_u32() - 1u32, ..outer }
+    v.ctx.stack.push(at)
+    let page = v.id("page")
+    let _ = open_node(mut v, Node { kind: .Overlay, id: page })
+    if !layout.lines.is_empty() {
+        v.canvas("marks", Box { w: .Fixed(wide), h: .Fixed(tall) }) { mut c => prose_marks(mut c, layout, links, state, look, left, above) }
+    }
+    v.rich("text", layout, effects, typed, Box { w: .Fixed(wide), h: .Fixed(tall), pad: Insets { left, top: above } })
+    shut(mut v)
+    shut(mut v)
+    v.ctx.here = outer
+    v.ctx.nodes[at].focus_idx = v.ctx.focus_items.len().to_i32()
+    let e = focus_entry(v, id, at)
+    v.ctx.focus_items.push(e)
+
+    // Where there is more of it that way, a direction does not leave it. Less than half a pixel is no more.
+    if state.scroll.y > 0.5f32 { v.focus_override(id, .Up, id) }
+    if state.scroll.y + 0.5f32 < state.scroll.max_y { v.focus_override(id, .Down, id) }
+    let shown = state.shown.to_u64()
+    if prose_next_link(links, shown, state.chosen, false) is .Some(_) { v.focus_override(id, .Left, id) }
+    if prose_next_link(links, shown, state.chosen, true) is .Some(_) { v.focus_override(id, .Right, id) }
+}
+
+// -------- what was done with it --------
+
+priv fn prose_node<Msg: Copy>(v: View<Msg>, id: u64) -> Option<u64> {
+    if id == 0u64 { return .None }
+    for i in 0..v.ctx.nodes.len() { if v.ctx.nodes[i].id == id && v.ctx.nodes[i].kind == .Scroll && v.ctx.nodes[i].first_child >= 0i32 { return .Some(i) } }
+    .None
+}
+/// The layout's corner, where the scroll has it now, in the units of its stage: that of the letters, which are the last on the page.
+priv fn prose_corner<Msg: Copy>(v: View<Msg>, idx: u64) -> core.V2 {
+    let page = v.ctx.nodes[v.ctx.nodes[idx].first_child.to_u64()]
+    let letters = v.ctx.nodes[page.last_child.to_u64()]
+    core.V2.new(letters.x + letters.box_cfg.pad.left, letters.y + letters.box_cfg.pad.top)
+}
+/// A place on the target, in the units of the layout.
+priv fn prose_into<Msg: Copy>(v: View<Msg>, idx: u64, p: core.V2) -> Option<core.V2> {
+    let q = into_space(v.ctx.spaces, v.ctx.nodes[idx].space, p)?
+    .Some(q.sub(prose_corner(v, idx)))
+}
+
+/// Asks the scroll to go on by so much, as far as there is more. It shows in the next frame.
+priv fn prose_scroll_by<Msg: Copy>(v: View<Msg>, idx: u64, mut state: ProseState, dx: f32, dy: f32) {
+    let (room_x, room_y) = scroll_reach(v.ctx.nodes, v.ctx.spaces, idx)
+    let n = v.ctx.nodes[idx]
+    state.scroll.x += std.f32.clamp(n.pin_x + dx, 0.0f32, room_x) - n.pin_x
+    state.scroll.y += std.f32.clamp(n.pin_y + dy, 0.0f32, room_y) - n.pin_y
+}
+
+/// What is at a place of the target after `finish_draws` or `finish`, through stages, transforms, clips, masks and the scroll. None
+/// outside of what shows of the text's window. Another widget that lies on it does not count; for the mouse `read_prose` minds that.
+/// It is about the frame that ended last, with the layout and links of that frame: from `begin` to the end of the next one it is
+/// None, and in a mask also once `ctx.draws` was cleared.
+pub fn View.prose_hit<Msg: Copy>(v: View<Msg>, state: ProseState, layout: text.TextLayout, links: [ProseLink], x: f32, y: f32) -> Option<ProseHit> {
+    let idx = prose_node(v, state.id)?
+    let p = core.V2.new(x, y)
+    if !is_under(v.ctx, idx, p) { return .None }
+    let q = prose_into(v, idx, p)?
+    .Some(ProseHit { caret: prose_caret_at(layout, state.shown, q), link: prose_link_at(layout, links, state.shown, q) })
+}
+
+/// What the seats did with the text in the frame that `finish_draws` just ended: moves the selection and the scroll in `state`, and
+/// adds what happened to `events`. Give it the seats of `finish_draws`, and the layout and links of `prose`. Once for each frame: a
+/// second call does nothing, and a press does not outlive a frame without one.
+pub fn View.read_prose<Msg: Copy>(v: View<Msg>, seats: [SeatNav], layout: text.TextLayout, links: [ProseLink], mut state: ProseState, mut events: Vec<ProseEvent>) {
+    let frame = v.ctx.frames
+    if frame == state.frame { return }
+    if frame != state.frame + 1u64 { state.let_go() }
+    state.frame = frame
+    state.over = .None
+    let .Some(idx) = prose_node(v, state.id) else { state.let_go(); return }
+    if !seats.is_empty() && seats[0].active { prose_mouse(v, idx, seats[0], layout, links, mut state, mut events) } else { state.let_go() }
+
+    let shown = std.num.min(state.shown.to_u64(), layout.glyphs.len())
+    for s in 0..std.num.min(seats.len(), 4) {
+        let nav = seats[s]
+        // One that came to it in this very frame pressed something else.
+        if !nav.active || v.ctx.focus[s] != state.id || state.seats & seat_bit(s.to_u32()) == 0u32 { continue }
+        if nav.left || nav.right {
+            if prose_next_link(links, shown, state.chosen, nav.right) is .Some(i) {
+                state.chosen = .Some(links[i].id)
+                let (n, corner, line) = (v.ctx.nodes[idx], prose_corner(v, idx), layout.glyphs[links[i].from.to_u64()].line.to_u64())
+                let (r, pad) = (prose_span(layout, line, links[i].from, links[i].to, false) ?? layout.line_box(line), n.box_cfg.pad)
+                prose_scroll_by(v, idx, mut state, needed(corner.x + r.x, r.w, n.x + pad.left, n.w - pad.horiz()), needed(corner.y + r.y, r.h, n.y + pad.top, n.h - pad.vert()))
+            }
+        } else if nav.up || nav.down { prose_scroll_by(v, idx, mut state, 0.0f32, if nav.down { WHEEL_STEP } else { 0.0f32 - WHEEL_STEP }) }
+        // The chosen link may have gone since, or be typed anew.
+        if nav.confirm && state.chosen is .Some(id) && prose_first_part(links, shown, id) is .Some(_) { events.push(.Activated { link: id, seat: s.to_u32() }) }
+    }
+}
+
+priv fn prose_mouse<Msg: Copy>(v: View<Msg>, idx: u64, nav: SeatNav, layout: text.TextLayout, links: [ProseLink], mut state: ProseState, mut events: Vec<ProseEvent>) {
+    // Under a dialog, or where another seat has it, a press ends for good, also when the text comes back with the button still down.
+    if find_open(v.ctx, state.id, 0) is .None { state.let_go(); return }
+    let .Some(q) = prose_into(v, idx, core.V2.new(nav.mouse_x, nav.mouse_y)) else { state.let_go(); return }
+    // `finish_draws` found what is on top there, and whether a dialog is over it.
+    let on = v.ctx.hovered == state.id
+    if on { state.over = prose_link_at(layout, links, state.shown, q) }
+    if nav.mouse_clicked {
+        state.let_go()
+        if on {
+            state.anchor = prose_caret_at(layout, state.shown, q)
+            state.head = state.anchor
+            state.held = true
+            state.pressed = state.over
+            state.from_x = q.x
+            state.from_y = q.y
+        }
+    }
+    if !state.held { return }
+
+    // From where in the text it went down, so that one that scrolls away under a pointer at rest is a drag too, and as far as that
+    // is on the screen, which may stretch one way more than the other.
+    let n = v.ctx.nodes[idx]
+    let to_target = v.ctx.spaces[n.space.to_u64()].to_target
+    if to_target.point(q).distance(to_target.point(core.V2.new(state.from_x, state.from_y))) > PROSE_SLOP { state.dragged = true }
+    if state.dragged {
+        state.head = prose_caret_at(layout, state.shown, q)
+        // Beyond the window it goes on by as much, at most a notch of the wheel each frame.
+        let top = n.y - prose_corner(v, idx).y
+        let past = if q.y < top { q.y - top } else { std.f32.max(q.y - top - n.h, 0.0f32) }
+        if nav.mouse_down && past != 0.0f32 { prose_scroll_by(v, idx, mut state, 0.0f32, std.f32.clamp(past, 0.0f32 - WHEEL_STEP, WHEEL_STEP)) }
+    }
+    if nav.mouse_down { return }
+
+    let (pressed, dragged) = (state.pressed, state.dragged)
+    state.let_go()
+    if dragged { if state.has_selection() { events.push(.Selected) } }
+    else if pressed is .Some(id) && state.over == pressed { events.push(.Activated { link: id, seat: 0u32 }) }
+}
