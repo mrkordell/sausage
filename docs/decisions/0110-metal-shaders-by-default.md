@@ -1,7 +1,8 @@
 # ADR 0110: Metal Shaders by Default
 
 - **Date:** 2026-12-27
-- **Status:** Proposed
+- **Status:** Accepted
+- **Accepted:** 2026-12-27, by the user
 - **Built:** yes
 - **Builds on:** [ADR 0035](0035-wgsl-shaders.md), [ADR 0089](0089-content-packs-vfs-and-streaming.md)
 - **Amends:** [ADR 0069](0069-shaders-for-direct3d-12-and-metal.md), decision 9 and what is cooked when a game's manifest does not say; [ADR 0089](0089-content-packs-vfs-and-streaming.md), 4.2, in which files count for the simulation

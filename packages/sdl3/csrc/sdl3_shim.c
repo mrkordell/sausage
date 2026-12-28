@@ -58,6 +58,7 @@ typedef struct SgSdl {
     SDL_Rect text_area;
     char *files[MAX_WAITING_FILES];
     uint32_t file_count, new_files;
+    char *clipboard; // of a headless session; one with a window has the desktop's
 } SgSdl;
 
 static SgSdl *sdl_of(uint64_t ctx) { return (SgSdl *)(uintptr_t)ctx; }
@@ -101,7 +102,7 @@ void sausage_sdl_layout(uint32_t *out, size_t out_count) {
 
 // Whether a headless session starts the platform's own video driver rather than `offscreen`. Only on macOS where Metal may be
 // chosen: SDL's Metal asks the video driver for a Metal view (METAL_PrepareDriver), and `offscreen` has none. No window is
-// made all the same, and the app stays in the background. Untested: no Mac ran it (ADR 0069).
+// made all the same, and the app stays in the background (ADR 0069).
 static bool own_video_when_headless(uint32_t shaders) {
 #ifdef __APPLE__
     return shaders == 0 || (shaders & (1u << SG_SHADER_MSL)) != 0;
@@ -137,7 +138,10 @@ uint64_t sausage_sdl_create(const uint8_t *title, size_t title_len, uint32_t wid
         name[n] = '\0';
         s->window = SDL_CreateWindow(name, (int)width, (int)height, (resizable ? SDL_WINDOW_RESIZABLE : 0) | SDL_WINDOW_HIGH_PIXEL_DENSITY);
         if (!s->window) {
-            sg_fail("gpu.no_window", "%s", SDL_GetError());
+            const char *video = SDL_GetCurrentVideoDriver();
+            // On a Mac SDL wants OpenGL for any window, and `offscreen` has none there.
+            if (video && SDL_strcmp(video, "offscreen") == 0) sg_fail("gpu.unseen_window", "SDL's 'offscreen' video driver cannot make a window here: %s", SDL_GetError());
+            else sg_fail("gpu.no_window", "%s", SDL_GetError());
             sausage_sdl_destroy(ctx);
             return 0;
         }
@@ -170,8 +174,16 @@ void sausage_sdl_destroy(uint64_t ctx) {
     sg_gpu_destroy(s->gpu);
     if (s->window) SDL_DestroyWindow(s->window);
     for (uint32_t i = 0; i < s->file_count; ++i) SDL_free(s->files[i]);
+    SDL_free(s->clipboard);
     free(s);
     SDL_QuitSubSystem(SUBSYSTEMS);
+}
+
+// What is on the clipboard, for the caller to free. NULL or empty when there is nothing. A headless session has its own: on a Mac
+// it may run on the desktop's video driver, and must not touch what the player copied.
+static char *clipboard_text(const SgSdl *s) {
+    if (s->window) return SDL_HasClipboardText() ? SDL_GetClipboardText() : NULL;
+    return s->clipboard ? SDL_strdup(s->clipboard) : NULL;
 }
 
 // --- input ---
@@ -258,7 +270,7 @@ static void take_key(SgSdl *s, SgKeyEvent key) {
         s->function_keys |= 1u << (key.scancode - SDL_SCANCODE_F1);
     // What is pasted comes as typed text, and so it is on a tape as that. The key comes too.
     if (s->text_input && pastes(key)) {
-        char *clip = SDL_HasClipboardText() ? SDL_GetClipboardText() : NULL;
+        char *clip = clipboard_text(s);
         if (clip) {
             const size_t len = strlen(clip), n = whole_chars((const uint8_t *)clip, len, MAX_PASTE);
             if (n < len) sg_fail("window.paste_cut", "a paste of %zu bytes was cut to its first %zu, at a whole character; at most %d bytes are pasted at once", len, n, MAX_PASTE);
@@ -494,8 +506,7 @@ static char *copied(const uint8_t *text, size_t len) {
 }
 
 uint32_t sausage_sdl_clipboard_get(uint64_t ctx, uint8_t *out, size_t out_len) {
-    (void)ctx;
-    char *text = SDL_GetClipboardText(); // never NULL, and empty when there is none
+    char *text = clipboard_text(sdl_of(ctx));
     if (!text) return 0;
     size_t len = strlen(text), n = whole_chars((const uint8_t *)text, len, out_len);
     if (n) memcpy(out, text, n);
@@ -504,8 +515,13 @@ uint32_t sausage_sdl_clipboard_get(uint64_t ctx, uint8_t *out, size_t out_len) {
 }
 
 uint32_t sausage_sdl_clipboard_set(uint64_t ctx, const uint8_t *text, size_t len) {
-    (void)ctx;
+    SgSdl *s = sdl_of(ctx);
     char *copy = copied(text, len);
+    if (copy && !s->window) {
+        SDL_free(s->clipboard);
+        s->clipboard = copy;
+        return 1;
+    }
     bool ok = copy && SDL_SetClipboardText(copy);
     SDL_free(copy);
     if (!ok) sg_fail("window.no_clipboard", "%s", SDL_GetError());
