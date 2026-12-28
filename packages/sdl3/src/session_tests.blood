@@ -1009,7 +1009,10 @@ test "the probe labels keys as SDL does on an American keyboard" {
                 if k > 134u32 && k < 224u32 { continue }
                 // The key beside the left Shift that American keyboards do not have. A Mac names it all the same.
                 if k == 100u32 && std.os.target() is .MacOs { continue }
-                assert platform.key_label(k.to_u16()) == platform.us_key_label(k.to_u16())
+                // SDL has Apple's names for these there.
+                let on_a_mac = match k { 226u32 => "Left Option", 227u32 => "Left Command", 230u32 => "Right Option", 231u32 => "Right Command", _ => "" }
+                let name = if std.os.target() is .MacOs && !on_a_mac.is_empty() { on_a_mac } else { platform.us_key_label(k.to_u16()) }
+                assert platform.key_label(k.to_u16()) == name
             }
         }
     }
