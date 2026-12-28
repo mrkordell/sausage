@@ -57,6 +57,33 @@ test "gain, pan and buses multiply, and nothing plays by itself" {
     }
 }
 
+test "mono gives both sides the middle, before the limiter" {
+    provide { Raw } {
+        let m = Mixer.open(.Offline)
+        defer m.close()
+        provide { Live(m.handle) } {
+            let _ = platform.Audio.play(platform.AudioCue { sound: steady(0.8f32), pan: -1.0f32, looping: 1u32 })
+            assert !m.is_mono() && is_at(after(m, 100u64), 0.8f32, 0.0f32)
+            m.set_mono(true)
+            let out = m.render(1000u64)
+            for i in 0u64..1000u64 { assert out[i * 2] == out[i * 2 + 1] && close_to(out[i * 2], 0.4f32) }
+            assert m.is_mono() && m.view().mono
+            // Going back in time does not take it from the player.
+            let saved = save_mixer(m.handle)
+            m.set_mono(false)
+            assert !m.is_mono() && is_at(after(m, 100u64), 0.8f32, 0.0f32)
+            restore_mixer(m.handle, saved)?
+            assert !m.is_mono()
+            // Left alone is over the ceiling, and its half is not.
+            let _ = platform.Audio.play(platform.AudioCue { sound: steady(0.8f32), pan: -1.0f32, looping: 1u32 })
+            m.set_mono(true)
+            let limited = m.stats().limited
+            assert is_at(after(m, 1000u64), 0.8f32, 0.8f32) && m.stats().limited == limited
+            assert m.last_error() is .None
+        }
+    }
+}
+
 test "pitch changes how fast a sound passes" {
     provide { Raw } {
         let m = Mixer.open(.Offline)

@@ -173,6 +173,8 @@ pub extern service Raw {
     fn set_stream_gain(mixer: u64, stream: u32, gain: f32, fade_s: f32) = "sausage_audio_set_stream_gain"
     fn close_stream(mixer: u64, stream: u32, fade_s: f32, stop_frame: u64) = "sausage_audio_close_stream"
     fn set_bus_gain(mixer: u64, bus: u32, gain: f32) = "sausage_audio_set_bus_gain"
+    fn set_mono(mixer: u64, on: u32) = "sausage_audio_set_mono"
+    fn is_mono(mixer: u64) -> u32 = "sausage_audio_is_mono"
     fn set_bus_lowpass(mixer: u64, bus: u32, cutoff_hz: f32, ramp_s: f32) = "sausage_audio_set_bus_lowpass"
     fn set_listeners(mixer: u64, ears: [platform.Listener]) = "sausage_audio_set_listeners"
     fn save(mixer: u64, mut out: [u8]) -> u64 = "sausage_audio_save"

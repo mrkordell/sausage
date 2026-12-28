@@ -114,6 +114,33 @@ test "the sound buses follow the options" {
     assert WindowMode.Offscreen.on_screen() is .None && WindowMode.Exclusive.on_screen() == .Some(.Exclusive)
 }
 
+test "accessibility has a widget for each choice, and comes back from a file" {
+    let s = mine(Layers {})
+    for (field, label, widget, text) in [
+        ("reduced_motion", "Reduced Motion", Widget.Toggle, "Off"), ("mono_audio", "Mono Audio", Widget.Toggle, "Off"), ("colorblind", "Colorblind Filter", Widget.Choice, "Off"),
+        ("colorblind_strength", "Filter Strength", Widget.Slider, "100%"), ("caption_scale", "Caption Size", Widget.Slider, "100%"), ("caption_bg", "Caption Backdrop", Widget.Slider, "75%"),
+    ] {
+        let .Some(i) = s.item(at(s, "access.${field}")) else { assert false; return }
+        assert i.label == label && i.widget == widget && i.text == text && !i.doc.is_empty()
+    }
+    for (field, min, max, step) in [("colorblind_strength", 0.0f64, 100.0f64, 10.0f64), ("caption_scale", 75.0f64, 200.0f64, 25.0f64), ("caption_bg", 0.0f64, 100.0f64, 25.0f64)] {
+        let .Some(m) = s.meta(at(s, "access.${field}")) else { assert false; return }
+        assert m.min == min && m.max == max && m.step == step && m.unit == "%"
+    }
+    let .Some(kinds) = s.meta(at(s, "access.colorblind")) else { assert false; return }
+    assert std.text.join(kinds.choices, " ") == "off protanopia deuteranopia tritanopia achromatopsia"
+
+    let set = mine(Layers { user_toml: "[access]\nreduced_motion = true\nmono_audio = true\ncolorblind = \"Tritanopia\"\ncolorblind_strength = 60\ncaption_scale = 150\ncaption_bg = 100" })
+    assert set.problems.is_empty()
+    let again = mine(Layers { user_toml: set.to_toml() })
+    let a = again.live.access
+    assert again.problems.is_empty() && again.to_toml() == set.to_toml()
+    assert a.reduced_motion && a.mono_audio && a.colorblind == .Tritanopia && a.colorblind_strength == 60u32 && a.caption_scale == 150u32 && a.caption_bg == 100u32
+
+    let wrong = mine(Layers { user_toml: "[access]\ncolorblind = \"protanopa\"" })
+    assert wrong.live.access.colorblind == .Off && why(wrong, "access.colorblind").did_you_mean == "protanopia"
+}
+
 test "options survive a reload of the game's code" {
     let m = Schema.defaults<Bundle<Mine>>()
     m.audio.master = 35u32
@@ -662,14 +689,14 @@ test "whatever is in the file, what counts is in its range, and what does not sa
 
 test "the bytes of the options are those that bind.Pack wrote" {
     let m = Schema.defaults<Bundle<Mine>>()
-    assert as_saved(m) == "552 8481125668891024000 971139828848942360"
+    assert as_saved(m) == "558 15571350446677712104 13658279185445889229"
     m.audio.master = 35u32
     m.audio.muted = true
     m.input.seat_1.keys.south = Binding.key(7u32)
     m.game.pace = .VeryFast
     m.game.speed = 1.5f32
     m.game.deep.tilt = -300i32
-    assert as_saved(m) == "553 9239482698885009193 844579852890730959"
+    assert as_saved(m) == "559 12545509760574354144 683331885111182730"
 }
 
 /// How `x` is saved, in length and hash, and a hash of what is read when the bytes are cut short at each place or have one changed.
