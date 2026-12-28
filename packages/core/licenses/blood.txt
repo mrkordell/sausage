@@ -1,4 +1,4 @@
-Blood 0.0.24 (https://github.com/anomalyco/blood)
+Blood 0.0.25 (https://github.com/anomalyco/blood)
 Its standard library, and those of its packages that a game uses, such as toml and lz4.
 
 MIT License
