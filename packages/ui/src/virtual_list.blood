@@ -1,0 +1,489 @@
+/// A long list of rows of one height, of which only those near the window are declared, however many there are:
+///
+///     let list = ui.ListSpec { count: names.len(), row_h: 32.0 }
+///     v.virtual_list("names", area, list, mut s.names, { i => ids[i] }) { mut v, i =>
+///         v.button("pick", names[i], ui.Box { w: .Fill, h: .Fill }, .Pick(ids[i]))
+///     }
+///
+/// The game keeps the rows, their order, what is selected and how they look. The list knows a row by its key, which goes along when
+/// the row moves: so do its ids and each seat's focus.
+///
+/// Rows are chosen before `finish_draws` turns the wheel. For a large turn to show its rows at once, and a click that comes with it
+/// to hit them, take the wheel as the last thing before `begin`:
+///
+///     let nav = v.take_wheel(tracker.sample(input.seats[0]))
+///     v.begin(w, h, safe)
+///     ...                                  // the list, and all else
+///     v.finish_draws([nav], mut msgs)      // what came back, not what was sampled
+///
+/// The same goes for a key that is pressed while the wheel has the focused row out of sight: `s.names.expect_moves([nav])` before the
+/// list, each frame and with all the seats that `finish_draws` gets, has the rows there that the key leads to.
+///
+/// `s.names` is a `ListState` in the game's state, one for each list.
+namespace ui
+
+/// More than this on each side of the window are not declared, whatever `ListSpec.beyond` says.
+priv const MAX_ROWS_BEYOND: u32 = 64u32
+/// How many rows with nothing to focus, such as headings, up and down pass over at once.
+priv const MAX_ROWS_PASSED: u64 = 16u64
+
+/// How many rows there are, and how high each is, in the units of the area: 1 or more.
+@derive(Copy, Eq, std.Json)
+pub struct ListSpec {
+    pub count: u64 = 0u64
+    pub row_h: f32 = 0.0f32
+    /// Rows to declare on each side of those in sight. Without `View.take_wheel` the wheel moves the list after they were declared,
+    /// so in that one frame there is nothing where it goes further than these reach. A notch is 60 units.
+    pub beyond: u32 = 8u32
+}
+
+/// Rows of a list, each pair from the first one up to the one after the last: `first..end` are in sight, also in part, and
+/// `from..to` are declared.
+@derive(Copy, Eq, std.Json)
+pub struct ListWindow {
+    pub first: u64 = 0u64
+    pub end: u64 = 0u64
+    pub from: u64 = 0u64
+    pub to: u64 = 0u64
+}
+
+/// How high all rows are together. Above 16 million units an `f32` has no room for single ones, and rows are placed less exactly.
+pub fn ListSpec.extent(l: ListSpec) -> f32 { l.count.to_f32() * l.row_h }
+
+/// Where a row is while the list is at the top.
+pub fn ListSpec.row_rect(l: ListSpec, area: core.Rect, row: u64) -> core.Rect { core.Rect.new(area.x, area.y + row.to_f32() * l.row_h, area.w, l.row_h) }
+
+/// The rows of a window that is `tall`, for a list that went so far. Past an end it is at that end, as when the list got shorter.
+/// No rows for sizes that cannot be.
+pub fn ListSpec.window(l: ListSpec, scrolled: f32, tall: f32) -> ListWindow {
+    if l.count == 0 || !l.is_sound() || !(tall > 0.0f32) || !std.f32.is_finite(tall) || !std.f32.is_finite(scrolled) { return ListWindow {} }
+    // In f64, for a sliver of a row not to be rounded away.
+    let (y, row_h) = (std.f32.clamp(scrolled, 0.0f32, l.room(tall)).to_f64(), l.row_h.to_f64())
+    let first = std.num.min(l.rows_in(std.f64.floor(y / row_h)), l.count - 1)
+    let end = std.num.max(first + 1, l.rows_in(std.f64.ceil((y + tall.to_f64()) / row_h)))
+    let beyond = std.num.min(l.beyond, MAX_ROWS_BEYOND).to_u64()
+    ListWindow { first, end, from: first - std.num.min(first, beyond), to: end + std.num.min(l.count - end, beyond) }
+}
+
+/// A number of rows, and no more than there are.
+priv fn ListSpec.rows_in(l: ListSpec, rows: f64) -> u64 { std.num.min(l.count, std.num.min(rows, l.count.to_f64()).to_u64()) }
+
+priv fn ListSpec.is_sound(l: ListSpec) -> bool { l.row_h >= 1.0f32 && std.f32.is_finite(l.extent()) && std.f32.is_finite(l.row_h) }
+/// How far it can go.
+priv fn ListSpec.room(l: ListSpec, tall: f32) -> f32 { std.f32.max(0.0f32, l.extent() - tall) }
+
+/// Something to focus in a row: its id, the row's key and place, and which one of that row it is.
+@derive(Copy, Eq, std.Json, core.HotState)
+pub struct ListSpot {
+    pub id: u64 = 0u64
+    pub key: u64 = 0u64
+    pub row: u64 = 0u64
+    pub part: u32 = 0u32
+}
+
+/// A seat that is to go to a row.
+@derive(Copy, Eq, std.Json, core.HotState)
+pub struct ListAsk { pub seat: u32 = 0u32, pub row: u64 = 0u64 }
+
+/// A seat that is about to move, and which way.
+@derive(Copy, Eq, std.Json, core.HotState)
+priv struct ListStep { pub seat: u32 = 0u32, pub dir: Dir = .Down }
+
+/// What a list has to know of the frame before.
+@derive(Eq, std.Json, core.HotState)
+pub struct ListKept {
+    /// All that could be focused in it: a seat may be on any of them now, wherever that row went since.
+    pub spots: Vec<ListSpot> = []
+    /// Where each seat was, for when a dialog gives the focus back.
+    pub seats: Vec<ListSpot> = []
+    pub reveal: Option<u64> = .None
+    pub asks: Vec<ListAsk> = []
+    /// What `ListState.expect_moves` was told, one for each seat at most.
+    priv steps: Vec<ListStep> = []
+}
+
+/// How far a list went, and who is where in it. The game keeps one for each, as a `ScrollState`, and may set `scroll.y`.
+@derive(Eq, std.Json, core.HotState)
+pub struct ListState {
+    pub scroll: ScrollState = ScrollState {}
+    priv kept: ListKept = ListKept {}
+}
+
+/// Brings a row into sight in the next frame that declares the list, no further than it has to go. Past the end it is the last row.
+pub fn ListState.reveal(mut s: ListState, row: u64) { s.kept.reveal = .Some(row) }
+
+/// The same, and `seat` gets the first thing in it that it may focus. The row need not be in sight or declared. For a seat that is
+/// none, the list tells so and stays where it is. Of several seats that are sent in one frame, each gets its row, and the list ends
+/// up at that of the last seat, whoever was sent last. The rows around each are declared for that frame, and none between them.
+///
+/// A seat without a focus goes to a row in sight by itself, and the list does not foresee that. When it joins in the frame in which
+/// others are sent far apart, send it to a row too, or have as many rows in `ListSpec.beyond` as fill the window. Else there can be
+/// a gap for that one frame.
+pub fn ListState.focus_row(mut s: ListState, row: u64, seat: u32 = 0u32) {
+    if seat < 4u32 { s.reveal(row) }
+    // All that are no seat are told as one.
+    let ask = ListAsk { seat: std.num.min(seat, 4u32), row }
+    for i in 0..s.kept.asks.len() { if s.kept.asks[i].seat == ask.seat { s.kept.asks[i] = ask; return } }
+    s.kept.asks.push(ask)
+}
+
+/// Tells the list what the seats do in this frame, before it is declared: give it what `finish_draws` gets. A key that leads from a
+/// row out of sight brings the list there, and then the rows around that place are declared as well. Where several seats press at
+/// once, each place that the list may end up at has its rows, whichever of them can move: no more than fill two windows for each,
+/// also in part, however far apart they are. It moves nothing by itself, and without a key it adds no rows. Without this call such a
+/// frame has gaps.
+pub fn ListState.expect_moves(mut s: ListState, seats: [SeatNav]) {
+    s.kept.steps.clear()
+    for i in 0..std.num.min(seats.len(), 4) {
+        let n = seats[i]
+        if !n.active { continue }
+        // Of several keys the one that `finish_draws` goes by.
+        let dir: Option<Dir> = if n.right { .Some(.Right) } else if n.left { .Some(.Left) } else if n.down { .Some(.Down) } else if n.up { .Some(.Up) } else { .None }
+        if dir is .Some(d) { s.kept.steps.push(ListStep { seat: i.to_u32(), dir: d }) }
+    }
+}
+
+/// The id of a row, for `hash_key(row, "pick")` and `Context.focus`. `list` is what `View.id` says of the list's key where it is
+/// declared.
+pub fn list_row_id(list: u64, key: u64) -> u64 { hash_row_key(hash_key(list, "rows"), key) }
+
+/// `hash_key` for a number.
+@overflow(wrap)
+priv fn hash_row_key(parent: u64, key: u64) -> u64 {
+    let h = parent ^ 0x9e3779b97f4a7c15u64
+    for i in 0u64..8u64 { h = (h ^ ((key >> (i * 8u64)) & 255u64)) * 0x100000001b3u64 }
+    if h == 0u64 { 1u64 } else { h }
+}
+
+/// Turns the wheel now, for what is declared next to know of it: a `virtual_list` then makes the rows that the turn leads to, and a
+/// click of the same frame hits them. Call it before `begin`, with what seat 0 did, as the mouse is that seat's. Give what it returns
+/// to `finish_draws` for seat 0: the wheel is out of it when a scroll took it, and is not used twice.
+///
+/// Call it last before `begin`, after all that is asked of the frame before, such as `find_rect`: it moves what was in the scroll,
+/// so places and transforms in there are not those that were drawn any more, and shapes of `clip_shape` in there stay behind.
+///
+/// It goes by the frame before, however that ended, with the rule of `finish_draws`: the innermost scroll under the pointer that can
+/// still go that way takes it, be it a list or not. One in a `clip_shape` is under the pointer only where the shape shows it. Where none does, as before the first frame or after `begin`, `nav` comes back as it is, and
+/// `finish_draws` turns the wheel. A scroll that is not declared in the frame that follows loses the turn.
+pub fn View.take_wheel<Msg: Copy>(mut v: View<Msg>, nav: SeatNav) -> SeatNav {
+    if !nav.active { return nav }
+    turn_wheel(mut v.ctx, nav)
+    let took = false
+    for i in 0..v.ctx.scrolls.len() {
+        let r = v.ctx.scrolls[i]
+        let (x, y) = (v.ctx.nodes[r.node].pin_x, v.ctx.nodes[r.node].pin_y)
+        if x == r.to_x && y == r.to_y { continue }
+        // `View.scroll` adds this to its state when it is declared again.
+        v.ctx.scrolls[i] = ScrollRec { to_x: x, to_y: y, ..r }
+        took = true
+    }
+    if took { SeatNav { scroll_x: 0.0f32, scroll_y: 0.0f32, ..nav } } else { nav }
+}
+
+/// A list in `area`, which is as a pane's `rect`. `key_of` gives the key of a row: any number that no other row has and that the row
+/// keeps wherever it goes, such as an entity's id or `hash_key(0, path)`. `body` declares what is in a row, which is a pane at its
+/// place; what a row draws beyond that, such as a shadow, is cut off. Returns which rows are in sight and which were declared.
+///
+/// Up and down go from row to row, also to those that are not declared for the window, and keep to the same one of several things in
+/// a row; what is on top of each other in a row needs a `focus_override`, which goes first. At its ends they lead to what is beyond
+/// the list, or stay. A seat that is on a row stays on it when the wheel takes that out of sight or the game moves it, and goes to
+/// what stands in its place when the row is gone. In a `focus_set` of the game's the list goes by the rule of that, else by one of
+/// its own that does not wrap.
+///
+/// Go on declaring the list while a `View.dialog` is open, with the same `state`: a seat in the dialog keeps its row, and gets back to
+/// it when that shuts. The rows around it are there in that very frame, without any call. For that they are declared all the while
+/// that the dialog is open, also far out of sight: a window for each such seat, and a few more where several seats go at once. A
+/// direction pressed in the very frame in which it shuts is not foreseen, and can leave a gap for that frame.
+///
+/// A frame costs what is declared, not what there is. Only when the row that a seat is on is not where it was, `key_of` is asked for
+/// others, from there outward.
+pub fn View.virtual_list<Msg: Copy>(mut v: View<Msg>, key: str, area: core.Rect, list: ListSpec, mut state: ListState, key_of: u64 -> u64, body: (mut View<Msg>, u64) -> ()) -> ListWindow {
+    let placed = std.f32.is_finite(area.x + area.y + area.w + area.h)
+    if !list.is_sound() || !placed {
+        tell(mut v.ctx, core.Diagnostic {
+            code: "ui.bad_list", path: key.clone(), field: if placed { "row_h" } else { "area" }, message: "a list cannot have rows or an area of this size", expected: "rows 1 or more high, and finite numbers",
+            actual: "${list.count} rows of ${list.row_h} in (${area.x}, ${area.y}, ${area.w}, ${area.h})", fix: "check what they are computed from; the list shows nothing until then",
+        })
+        return ListWindow {}
+    }
+    // Without any room there is nothing to see.
+    if !(area.w > 0.0f32 && area.h > 0.0f32) { return ListWindow {} }
+    // Where any message may come, Blood refuses a block that captures something (ADR 0014). So each container is declared with an
+    // empty one and then gone into, as `within` does it.
+    let (outer, id, pane) = (v.ctx.here, v.id(key), v.ctx.nodes.len())
+    v.pane(key, area, .None) { mut _v => }
+    v.ctx.here = Here { rect: area, picture: area, ..outer }
+    v.ctx.stack.push(pane)
+    if outer.set == 0u32 {
+        v.focus_set("rows", FocusSet { rule: NavRule { wrap: false } }) { mut _v => }
+        v.ctx.here = Here { set: v.ctx.sets.len().to_u32(), ..v.ctx.here }
+    }
+    let f = ListFrame { list, area, id, node: v.ctx.nodes.len() }
+    list_scroll(mut v, mut f, mut state.scroll, mut state.kept, key_of, body)
+    shut(mut v)
+    v.ctx.here = outer
+    f.win
+}
+
+/// A list while it is declared: `id` is its own, `node` its scroll, and `above` the clip of the rows before those in sight.
+priv struct ListFrame { list: ListSpec, area: core.Rect, id: u64, node: u64, above: u32 = 0u32, win: ListWindow = ListWindow {} }
+
+/// The scroll with the rows in it. Says in `f` which these are.
+priv fn list_scroll<Msg: Copy>(mut v: View<Msg>, mut f: ListFrame, mut scroll: ScrollState, mut kept: ListKept, key_of: u64 -> u64, body: (mut View<Msg>, u64) -> ()) {
+    let (outer, clip) = (v.ctx.here, v.ctx.clips.len().to_u32())
+    v.scroll("rows", Box { w: .Fill, h: .Fill }, mut scroll) { mut _v => }
+    v.ctx.here = Here { clip, ..outer }
+    v.ctx.stack.push(f.node)
+    let y = list_offset(mut v, f, mut kept)
+    f.win = f.list.window(y, f.area.h)
+    f.above = list_above(mut v, f, f.win.first)
+    list_rows(mut v, f, mut kept, key_of, body)
+    shut(mut v)
+    v.ctx.here = outer
+    // At once, and not with the next frame.
+    scroll.y = y
+    scroll.max_y = f.list.room(f.area.h)
+}
+
+/// The clip of the rows before `first`, which ends where that begins. They are declared after those in sight, and so lie on top: on
+/// the edge that both have, the pointer would be on the hidden one. The clip goes along with the wheel, as they do.
+priv fn list_above<Msg: Copy>(mut v: View<Msg>, f: ListFrame, first: u64) -> u32 {
+    if first == 0 { return v.ctx.here.clip }
+    let tall = first.to_f32() * f.list.row_h
+    // A little less, as an `f32` far down is not exact.
+    let less = 0.015625f32 + (std.f32.abs(f.area.y) + tall) * 3.0e-7f32
+    let id = v.id("above")
+    let idx = push_node(mut v, Node { kind: .Pane, id, x: f.area.x, y: f.area.y, w: f.area.w, h: tall - less })
+    push_clip(mut v, idx, 0u32)
+}
+
+/// Where the list is in this frame: within its ends, also when it just got shorter, and with the row in sight that was asked for.
+/// The scroll that is being declared is put there before any row is chosen, so that layout has nothing left to take back.
+priv fn list_offset<Msg: Copy>(mut v: View<Msg>, f: ListFrame, mut kept: ListKept) -> f32 {
+    let (tall, room) = (f.area.h, f.list.room(f.area.h))
+    let y = std.f32.clamp(v.scrolled().y, 0.0f32, room)
+    if kept.reveal is .Some(asked) && f.list.count > 0 {
+        let row = std.num.min(asked, f.list.count - 1)
+        y = std.f32.clamp(y + needed(row.to_f32() * f.list.row_h - y, f.list.row_h, 0.0f32, tall), 0.0f32, room)
+    }
+    kept.reveal = .None
+    v.ctx.nodes[f.node].pin_y = y
+    let last = v.ctx.scrolls.len() - 1
+    v.ctx.scrolls[last].from_y = y
+    y
+}
+
+priv fn list_rows<Msg: Copy>(mut v: View<Msg>, f: ListFrame, mut kept: ListKept, key_of: u64 -> u64, body: (mut View<Msg>, u64) -> ()) {
+    // Who is where, by what was declared in the frame before.
+    let (on, here, gone) = ([ListSpot {}; 4], [false; 4], [false; 4])
+    for s in 0..4 {
+        let at = v.ctx.focus[s]
+        for k in kept.spots { if at != 0u64 && k.id == at { on[s] = k; here[s] = true; break } }
+        // A seat in a dialog may come back to where it was.
+        if !here[s] && v.ctx.focus_dialog[s] != 0u64 && s < kept.seats.len() { on[s] = kept.seats[s] }
+        if on[s].id == 0u64 { continue }
+        if list_place(f.list.count, on[s], key_of) is .Some(row) { on[s].row = row } else if here[s] { gone[s] = true } else { on[s] = ListSpot {} }
+    }
+    kept.spots.clear()
+    if f.list.count > 0 {
+        // It is as long as all of its rows.
+        v.pane("extent", core.Rect.new(f.area.x, f.area.y, f.area.w, f.list.extent()), .None) { mut _v => }
+    }
+    // Those in sight come first, for a seat that is nowhere to begin with one of them.
+    for i in f.win.first..f.win.end { list_row(mut v, f, mut kept.spots, i, key_of, body) }
+    for i in f.win.from..f.win.first { list_row(mut v, f, mut kept.spots, i, key_of, body) }
+    for i in f.win.end..f.win.to { list_row(mut v, f, mut kept.spots, i, key_of, body) }
+
+    for s in 0..4 {
+        if !gone[s] { continue }
+        let was = on[s]
+        on[s] = ListSpot {}
+        if f.list.count == 0 { continue }
+        let near = std.num.min(was.row, f.list.count - 1)
+        list_ensure(mut v, f, mut kept.spots, near, key_of, body)
+        let to = list_spot_in(v.ctx, kept.spots, near, was.part, s)
+        if to is .None { to = list_seek(mut v, f, mut kept.spots, near, false, was.part, s, key_of, body) }
+        if to is .None { to = list_seek(mut v, f, mut kept.spots, near, true, was.part, s, key_of, body) }
+        if to is .Some(spot) {
+            on[s] = spot
+            v.ctx.focus[s] = spot.id
+            // The list does not jump for a row that was out of sight anyway.
+            if spot.row < f.win.first || spot.row >= f.win.end { v.ctx.shown[s] = spot.id }
+        }
+    }
+    for i in 0..kept.asks.len() {
+        let ask = kept.asks[i]
+        if ask.seat >= 4u32 {
+            tell(mut v.ctx, core.Diagnostic {
+                code: "ui.bad_seat", path: "${f.id}", field: "seat", message: "a seat that is none is to go to row ${ask.row} of a list", expected: "a seat from 0 to 3", actual: "4 or more", fix: "give focus_row the seat that is to go there; nobody goes until then",
+            })
+            continue
+        }
+        if f.list.count == 0 { continue }
+        let (s, row) = (ask.seat.to_u64(), std.num.min(ask.row, f.list.count - 1))
+        list_ensure(mut v, f, mut kept.spots, row, key_of, body)
+        if list_spot_in(v.ctx, kept.spots, row, 0u32, s) is .Some(spot) { on[s] = spot; v.ctx.focus[s] = spot.id }
+    }
+    kept.asks.clear()
+
+    // The row that a seat is on is there also when it is out of sight, with those that up and down lead to.
+    if kept.seats.len() < 4 { kept.seats = Vec.filled(4, ListSpot {}) }
+    for s in 0..4 {
+        kept.seats[s] = on[s]
+        if on[s].id == 0u64 { continue }
+        list_ensure(mut v, f, mut kept.spots, on[s].row, key_of, body)
+        if v.ctx.focus[s] != on[s].id { continue }
+        for down in [false, true] {
+            if list_seek(mut v, f, mut kept.spots, on[s].row, down, on[s].part, s, key_of, body) is .Some(to) { v.focus_override(on[s].id, if down { .Down } else { .Up }, to.id) }
+        }
+    }
+    list_ahead(mut v, f, mut kept, on, key_of, body)
+    kept.steps.clear()
+}
+
+/// Where a list may end up. What gets the focus may be anywhere in its row, so that is not one place: `lo` and `hi` are never more
+/// than a row apart.
+@derive(Copy, Eq)
+priv struct ListReach { lo: f32 = 0.0f32, hi: f32 = 0.0f32 }
+
+/// Declares what may be in sight at the end of the frame: when a seat was sent to a row and `finish_draws` brings that into sight,
+/// when a dialog shuts and gives a seat back to its row, which a dialog that is declared later does not tell before, and when the
+/// seats of `ListState.expect_moves` have moved. They go one after the other, as there. Only there it is known whether a
+/// seat does move: there may be nothing that way, a text box may take the key, or a dialog that is declared later may take the seat.
+/// So each seat keeps the places from before it beside those it leads to. Each place has a window of its own, with nothing for the way
+/// between them. A row is reached from above or from below, so there are no more than two for each row that a seat may go to. Where
+/// no seat was sent, none presses and none is in a dialog, this looks at the four seats and is done.
+priv fn list_ahead<Msg: Copy>(mut v: View<Msg>, f: ListFrame, mut kept: ListKept, on: [ListSpot; 4], key_of: u64 -> u64, body: (mut View<Msg>, u64) -> ()) {
+    let (tall, row_h, y) = (f.area.h, f.list.row_h, v.scrolled().y)
+    let room = f.list.room(tall)
+    // Each of four seats makes three of one at most. The first is where the list is now, which has its rows.
+    let (places, count) = ([ListReach { lo: y, hi: y }; 81], 1u64)
+    for s in 0..4 {
+        if on[s].id == 0u64 { continue }
+        // Its own row, when the seat was just sent there or a dialog may give it back, and the one that its key leads to. In a dialog
+        // the key is for that, and leads nowhere from here.
+        let rows: [Option<u64>; 2] = [.None; 2]
+        if v.ctx.shown[s] != on[s].id { rows[0] = .Some(on[s].row) }
+        if v.ctx.focus[s] == on[s].id {
+            for step in kept.steps { if step.seat.to_u64() == s { rows[1] = list_leads_to(v.ctx, kept.spots, on[s], step.dir, s); break } }
+        }
+        let before = count
+        for led in rows {
+            let .Some(row) = led else { continue }
+            let top = row.to_f32() * row_h
+            for k in 0..before {
+                let p = places[k]
+                let to = ListReach {
+                    lo: std.f32.clamp(p.lo + needed(top - p.lo, 0.0f32, 0.0f32, tall), 0.0f32, room),
+                    hi: std.f32.clamp(p.hi + needed(top + row_h - p.hi, 0.0f32, 0.0f32, tall), 0.0f32, room),
+                }
+                // Most lead to a place that is known.
+                let known = for j in 0..count { if places[j] == to { break true } } else { false }
+                if !known { places[count] = to; count += 1 }
+            }
+        }
+    }
+    for k in 1..count {
+        for row in f.list.window(places[k].lo, tall).first..f.list.window(places[k].hi, tall).end { list_ensure(mut v, f, mut kept.spots, row, key_of, body) }
+    }
+}
+
+/// The row that a direction leads to, if the seat moves: by a link, else left and right stay in the row. None when it leads out of
+/// the list or nowhere.
+priv fn list_leads_to<Msg: Copy>(ctx: Context<Msg>, spots: [ListSpot], from: ListSpot, dir: Dir, seat: u64) -> Option<u64> {
+    for l in ctx.links {
+        if l.from != from.id || l.dir != dir || !list_spot_free(ctx, l.to, seat) { continue }
+        for k in spots { if k.id == l.to { return .Some(k.row) } }
+        return .None
+    }
+    if dir == .Left || dir == .Right { .Some(from.row) } else { .None }
+}
+
+/// Where the row of a spot is now: mostly where it was, and else looked for from there outward.
+priv fn list_place(count: u64, spot: ListSpot, key_of: u64 -> u64) -> Option<u64> {
+    if count == 0 { return .None }
+    let at = std.num.min(spot.row, count - 1)
+    for d in 0..count {
+        if d <= at && key_of(at - d) == spot.key { return .Some(at - d) }
+        if d > 0 && d < count - at && key_of(at + d) == spot.key { return .Some(at + d) }
+    }
+    .None
+}
+
+/// Declares one row, and notes what can be focused in it.
+priv fn list_row<Msg: Copy>(mut v: View<Msg>, f: ListFrame, mut spots: Vec<ListSpot>, row: u64, key_of: u64 -> u64, body: (mut View<Msg>, u64) -> ()) {
+    let key = key_of(row)
+    let id = list_row_id(f.id, key)
+    if list_has_row(v.ctx, f.node, id) {
+        tell(mut v.ctx, core.Diagnostic {
+            code: "ui.same_row", path: "${f.id}", field: "key_of", message: "two rows of a list have the key ${key}", expected: "a key of its own for each row", actual: "that of another row for row ${row}",
+            fix: "make the key from what the row stands for, and not from what several have; the focus goes to the first one until then",
+        })
+    }
+    let at = f.list.row_rect(f.area, row)
+    let (outer, before) = (v.ctx.here, v.ctx.focus_items.len())
+    // A pane, whose key is a number. What is safe is a matter of the list's area: a row far down is not outside of it.
+    let idx = open_node(mut v, Node { kind: .Pane, id, x: at.x, y: at.y, w: at.w, h: at.h })
+    v.ctx.here = Here { rect: at, picture: at, keep: at, clip: if row < f.win.first { f.above } else { outer.clip }, ..outer }
+    // A box has its lower edge too, a clip does not: a row that the wheel moved just out of sight is not pressed on that edge, also
+    // where no row lies on it.
+    let clip = push_clip(mut v, idx, 0u32)
+    v.ctx.here = Here { clip, ..v.ctx.here }
+    body(mut v, row)
+    v.ctx.here = outer
+    shut(mut v)
+    // What is for the pointer only is not counted. What is another seat's is, for a part to be the same one for every seat.
+    let part = 0u32
+    for i in before..v.ctx.focus_items.len() {
+        let e = v.ctx.focus_items[i]
+        if !can_focus(v.ctx.nodes[e.node_idx]) { continue }
+        spots.push(ListSpot { id: e.id, key, row, part })
+        part += 1u32
+    }
+}
+
+priv fn list_has_row<Msg: Copy>(ctx: Context<Msg>, node: u64, id: u64) -> bool {
+    let c = ctx.nodes[node].first_child
+    while c >= 0i32 {
+        if ctx.nodes[c.to_u64()].id == id { return true }
+        c = ctx.nodes[c.to_u64()].next_sibling
+    }
+    false
+}
+
+/// Declares a row outside the window, once.
+priv fn list_ensure<Msg: Copy>(mut v: View<Msg>, f: ListFrame, mut spots: Vec<ListSpot>, row: u64, key_of: u64 -> u64, body: (mut View<Msg>, u64) -> ()) {
+    if row >= f.win.from && row < f.win.to || list_has_row(v.ctx, f.node, list_row_id(f.id, key_of(row))) { return }
+    list_row(mut v, f, mut spots, row, key_of, body)
+}
+
+/// What a seat may focus in a row that is declared: the one that is `part` in it, or the last one before that, or its first.
+priv fn list_spot_in<Msg: Copy>(ctx: Context<Msg>, spots: [ListSpot], row: u64, part: u32, seat: u64) -> Option<ListSpot> {
+    let best: Option<ListSpot> = .None
+    for k in spots { if k.row == row && (best is .None || k.part <= part) && list_spot_free(ctx, k.id, seat) { best = .Some(k) } }
+    best
+}
+
+/// It is open to the seat, and in a set for one at a time no other seat is on it. The spots of a list have nothing for the pointer
+/// only, but a link of the game's may lead to such a thing, so the node is asked here too.
+priv fn list_spot_free<Msg: Copy>(ctx: Context<Msg>, id: u64, seat: u64) -> bool {
+    for i in 0..ctx.focus_items.len() {
+        let e = ctx.focus_items[i]
+        if e.id != id || e.seats & seat_bit(seat.to_u32()) == 0u32 || !can_focus(ctx.nodes[e.node_idx]) { continue }
+        if is_alone(ctx, i) { for o in 0..4 { if o != seat && ctx.focus[o] == id { return false } } }
+        return true
+    }
+    false
+}
+
+/// The nearest row that way with something for the seat, declared if it is not yet.
+priv fn list_seek<Msg: Copy>(mut v: View<Msg>, f: ListFrame, mut spots: Vec<ListSpot>, start: u64, down: bool, part: u32, seat: u64, key_of: u64 -> u64, body: (mut View<Msg>, u64) -> ()) -> Option<ListSpot> {
+    let row = start
+    for _ in 0..MAX_ROWS_PASSED {
+        if down { row += 1; if row >= f.list.count { return .None } } else { if row == 0 { return .None }; row -= 1 }
+        list_ensure(mut v, f, mut spots, row, key_of, body)
+        let found = list_spot_in(v.ctx, spots, row, part, seat)
+        if found is .Some(_) { return found }
+    }
+    .None
+}
