@@ -34,7 +34,8 @@ priv fn red_and_blue(p: Shot) -> (u32, u32) {
 pub fn case_fights_1(s: sdl3.Session) needs { sdl3.Raw, std.test.Asserts } fails { core.Diagnostic } {
     assert s.resize_headless(160u32, 120u32)
     provide { sdl3.Gpu(s.handle) } {
-        let gfx = render.Session.open(render.Look {})?
+        // The red/blue threshold below was calibrated with the stylised rim at grazing angles.
+        let gfx = render.Session.open(render.Look { finish: .Stylised })?
         defer gfx.close()
         provide { render.Live(gfx.handle) } {
             let mesh = platform.Render.load_mesh(sheets([(core.V3 {}, 1.0f32, 0.0f32)]).view_of()).raw

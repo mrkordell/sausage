@@ -54,7 +54,7 @@ pub struct ModelView {
     pub root_motion_joint: str = ""
     pub clips: Vec<ClipView> = []
     pub sockets: Vec<str> = []
-    /// What the file has that the game makes itself, with `platform.Render.add_material`.
+    /// Material names in the file. With materials enabled, #pbr/list describes those in use.
     pub materials: Vec<str> = []
     pub textures_left_out: u64 = 0u64
 }

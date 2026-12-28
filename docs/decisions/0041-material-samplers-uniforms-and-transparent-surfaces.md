@@ -2,6 +2,7 @@
 
 - **Date:** 2026-12-23
 - **Status:** Accepted
+- **Amended by:** [ADR 0109](0109-built-in-materials.md)
 - **Refines:** [ADR 0003](0003-two-tier-gpu-and-renderer.md), [ADR 0007](0007-gpu-and-render-as-built.md), [ADR 0022](0022-vfx-particles-trails-decals.md), [ADR 0035](0035-wgsl-shaders.md)
 
 ## Context
@@ -27,7 +28,8 @@
 | 10 | `MAT_TRANSPARENT` | |
 | 11 | `MAT_ADDITIVE` | |
 | 12 | `MAT_DOUBLE_SIDED` | |
-| 13 to 15 | | refused, with `material.unknown_flag` |
+| 13 and 14 | `MAT_FINISH` | built-in finish selection on surface zero only, per [ADR 0109](0109-built-in-materials.md) |
+| 15 | | refused, with `material.unknown_flag` |
 | 16 and up | `MAT_GAME` | the game shader's own; it was bit 8 |
 
 The renderer has a fourth sampler, `nearest_repeat`, and picks one for each texture. The outline samples `tex_0` as the surface does.

@@ -32,6 +32,11 @@ pub fn case_color_1(s: sdl3.Session) needs { sdl3.Raw, std.test.Asserts, std.sys
     let pixels: Vec<u8> = []
     for _ in 0..256 { for x in [200u8, 40u8, 40u8, 255u8] { pixels.push(x) } }
     std.sys.Fs.write_atomic("${set.source}/red.jpg", image.jpeg_encode(image.Image { w: 16u32, h: 16u32, pixels }, 100u32)?)?
+    let model = cook.GltfMaker {}
+    let at = model.reals("VEC3", [-1.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 0.0f32, 2.0f32, 0.0f32])
+    let sample = model.glb("\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":${at}},\"material\":0}]}],\"images\":[{\"uri\":\"red.jpg\"}],\"textures\":[{\"source\":0}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0},\"metallicFactor\":0,\"roughnessFactor\":0.5}}]")
+    std.sys.Fs.write_atomic("${set.source}/sample.glb", sample)?
+    std.sys.Fs.write_atomic("${set.source}/sample.model.toml", b"materials = true")?
     assert cook.cook(set)?.ok
     let files = assets.Session.open_folder(set.out)?
     defer files.close()
@@ -70,13 +75,33 @@ pub fn case_color_1(s: sdl3.Session) needs { sdl3.Raw, std.test.Asserts, std.sys
             assert own.valid() && platform.Render.render_frame(pane, [], [platform.DrawMesh { mesh: flag, material: still }], [], [], [])
             let (r, g, _) = shot(s).at(64, 70)
             assert r > g * 2i32
+            // A conventional external image, with the material group in model space.
+            let list = assets.read_materials(platform.Assets.read("sample.glb#pbr/list"))?
+            assert list.len() == 1
+            let scope = assets.ScopeManifest.new(assets.ScopeId.new(.Scene, 7u64))
+            list[0].request("sample.glb", mut scope)?
+            let store = assets.AssetStore.new()
+            let queue = assets.SyncSession.open()
+            defer queue.close()
+            let ears = std.hot.box_new<platform.AudioProbeState>(platform.AudioProbeState {})
+            defer std.hot.box_drop<platform.AudioProbeState>(ears)
+            provide { assets.SyncLoader(queue.handle), platform.AudioProbe(ears) } {
+                assert load_all(mut store, scope)
+                let (mesh, desc) = list[0].bind("sample.glb", store)?
+                let material = platform.Render.add_material(desc)
+                assert material.valid() && desc.tex_0 != 0u32
+                assert platform.Render.render_frame(pane, [], [platform.DrawMesh { mesh: mesh.raw, material: material.raw }], [], [], [])
+                assert farthest(shot(s), made[2]) <= 3
+                platform.Render.release_material(material)
+                let _ = store.unload_scope(scope.scope)
+            }
         }
     }
 }
 
 /// Render the same geometry with each finish. The implicit default must match
 /// explicit Standard and a metal must respond to roughness under the sky.
-pub fn case_materials(s: sdl3.Session) needs { sdl3.Raw, std.test.Asserts } fails { core.Diagnostic } {
+pub fn case_materials(s: sdl3.Session) needs { sdl3.Raw, std.test.Asserts, std.sys.Fs } fails { core.Diagnostic } {
     assert s.resize_headless(128u32, 128u32)
     provide { sdl3.Gpu(s.handle) } {
         let gfx = render.Session.open(render.Look {})?
@@ -99,7 +124,7 @@ pub fn case_materials(s: sdl3.Session) needs { sdl3.Raw, std.test.Asserts } fail
             assert farthest(made[0], made[2]) > 12 && farthest(made[0], made[3]) > 12
             assert farthest(made[4], made[5]) > 12
             let explicit = platform.Render.add_material(platform.Standard {}.desc())
-            let paired = platform.Render.add_surface_pair(render.MESH_VERT, [])
+            let paired = platform.Render.add_surface_pair(cooked("lift").view_of(), [])
             let custom = platform.Render.add_material(platform.MaterialDesc { surface: paired.raw, p2: 0.9f32, p4: 0.7f32 })
             assert paired.valid() && custom.valid()
             for (finish, expected) in [(render.Finish.Standard, 0u64), (render.Finish.Stylised, 2u64), (render.Finish.Unlit, 3u64)] {
