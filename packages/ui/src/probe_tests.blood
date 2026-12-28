@@ -1,0 +1,849 @@
+namespace ui
+
+/// Two rows with a button of one name each, the engine's controls, one that is off, and a label that is too long.
+priv fn probe_page(mut v: View<StageMsg>, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(800.0f32, 600.0f32, Insets.zero())
+    top(mut v) { mut v =>
+        v.col("page", Box { gap: 10.0f32 }) { mut v =>
+            v.row("left", Box { gap: 10.0f32 }) { mut v =>
+                v.text("head", "Sound", Style.plain())
+                v.button("go", "Open", sized(100.0f32, 40.0f32), .A)
+            }
+            v.row("right", Box { gap: 10.0f32 }) { mut v => v.button("go", "Open", sized(100.0f32, 40.0f32), .B) }
+            v.toggle("flip", "Shake", true, .C)
+            v.stepper("step", "Quality", "High", .Set(1u32), .Set(2u32))
+            v.slider("slide", "Sound", "", 0.2f32, 0.1f32, { x => .Set(std.f32.round(x * 100.0f32).to_u32()) })
+            v.custom_stepper("off", sized(100.0f32, 40.0f32), .None, .None) { mut v => v.text("t", "Locked", Style.plain()) }
+            v.pressable("card", sized(200.0f32, 40.0f32), .D) { mut v => v.text("name", "Harbour", Style.plain()) }
+            v.button("long", "A label that is much wider than its box", sized(40.0f32, 30.0f32), .D)
+        }
+    }
+    v.finish_draws(seats, mut msgs)
+    msgs
+}
+
+/// The code a click is refused with, or nothing.
+priv fn probe_refusal(v: View<StageMsg>, q: ProbeQuery, part: Option<Part> = .None, allow_partial: bool = false) -> str {
+    try { let _ = v.probe_click(q, part, allow_partial)?; "" } catch { d => { assert !d.fix.is_empty() && !d.expected.is_empty() && !d.path.is_empty(); d.code } }
+}
+priv fn probe_step_refusal(v: View<StageMsg>, q: ProbeQuery, allow_partial: bool = false) -> str { try { let _ = v.probe_step(q, allow_partial)?; "" } catch { d => { assert !d.fix.is_empty(); d.code } } }
+priv fn probe_button(name: str, seat: u32 = 0u32) -> ProbeQuery { ProbeQuery { name: name.clone(), role: .Some(.Button), seat } }
+
+test "a widget is found by its words and pressed by a real click" {
+    let v = stage_view()
+    assert probe_page(mut v, [SeatNav { active: true }]).is_empty()
+    for (name, role, want) in [("Shake", ProbeRole.Toggle, StageMsg.C), ("Harbour", .Button, .D)] {
+        // The text in the control is not one more of that name.
+        let q = ProbeQuery { name: name.clone() }
+        let found = v.probe(q) ?? ProbeFound {}
+        assert found.role == role && found.sight == .Full && found.focusable && found.block == .None
+        assert v.dump_tree().nodes[found.node].id == found.id && near_rect(v.dump_tree().nodes[found.node].screen, found.screen)
+        let nav = v.probe_click(q) ?? SeatNav {}
+        assert probe_page(mut v, [nav]) == [want].to_vec() && v.ctx.sent[0].id == found.id
+    }
+}
+
+test "of two widgets with one name neither is meant until the query says which" {
+    let v = stage_view()
+    let _ = probe_page(mut v, [SeatNav { active: true }])
+    assert probe_refusal(v, probe_button("Open")) == "ui.probe_several" && probe_refusal(v, ProbeQuery { name: "Sound" }) == "ui.probe_several"
+    let all: Vec<ProbeFound> = []
+    let listed = try { v.probe_all(probe_button("Open"), mut all)?; true } catch { core.Diagnostic { .. } => false }
+    assert listed && all.len() == 2 && all[0].id == probe_id(["top", "page", "left", "go"]) && all[1].id == probe_id(["top", "page", "right", "go"])
+    for (row, want) in [("left", StageMsg.A), ("right", StageMsg.B)] {
+        let around = hash_key(probe_id(["top", "page"]), row)
+        let nav = v.probe_click(ProbeQuery { name: "Open", role: .Some(.Button), within: around }) ?? SeatNav {}
+        assert probe_page(mut v, [nav]) == [want].to_vec()
+        let by_id = v.probe_click(ProbeQuery { id: hash_key(around, "go") }) ?? SeatNav {}
+        assert probe_page(mut v, [by_id]) == [want].to_vec()
+    }
+    assert (v.probe(ProbeQuery { name: "Sound", role: .Some(.Slider) }) ?? ProbeFound {}).id == probe_id(["top", "page", "slide"])
+}
+
+test "a stepper and a slider are clicked at a part" {
+    let v = stage_view()
+    let _ = probe_page(mut v, [SeatNav { active: true }])
+    let (step, slide) = (ProbeQuery { name: "Quality" }, ProbeQuery { role: .Some(.Slider) })
+    assert probe_refusal(v, step) == "ui.probe_part" && probe_refusal(v, slide) == "ui.probe_part" && probe_refusal(v, slide, .Some(.More)) == "ui.probe_part"
+    for (part, want) in [(Part.Less, StageMsg.Set(1u32)), (Part.More, StageMsg.Set(2u32))] {
+        let nav = v.probe_click(step, .Some(part)) ?? SeatNav {}
+        assert probe_page(mut v, [nav]) == [want].to_vec()
+    }
+    // What the mouse does to a slider comes a frame later.
+    let nav = v.probe_click(slide, .Some(.Track)) ?? SeatNav {}
+    assert nav.mouse_clicked && probe_page(mut v, [nav]).is_empty()
+    assert probe_page(mut v, [SeatNav { active: true }]) == [StageMsg.Set(50u32)].to_vec()
+}
+
+test "what is no control, does nothing or is not there is refused" {
+    let v = stage_view()
+    assert probe_refusal(v, probe_button("Open")) == "ui.probe_unfinished"
+    let _ = probe_page(mut v, [SeatNav { active: true }])
+    assert probe_refusal(v, ProbeQuery { name: "Locked" }) == "ui.probe_disabled" && probe_step_refusal(v, ProbeQuery { name: "Locked" }) == "ui.probe_disabled"
+    assert probe_refusal(v, ProbeQuery { id: probe_id(["top", "page", "left", "head"]) }) == "ui.probe_not_control"
+    assert probe_refusal(v, ProbeQuery {}) == "ui.probe_query" && probe_refusal(v, probe_button("Open", 4u32)) == "ui.probe_query"
+    assert probe_refusal(v, probe_button("open")) == "ui.probe_none" && probe_refusal(v, probe_button("High")) == "ui.probe_none"
+    // A frame that has only begun has no places.
+    v.begin(800.0f32, 600.0f32, Insets.zero())
+    assert probe_refusal(v, probe_button("Open")) == "ui.probe_unfinished"
+}
+
+test "whether a line fits is measured, and what was cut before is told by its maker" {
+    let v = stage_view()
+    let _ = probe_page(mut v, [SeatNav { active: true }])
+    let long = v.probe(ProbeQuery { id: probe_id(["top", "page", "long"]) }) ?? ProbeFound {}
+    let head = v.probe(ProbeQuery { id: probe_id(["top", "page", "left", "head"]) }) ?? ProbeFound {}
+    let slide = v.probe(ProbeQuery { role: .Some(.Slider) }) ?? ProbeFound {}
+    assert long.text == .Overflows && long.sight == .Full && head.text == .Fits && slide.text == .Unknown
+    assert head.with_truncated(true).text == .Truncated && slide.with_truncated(false).text == .Fits && long.with_truncated(false).text == .Overflows
+}
+
+test "a row out of sight is not clicked, and one that is cut off only when that is allowed" {
+    let (v, list) = (stage_view(), ScrollState { y: 25.0f32 })
+    // Nobody is there, so the list stays where the game put it.
+    let _ = rows(mut v, mut list, [SeatNav {}])
+    for (i, sight) in [(0u32, ProbeSight.Partial), (1u32, .Full), (4u32, .Partial), (5u32, .Hidden), (9u32, .Hidden)] {
+        let found = v.probe(ProbeQuery { id: row_id(i) }) ?? ProbeFound {}
+        assert found.id == row_id(i) && found.sight == sight
+    }
+    assert probe_refusal(v, probe_button("9")) == "ui.probe_hidden" && probe_refusal(v, probe_button("9"), .None, true) == "ui.probe_hidden"
+    assert probe_refusal(v, probe_button("4")) == "ui.probe_partial"
+    let cut = v.probe(probe_button("4")) ?? ProbeFound {}
+    assert near_rect(cut.screen, core.Rect.new(50.0f32, 195.0f32, 300.0f32, 50.0f32)) && near_rect(cut.shown, core.Rect.new(50.0f32, 195.0f32, 300.0f32, 25.0f32))
+    let nav = v.probe_click(probe_button("4"), .None, true) ?? SeatNav {}
+    assert nav.mouse_y < 220.0f32 && rows(mut v, mut list, [nav]) == [StageMsg.Set(4u32)].to_vec()
+}
+
+test "a pad goes to a row out of sight, step by step, and presses it" {
+    let (v, list, pressed, frames) = (stage_view(), ScrollState {}, Vec.new<StageMsg>(), 0u64)
+    let _ = rows(mut v, mut list, [SeatNav {}])
+    assert (v.probe_step(probe_button("6")) ?? ProbeStep.There) == .Wait
+    while pressed.is_empty() && frames < 12 {
+        let nav = (v.probe_step(probe_button("6")) ?? ProbeStep.Wait).nav(v, true)
+        pressed = rows(mut v, mut list, [nav])
+        frames += 1
+    }
+    assert pressed == [StageMsg.Set(6u32)].to_vec() && v.ctx.focus[0] == row_id(6u32)
+    assert (v.probe(probe_button("6")) ?? ProbeFound {}).sight == .Full && (v.probe_step(probe_button("6")) ?? ProbeStep.Wait) == .There
+}
+
+/// A pane of seat 1 with two buttons, beside a button for everybody.
+priv fn probe_seats(mut v: View<StageMsg>, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("all", core.Rect.new(0.0f32, 0.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("a", "Shared", FILLED, .A) }
+    v.pane("one", core.Rect.new(200.0f32, 0.0f32, 100.0f32, 100.0f32), .Some(1u32)) { mut v =>
+        v.col("c", Box { gap: 10.0f32 }) { mut v => v.button("b", "First", sized(100.0f32, 40.0f32), .B); v.button("c", "Second", sized(100.0f32, 40.0f32), .C) }
+    }
+    v.finish_draws(seats, mut msgs)
+    msgs
+}
+
+test "a widget of another seat is refused, and its own seat gets there with a pad" {
+    let v = stage_view()
+    let rest = SeatNav { active: true }
+    let _ = probe_seats(mut v, [rest, rest])
+    assert probe_refusal(v, probe_button("Second")) == "ui.probe_other_seat" && probe_step_refusal(v, probe_button("Second")) == "ui.probe_other_seat"
+    assert probe_refusal(v, probe_button("Second", 1u32)) == "ui.probe_no_mouse"
+    let (pressed, frames) = (Vec.new<StageMsg>(), 0u64)
+    while pressed.is_empty() && frames < 6 {
+        let nav = (v.probe_step(probe_button("Second", 1u32)) ?? ProbeStep.Wait).nav(v, true)
+        pressed = probe_seats(mut v, [rest, nav])
+        frames += 1
+    }
+    assert pressed == [StageMsg.C].to_vec() && v.ctx.sent[0].seat == 1u32
+}
+
+test "what lies under a dialog, or has another seat on it, is refused" {
+    let (v, st, st2) = (stage_view(), DialogState {}, DialogState {})
+    let rest = SeatNav { active: true }
+    let _ = page(mut v, true, mut st, false, mut st2, true, two(rest, rest))
+    assert probe_refusal(v, probe_button("A")) == "ui.probe_dialog" && probe_step_refusal(v, probe_button("A", 1u32)) == "ui.probe_dialog"
+    let nav = v.probe_click(probe_button("NO")) ?? SeatNav {}
+    assert page(mut v, true, mut st, false, mut st2, true, two(nav, rest)) == [StageMsg.Set(2u32)].to_vec()
+    let w = stage_view()
+    let _ = cards(mut w, ALONE, .None, idle(2))
+    assert probe_refusal(w, ProbeQuery { id: card_id(1u32) }) == "ui.probe_taken" && probe_refusal(w, ProbeQuery { id: card_id(2u32) }).is_empty()
+}
+
+/// One button of 100 by 100 in a transform about its middle, in a clip as large as itself or in none, at (150, 100).
+priv fn probe_turned(mut v: View<StageMsg>, t: core.Transform2D, clipped: bool, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    let mid = core.V2.new(0.5f32, 0.5f32)
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.anchor("a", .Center, Insets.zero()) { mut v =>
+        if clipped { v.clip_rect("c", sized(100.0f32, 100.0f32)) { mut v => v.transform("t", t, mid) { mut v => v.button("b", "", sized(100.0f32, 100.0f32), .A) } } }
+        else { v.transform("t", t, mid) { mut v => v.button("b", "", sized(100.0f32, 100.0f32), .A) } }
+    }
+    v.finish_draws(seats, mut msgs)
+    msgs
+}
+
+test "what shows of a turned widget is told only where its box can tell" {
+    let (v, q) = (stage_view(), ProbeQuery { role: .Some(.Button) })
+    let turned = core.Transform2D.rotate_deg(45.0f32)
+    for (t, clipped, sight, refusal) in [
+        (turned, false, ProbeSight.Full, ""),
+        (core.Transform2D.rotate_deg(90.0f32), true, .Full, ""),
+        // In a clip of its own size, the box around it reaches out, and its corners may.
+        (turned, true, .Unsure, "ui.probe_unsure"),
+        (core.Transform2D.scale(2.0f32, 2.0f32), true, .Partial, "ui.probe_partial"),
+        (core.Transform2D.translate(300.0f32, 0.0f32), true, .Hidden, "ui.probe_hidden"),
+        (core.Transform2D.scale(0.0f32, 1.0f32), false, .Hidden, "ui.probe_flat"),
+    ] {
+        let _ = probe_turned(mut v, t, clipped, [])
+        assert (v.probe(q) ?? ProbeFound {}).sight == sight && probe_refusal(v, q) == refusal
+        if sight == .Hidden { continue }
+        let nav = v.probe_click(q, .None, true) ?? SeatNav {}
+        assert probe_turned(mut v, t, clipped, [nav]) == [StageMsg.A].to_vec()
+    }
+}
+
+test "a widget in a shape is clicked only where the shape leaves it" {
+    let (v, q, nav) = (stage_view(), ProbeQuery { role: .Some(.Button) }, SeatNav {})
+    for frame in 0..2 {
+        let msgs = Vec.new<StageMsg>()
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        top(mut v) { mut v => v.clip_shape("m", sized(100.0f32, 100.0f32), corner_shape) { mut v => v.button("b", "", FILLED, .A) } }
+        v.finish_draws([nav], mut msgs)
+        if frame == 1 { assert msgs == [StageMsg.A].to_vec(); break }
+        assert (v.probe(q) ?? ProbeFound {}).sight == .Unsure && probe_refusal(v, q) == "ui.probe_unsure"
+        nav = v.probe_click(q, .None, true) ?? SeatNav {}
+    }
+}
+
+test "a widget under another control is not clicked through it" {
+    let (v, msgs) = (stage_view(), Vec.new<StageMsg>())
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("under", core.Rect.new(0.0f32, 0.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("b", "Under", FILLED, .A) }
+    v.pane("over", core.Rect.new(0.0f32, 0.0f32, 200.0f32, 80.0f32), .None) { mut v => v.button("b", "Over", FILLED, .B) }
+    v.finish_draws([], mut msgs)
+    assert probe_refusal(v, probe_button("Under")) == "ui.probe_covered" && probe_refusal(v, probe_button("Over")).is_empty()
+}
+
+test "a widget on its way is clicked once it is there" {
+    let (v, st, msgs, q) = (stage_view(), Motions {}, Vec.new<StageMsg>(), ProbeQuery { role: .Some(.Button) })
+    let (a, b) = (rc(0.0f32, 0.0f32, 100.0f32, 50.0f32), rc(200.0f32, 100.0f32, 100.0f32, 50.0f32))
+    card_frame(mut v, mut st, msec(0i64), a, even_glide(), [], mut msgs)
+    card_frame(mut v, mut st, msec(100i64), b, even_glide(), [], mut msgs)
+    card_frame(mut v, mut st, msec(600i64), b, even_glide(), [], mut msgs)
+    assert (v.probe(q) ?? ProbeFound {}).moving && probe_refusal(v, q) == "ui.probe_moving"
+    card_frame(mut v, mut st, msec(1200i64), b, even_glide(), [], mut msgs)
+    let nav = v.probe_click(q) ?? SeatNav {}
+    card_frame(mut v, mut st, msec(1200i64), b, even_glide(), [nav], mut msgs)
+    assert msgs == [StageMsg.A].to_vec()
+}
+
+test "what a player wrote is no name, and no text of the view is in a refusal" {
+    let (v, name, st) = (stage_view(), TextBuf.new("private words"), DialogState {})
+    let _ = covered(mut v, mut name, platform.InputFrame {}, false, mut st, [SeatNav { active: true }])
+    assert probe_refusal(v, ProbeQuery { name: "private words" }) == "ui.probe_none"
+    let said = try { let _ = v.probe(ProbeQuery { name: "Send" })?; "" } catch { d => std.json.encode(d) }
+    assert said.contains("ui.probe_none") && !said.contains("private") && !said.contains("Sound")
+    // It is found by what it is, and a click opens it.
+    let nav = v.probe_click(ProbeQuery { role: .Some(.TextBox), keyboard: .Some(0u32) }) ?? SeatNav {}
+    let _ = covered(mut v, mut name, platform.InputFrame {}, false, mut st, [nav])
+    assert v.editing() is .Some(_) && probe_step_refusal(v, ProbeQuery { name: "Sound" }) == "ui.probe_writing"
+}
+
+// -------- What review found --------
+
+/// A card with a button on it, and beside it a button of the same name, or of another.
+priv fn probe_nested(mut v: View<StageMsg>, beside: str, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v =>
+        v.row("r", Box { gap: 10.0f32 }) { mut v =>
+            v.pressable("card", sized(200.0f32, 100.0f32), .A) { mut v => v.button("del", "Delete", sized(80.0f32, 30.0f32), .B) }
+            v.button("del", beside, sized(80.0f32, 30.0f32), .C)
+        }
+    }
+    v.finish_draws(seats, mut msgs)
+    msgs
+}
+
+test "a button on a card is one more of its name, and is pressed itself" {
+    let (v, q) = (stage_view(), ProbeQuery { name: "Delete" })
+    let _ = probe_nested(mut v, "Delete", [SeatNav { active: true }])
+    assert probe_refusal(v, q) == "ui.probe_several" && probe_step_refusal(v, q) == "ui.probe_several"
+    let _ = probe_nested(mut v, "Keep", [SeatNav { active: true }])
+    let nav = v.probe_click(q) ?? SeatNav {}
+    assert probe_nested(mut v, "Keep", [nav]) == [StageMsg.B].to_vec()
+}
+
+test "of two controls with one id neither is clicked" {
+    let (v, msgs) = (stage_view(), Vec.new<StageMsg>())
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.col("c", Box {}) { mut v => v.button("b", "One", sized(100.0f32, 40.0f32), .A); v.button("b", "Two", sized(100.0f32, 40.0f32), .B) } }
+    v.finish_draws([SeatNav { active: true }], mut msgs)
+    assert probe_refusal(v, probe_button("One")) == "ui.probe_same_id" && probe_refusal(v, probe_button("Two")) == "ui.probe_same_id" && probe_step_refusal(v, probe_button("Two")) == "ui.probe_same_id"
+}
+
+/// A button in sight, and one around (-1000, -1000), where a `SeatNav` has its mouse when nobody says where it is.
+priv fn probe_far(mut v: View<StageMsg>, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("near", core.Rect.new(0.0f32, 0.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("a", "Near", FILLED, .A) }
+    v.pane("far", core.Rect.new(0.0f32, 0.0f32, 100.0f32, 100.0f32), .None) { mut v =>
+        v.transform("t", core.Transform2D.translate(-1050.0f32, -1050.0f32), core.V2 {}) { mut v => v.button("b", "Far", sized(100.0f32, 100.0f32), .B) }
+    }
+    v.finish_draws(seats, mut msgs)
+    msgs
+}
+
+test "a confirm leaves the mouse where it is, and presses nothing out of sight" {
+    let (v, w, rest) = (stage_view(), stage_view(), SeatNav { active: true, mouse_x: 300.0f32, mouse_y: 200.0f32 })
+    let _ = probe_far(mut w, [rest])
+    // What happened with a mouse that nobody placed: it came to the far button first.
+    assert probe_far(mut w, [confirm()]) == [StageMsg.B].to_vec()
+    let _ = probe_far(mut v, [rest])
+    let step = v.probe_step(probe_button("Near")) ?? ProbeStep.Wait
+    let nav = step.nav(v, true)
+    assert step == .There && nav.confirm && nav.mouse_x == 300.0f32 && nav.mouse_y == 200.0f32
+    assert probe_far(mut v, [nav]) == [StageMsg.A].to_vec() && v.ctx.sent[0].id == hash_key(hash_key(1u64, "near"), "a")
+    assert probe_step_refusal(v, probe_button("Far")) == "ui.probe_hidden"
+}
+
+/// One turned button of this size.
+priv fn probe_thin(mut v: View<StageMsg>, w: f32, h: f32, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.anchor("a", .Center, Insets.zero()) { mut v => v.transform("t", core.Transform2D.rotate_deg(45.0f32), core.V2.new(0.5f32, 0.5f32)) { mut v => v.button("b", "", sized(w, h), .A) } }
+    v.finish_draws(seats, mut msgs)
+    msgs
+}
+
+test "what has no area is hidden, however it is turned" {
+    for (w, h, sight, refusal) in [(0.0f32, 40.0f32, ProbeSight.Hidden, "ui.probe_hidden"), (0.02f32, 40.0f32, .Hidden, "ui.probe_hidden"), (10.0f32, 40.0f32, .Full, "")] {
+        let (v, q) = (stage_view(), ProbeQuery { role: .Some(.Button) })
+        let _ = probe_thin(mut v, w, h, [SeatNav { active: true }])
+        // The view itself lets a pad press it, so the probe has to refuse.
+        let found = v.probe(q) ?? ProbeFound {}
+        assert found.focused && found.screen.w > 1.0f32 && found.sight == sight
+        assert probe_refusal(v, q) == refusal && probe_step_refusal(v, q) == refusal && probe_refusal(v, q, .None, true) == refusal && probe_step_refusal(v, q, true) == refusal
+        assert probe_thin(mut v, w, h, [confirm()]) == [StageMsg.A].to_vec()
+    }
+}
+
+/// A stepper of 300 whose left 100 are cut off, with its More arrow in sight.
+priv fn probe_cut_stepper(mut v: View<StageMsg>, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.clip_rect("cut", sized(200.0f32, 60.0f32)) { mut v => v.transform("t", core.Transform2D.translate(-100.0f32, 0.0f32), core.V2 {}) { mut v =>
+        v.custom_stepper("s", sized(300.0f32, 40.0f32), .Some(StageMsg.A), .Some(StageMsg.B)) { mut v =>
+            v.row("r", Box { w: .Fill, h: .Fill }) { mut v =>
+                v.part("less", .Less, sized(60.0f32, 40.0f32)) { mut v => v.text("t", "<", Style.plain()) }
+                v.rect("mid", Box { w: .Fill, h: .Fill })
+                v.part("more", .More, sized(60.0f32, 40.0f32)) { mut v => v.text("t", ">", Style.plain()) }
+            }
+        }
+    } } }
+    v.finish_draws(seats, mut msgs)
+    msgs
+}
+
+test "a part in sight of a control that is cut off is clicked only when that is allowed" {
+    let (v, q) = (stage_view(), ProbeQuery { role: .Some(.Stepper) })
+    let _ = probe_cut_stepper(mut v, [SeatNav { active: true }])
+    assert (v.probe(q) ?? ProbeFound {}).sight == .Partial && probe_refusal(v, q, .Some(.More)) == "ui.probe_partial" && probe_step_refusal(v, q) == "ui.probe_partial"
+    assert probe_refusal(v, q, .Some(.Less), true) == "ui.probe_hidden"
+    let nav = v.probe_click(q, .Some(.More), true) ?? SeatNav {}
+    assert probe_cut_stepper(mut v, [nav]) == [StageMsg.B].to_vec()
+}
+
+/// A button, and one that a clip cuts in half for good, on the page or in a list.
+priv fn probe_half(mut v: View<StageMsg>, mut list: ScrollState, in_list: bool, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("p", core.Rect.new(0.0f32, 0.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("a", "Whole", FILLED, .A) }
+    v.pane("q", core.Rect.new(0.0f32, 100.0f32, 200.0f32, 100.0f32), .None) { mut v =>
+        if in_list { v.scroll("l", Box { w: .Fill, h: .Fill }, mut list) { mut v => top(mut v) { mut v => v.clip_rect("cut", sized(50.0f32, 40.0f32)) { mut v => v.button("b", "Half", sized(100.0f32, 40.0f32), .B) } } } }
+        else { top(mut v) { mut v => v.clip_rect("cut", sized(50.0f32, 40.0f32)) { mut v => v.button("b", "Half", sized(100.0f32, 40.0f32), .B) } } }
+    }
+    v.finish_draws(seats, mut msgs)
+    msgs
+}
+
+test "a pad does not set out for what stays cut off, in a list or not" {
+    for in_list in [false, true] {
+        let (v, list, pressed, frames) = (stage_view(), ScrollState {}, Vec.new<StageMsg>(), 0u64)
+        let _ = probe_half(mut v, mut list, in_list, [SeatNav {}])
+        // Before it has a focus, and from the other button.
+        assert probe_step_refusal(v, probe_button("Half")) == "ui.probe_partial"
+        let _ = probe_half(mut v, mut list, in_list, [SeatNav { active: true }])
+        assert probe_step_refusal(v, probe_button("Half")) == "ui.probe_partial" && probe_step_refusal(v, probe_button("Whole")).is_empty()
+        while pressed.is_empty() && frames < 4 {
+            let nav = (v.probe_step(probe_button("Half"), true) ?? ProbeStep.Wait).nav(v, true)
+            pressed = probe_half(mut v, mut list, in_list, [nav])
+            frames += 1
+        }
+        assert pressed == [StageMsg.B].to_vec()
+    }
+}
+
+/// A button, and a list of `size` at `at` in a clip of `cut`, with one button of 100 by 40 or, with a gap, a second one after it.
+priv fn probe_walled(mut v: View<StageMsg>, mut list: ScrollState, at: core.V2, cut: core.V2, size: core.V2, across: bool, gap: f32, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("home", core.Rect.new(200.0f32, 100.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("a", "Home", FILLED, .A) }
+    v.pane("q", core.Rect.new(at.x, at.y, 100.0f32, 100.0f32), .None) { mut v => top(mut v) { mut v => v.clip_rect("cut", sized(cut.x, cut.y)) { mut v =>
+        v.scroll("l", sized(size.x, size.y), mut list) { mut v => probe_pair(mut v, across, gap) }
+    } } }
+    v.finish_draws(seats, mut msgs)
+    msgs
+}
+priv fn probe_pair(mut v: View<StageMsg>, across: bool, gap: f32) {
+    if across { v.row("c", Box { gap }) { mut v => probe_near_far(mut v, gap > 0.0f32) } } else { v.col("c", Box { gap }) { mut v => probe_near_far(mut v, gap > 0.0f32) } }
+}
+priv fn probe_near_far(mut v: View<StageMsg>, both: bool) {
+    v.button("near", "Near", sized(100.0f32, 40.0f32), .B)
+    if both { v.button("far", "Far", sized(100.0f32, 40.0f32), .C) }
+}
+
+test "a pad does not set out for what a list without room leaves cut off" {
+    let whole = core.V2.new(100.0f32, 40.0f32)
+    for (at, cut) in [
+        // Over the right and the bottom edge of the target, and in a clip that is narrower or lower than the list.
+        (core.V2.new(350.0f32, 0.0f32), whole), (core.V2.new(0.0f32, 280.0f32), whole),
+        (core.V2 {}, core.V2.new(50.0f32, 40.0f32)), (core.V2 {}, core.V2.new(100.0f32, 20.0f32)),
+    ] {
+        let (v, list, pressed, frames, q) = (stage_view(), ScrollState {}, Vec.new<StageMsg>(), 0u64, probe_button("Near"))
+        let _ = probe_walled(mut v, mut list, at, cut, whole, false, 0.0f32, [SeatNav {}])
+        assert (v.probe(q) ?? ProbeFound {}).sight == .Partial && probe_step_refusal(v, q) == "ui.probe_partial"
+        let _ = probe_walled(mut v, mut list, at, cut, whole, false, 0.0f32, [SeatNav { active: true }])
+        assert v.ctx.focus[0] == probe_id(["home", "a"]) && probe_step_refusal(v, q) == "ui.probe_partial"
+        while pressed.is_empty() && frames < 4 {
+            let nav = (v.probe_step(q, true) ?? ProbeStep.Wait).nav(v, true)
+            pressed = probe_walled(mut v, mut list, at, cut, whole, false, 0.0f32, [nav])
+            frames += 1
+        }
+        assert pressed == [StageMsg.B].to_vec()
+    }
+}
+
+test "a pad goes to a row out of sight in a list that has the room, down and across" {
+    for across in [false, true] {
+        let (v, list, pressed, frames, q) = (stage_view(), ScrollState {}, Vec.new<StageMsg>(), 0u64, probe_button("Far"))
+        let size = core.V2.new(100.0f32, 40.0f32)
+        let _ = probe_walled(mut v, mut list, core.V2 {}, size, size, across, 60.0f32, [SeatNav { active: true }])
+        assert (v.probe(q) ?? ProbeFound {}).sight == .Hidden
+        while pressed.is_empty() && frames < 6 {
+            let nav = (v.probe_step(q) ?? ProbeStep.Wait).nav(v, true)
+            pressed = probe_walled(mut v, mut list, core.V2 {}, size, size, across, 60.0f32, [nav])
+            frames += 1
+        }
+        assert pressed == [StageMsg.C].to_vec() && (v.probe(q) ?? ProbeFound {}).sight == .Full
+    }
+}
+
+test "room in a list does not help where a clip around it hides what the list brings in" {
+    // The list brings the far button to its far end, which the clip cuts off, and the near one to its beginning, which shows.
+    for (across, cut, size, scrolled) in [
+        (false, core.V2.new(100.0f32, 50.0f32), core.V2.new(100.0f32, 100.0f32), ScrollState { y: 140.0f32 }),
+        (true, core.V2.new(100.0f32, 40.0f32), core.V2.new(220.0f32, 40.0f32), ScrollState { x: 140.0f32 }),
+    ] {
+        let (v, list) = (stage_view(), ScrollState {})
+        let _ = probe_walled(mut v, mut list, core.V2 {}, cut, size, across, 160.0f32, [SeatNav { active: true }])
+        for partly in [false, true] { assert probe_step_refusal(v, probe_button("Far"), partly) == "ui.probe_hidden" }
+        let (w, end, pressed, frames) = (stage_view(), scrolled, Vec.new<StageMsg>(), 0u64)
+        let _ = probe_walled(mut w, mut end, core.V2 {}, cut, size, across, 160.0f32, [SeatNav {}])
+        assert (w.probe(probe_button("Near")) ?? ProbeFound {}).sight == .Hidden && probe_step_refusal(w, probe_button("Far")) == "ui.probe_hidden"
+        while pressed.is_empty() && frames < 6 {
+            let nav = (w.probe_step(probe_button("Near")) ?? ProbeStep.Wait).nav(w, true)
+            pressed = probe_walled(mut w, mut end, core.V2 {}, cut, size, across, 160.0f32, [nav])
+            frames += 1
+        }
+        assert pressed == [StageMsg.B].to_vec()
+    }
+}
+
+test "room one way does not help what is cut off the other way" {
+    for (across, cut) in [(false, core.V2.new(50.0f32, 40.0f32)), (true, core.V2.new(100.0f32, 20.0f32))] {
+        let (v, list, pressed, frames, q) = (stage_view(), ScrollState {}, Vec.new<StageMsg>(), 0u64, probe_button("Far"))
+        let size = core.V2.new(100.0f32, 40.0f32)
+        let _ = probe_walled(mut v, mut list, core.V2 {}, cut, size, across, 60.0f32, [SeatNav { active: true }])
+        assert probe_step_refusal(v, q) == "ui.probe_hidden"
+        // Half of it will show, which is enough where that is allowed.
+        while pressed.is_empty() && frames < 6 {
+            let nav = (v.probe_step(q, true) ?? ProbeStep.Wait).nav(v, true)
+            pressed = probe_walled(mut v, mut list, core.V2 {}, cut, size, across, 60.0f32, [nav])
+            frames += 1
+        }
+        assert pressed == [StageMsg.C].to_vec() && (v.probe(q) ?? ProbeFound {}).sight == .Partial
+    }
+}
+
+test "a pad goes to a row in a list in a list, also where both are grown" {
+    let (v, outer, inner, pressed, frames, q, nav) = (stage_view(), ScrollState {}, ScrollState {}, Vec.new<StageMsg>(), 0u64, probe_button("Far"), SeatNav { active: true })
+    while pressed.is_empty() && frames < 8 {
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        v.pane("home", core.Rect.new(200.0f32, 100.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("a", "Home", FILLED, .A) }
+        v.pane("q", core.Rect.new(0.0f32, 0.0f32, 100.0f32, 60.0f32), .None) { mut v => v.transform("t", core.Transform2D.scale(2.0f32, 2.0f32), core.V2 {}) { mut v =>
+            v.scroll("outer", sized(100.0f32, 60.0f32), mut outer) { mut v => v.col("c", Box {}) { mut v =>
+                v.rect("space", sized(100.0f32, 200.0f32))
+                v.scroll("inner", sized(100.0f32, 40.0f32), mut inner) { mut v => probe_pair(mut v, true, 60.0f32) }
+            } }
+        } }
+        v.finish_draws([nav], mut pressed)
+        if frames == 0 { assert (v.probe(q) ?? ProbeFound {}).sight == .Hidden }
+        nav = (v.probe_step(q) ?? ProbeStep.Wait).nav(v, true)
+        frames += 1
+    }
+    assert pressed == [StageMsg.C].to_vec() && (v.probe(q) ?? ProbeFound {}).sight == .Full
+}
+
+test "a row on its way to its place in a list is gone to" {
+    let (v, st, list, msgs, q) = (stage_view(), Motions {}, ScrollState {}, Vec.new<StageMsg>(), ProbeQuery { role: .Some(.Button) })
+    for (at, x) in [(0i64, -80.0f32), (100i64, 0.0f32), (600i64, 0.0f32)] {
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        v.pane("p", core.Rect.new(0.0f32, 0.0f32, 100.0f32, 40.0f32), .None) { mut v => v.scroll("l", FILLED, mut list) { mut v =>
+            v.motions("m", FILLED, mut st, msec(at)) { mut v =>
+                v.pane("row", core.Rect.new(x, 0.0f32, 100.0f32, 40.0f32), .None) { mut v => v.glide("g", FILLED, even_glide()) { mut v => v.button("b", "", FILLED, .A) } }
+            }
+        } }
+        v.finish_draws([], mut msgs)
+    }
+    let found = v.probe(q) ?? ProbeFound {}
+    assert found.moving && found.sight == .Partial && probe_step_refusal(v, q).is_empty()
+}
+
+/// A button of 100 by 100, over it one that shows only in a shape, a corner or nothing at all, and one beside them.
+priv fn probe_masked(mut v: View<StageMsg>, some: bool, seats: [SeatNav], plain: bool = false) -> Vec<StageMsg> {
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("p", core.Rect.new(0.0f32, 0.0f32, 100.0f32, 100.0f32), .None) { mut v => v.button("a", "Under", FILLED, .A) }
+    v.pane("r", core.Rect.new(200.0f32, 0.0f32, 100.0f32, 100.0f32), .None) { mut v => v.button("c", "Beside", FILLED, .C) }
+    v.pane("q", core.Rect.new(0.0f32, 0.0f32, 100.0f32, 100.0f32), .None) { mut v =>
+        v.clip_shape("m", sized(100.0f32, 100.0f32), { mut c => if some { corner_shape(mut c) } }) { mut v => v.button("b", "Over", FILLED, .B) }
+    }
+    end_frame(mut v, plain, seats)
+}
+
+test "a shape is asked where it was drawn, for what is in it and for what is under it" {
+    for plain in [false, true] {
+        let v = stage_view()
+        let _ = probe_masked(mut v, true, [SeatNav { active: true }], plain)
+        let over = v.probe_click(probe_button("Over"), .None, true) ?? SeatNav {}
+        assert probe_masked(mut v, true, [over], plain) == [StageMsg.B].to_vec()
+        // Where the shape leaves off, the other one is on top.
+        let under = v.probe_click(probe_button("Under")) ?? SeatNav {}
+        assert under.mouse_x + under.mouse_y > 100.0f32 && probe_masked(mut v, true, [under], plain) == [StageMsg.A].to_vec()
+    }
+}
+
+test "a control that a shape hides altogether is not confirmed, also where partial ones are allowed" {
+    for plain in [false, true] {
+        let v = stage_view()
+        let _ = probe_masked(mut v, false, [SeatNav { active: true }], plain)
+        assert probe_step_refusal(v, probe_button("Over")) == "ui.probe_unsure" && probe_step_refusal(v, probe_button("Over"), true) == "ui.probe_hidden"
+        v.ctx.focus[0] = probe_id(["q", "m", "b"])
+        let _ = probe_masked(mut v, false, [SeatNav { active: true }], plain)
+        assert (v.probe(probe_button("Over")) ?? ProbeFound {}).focused && probe_step_refusal(v, probe_button("Over"), true) == "ui.probe_hidden"
+        // In a corner some of it is seen.
+        let _ = probe_masked(mut v, true, [SeatNav { active: true }], plain)
+        let step = v.probe_step(probe_button("Over"), true) ?? ProbeStep.Wait
+        let nav = step.nav(v, true)
+        assert step == .There && probe_masked(mut v, true, [nav], plain) == [StageMsg.B].to_vec()
+    }
+}
+
+test "a control that a shape hides altogether is not clicked, and the one under it is" {
+    for plain in [false, true] {
+        let v = stage_view()
+        let _ = probe_masked(mut v, false, [SeatNav { active: true }], plain)
+        assert probe_refusal(v, probe_button("Over")) == "ui.probe_unsure" && probe_refusal(v, probe_button("Over"), .None, true) == "ui.probe_covered"
+        let under = v.probe_click(probe_button("Under")) ?? SeatNav {}
+        assert under.mouse_clicked && probe_masked(mut v, false, [under], plain) == [StageMsg.A].to_vec()
+    }
+}
+
+test "through turned shapes in each other a click goes where the view finds the control, however the frame ended" {
+    let (v, q) = (stage_view(), ProbeQuery { role: .Some(.Button) })
+    for turn in [
+        core.Transform2D {}, core.Transform2D.scale(-1.0f32, 1.0f32), core.Transform2D.scale(1.5f32, 1.5f32), core.Transform2D.rotate_deg(90.0f32),
+        core.Transform2D.rotate_deg(33.0f32).mul(core.Transform2D { a: 1.2f32, c: 0.3f32, d: 0.8f32, tx: 12.0f32, ty: 9.0f32 }),
+    ] {
+        for plain in [false, true] {
+            corners_frame(mut v, turn)
+            let _ = end_frame(mut v, plain, [])
+            assert probe_refusal(v, q) == "ui.probe_unsure"
+            let nav = v.probe_click(q, .None, true) ?? SeatNav {}
+            // The shapes meet in the middle, and a click right on their edges may miss in the next frame: it goes further in.
+            assert nav.mouse_clicked
+            for (dx, dy) in [(0.0f32, 0.0f32), (-0.05f32, 0.0f32), (0.05f32, 0.0f32), (0.0f32, -0.05f32), (0.0f32, 0.05f32)] {
+                assert mouse_on_item(v.ctx, core.V2.new(nav.mouse_x + dx, nav.mouse_y + dy)) == .Some(0u64)
+            }
+            corners_frame(mut v, turn)
+            assert end_frame(mut v, plain, [nav]) == [StageMsg.A].to_vec()
+        }
+    }
+}
+
+test "without the draw list no click is guessed in a shape or under one" {
+    let v = stage_view()
+    v.ctx.focus[0] = probe_id(["q", "m", "b"])
+    let _ = probe_masked(mut v, true, [SeatNav { active: true }])
+    let taken = std.mem.take(mut v.ctx.draws)
+    // The view finds the lower one in its middle now, where the next frame has the upper one again.
+    assert mouse_on_item(v.ctx, core.V2.new(25.0f32, 25.0f32)) == .Some(0u64)
+    assert probe_refusal(v, probe_button("Under")) == "ui.probe_no_draws" && probe_refusal(v, probe_button("Over"), .None, true) == "ui.probe_no_draws"
+    assert probe_step_refusal(v, probe_button("Over"), true) == "ui.probe_no_draws"
+    // No shape has a say in this one.
+    let beside = v.probe_click(probe_button("Beside")) ?? SeatNav {}
+    assert beside.mouse_clicked && beside.mouse_x == 250.0f32
+    // With the list back, all is as before; with a part of it, nothing is.
+    v.ctx.draws = move taken
+    assert probe_refusal(v, probe_button("Under")).is_empty() && probe_refusal(v, probe_button("Over"), .None, true).is_empty()
+    v.ctx.draws.verts.clear()
+    assert probe_refusal(v, probe_button("Under")) == "ui.probe_no_draws"
+    // The next frame has its own.
+    let _ = probe_masked(mut v, true, [SeatNav { active: true }])
+    let over = v.probe_click(probe_button("Over"), .None, true) ?? SeatNav {}
+    assert probe_masked(mut v, true, [over]) == [StageMsg.B].to_vec()
+    // After `finish` the shapes are not in that list, and do not go with it.
+    let _ = probe_masked(mut v, true, [SeatNav { active: true }], true)
+    v.ctx.draws.clear()
+    let kept = v.probe_click(probe_button("Over"), .None, true) ?? SeatNav {}
+    assert probe_masked(mut v, true, [kept], true) == [StageMsg.B].to_vec()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn probe_warm_shape(v: View<StageMsg>, q: ProbeQuery) -> SeatNav { v.probe_click(q, .None, true) ?? SeatNav {} }
+
+test "a probe through a shape allocates nothing, however the frame ended" {
+    for plain in [false, true] {
+        let v = stage_view()
+        let _ = probe_masked(mut v, true, [SeatNav { active: true }], plain)
+        assert probe_warm_shape(v, probe_button("Over")).mouse_clicked && probe_warm_shape(v, probe_button("Under")).mouse_clicked
+    }
+}
+
+test "a text box is used only by the seat that has the keys" {
+    let (v, kept, name, none, rest) = (stage_view(), Writing {}, TextBuf {}, platform.InputFrame {}, SeatNav { active: true })
+    let ask = ProbeQuery { role: .Some(.TextBox) }
+    // The keys are seat 1's: seat 0 gets the focus and does not write.
+    let _ = entry(mut v, mut kept, mut name, none, [rest, rest], 1u32)
+    let _ = entry(mut v, mut kept, mut name, none, [confirm(), rest], 1u32)
+    assert (v.probe(ask) ?? ProbeFound {}).focused && v.editing() is .None
+    for q in [ask.clone(), ProbeQuery { role: .Some(.TextBox), keyboard: .Some(1u32) }] { assert probe_refusal(v, q) == "ui.probe_no_keyboard" && probe_step_refusal(v, q) == "ui.probe_no_keyboard" }
+    let nav = (v.probe_step(ProbeQuery { role: .Some(.TextBox), seat: 1u32, keyboard: .Some(1u32) }) ?? ProbeStep.Wait).nav(v, true)
+    let _ = entry(mut v, mut kept, mut name, none, [rest, nav], 1u32)
+    assert kept.box_of(1u32) == box_id() && kept.box_of(0u32) == 0u64
+    // Nobody has keys, and nobody says so.
+    let (w, idle) = (stage_view(), Writing {})
+    let _ = entry(mut w, mut idle, mut name, none, [rest], 0u32, false)
+    assert probe_refusal(w, ask) == "ui.probe_no_keyboard"
+}
+
+// -------- What belongs to a text box, and lists that take the focus --------
+
+/// Marks what was declared last with a node, as what belongs to a text box is marked.
+priv fn probe_mark(mut v: View<StageMsg>, to: u32) { let i = v.ctx.nodes.len() - 1; v.ctx.nodes[i].extra = to }
+
+/// A button that sends nothing and is marked with a node.
+priv fn probe_silent(mut v: View<StageMsg>, to: u32) {
+    v.button("clear", "Clear", sized(80.0f32, 40.0f32), .A)
+    let k = v.ctx.focus_items.len() - 1
+    v.ctx.focus_items[k].press = .None
+    probe_mark(mut v, to)
+}
+
+/// A text box, a button that belongs to it, and an ordinary button. `owner` alone may have the box.
+priv fn probe_search(mut v: View<StageMsg>, mut name: TextBuf, owner: Option<u32>, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v =>
+        v.row("find", Box { gap: 10.0f32 }) { mut v =>
+            let _ = v.text_input("box", sized(200.0f32, 40.0f32), mut name)
+            let own = v.ctx.nodes.len().to_u32() - 1u32
+            if owner is .Some(s) { v.own(v.id("box"), s) }
+            probe_silent(mut v, own)
+            v.button("ok", "Save", sized(80.0f32, 40.0f32), .B)
+        }
+    }
+    v.finish_draws(seats, mut msgs)
+    msgs
+}
+
+test "a button that works on a text box is a button, and is clicked and confirmed without a message" {
+    let (v, name, rest, q) = (stage_view(), TextBuf.new("harbour"), SeatNav { active: true }, ProbeQuery { name: "Clear" })
+    let clear = probe_id(["top", "find", "clear"])
+    let _ = probe_search(mut v, mut name, .None, [rest])
+    let found = v.probe(q) ?? ProbeFound {}
+    assert found.id == clear && found.role == .Button && found.block == .None && found.focusable && !found.focused
+    let nav = v.probe_click(q) ?? SeatNav {}
+    assert nav.mouse_clicked && probe_search(mut v, mut name, .None, [nav]).is_empty() && v.ctx.focus[0] == clear && v.ctx.hovered == clear
+    let (w, frames) = (stage_view(), 0u64)
+    let _ = probe_search(mut w, mut name, .None, [rest])
+    while (w.probe_step(q) ?? ProbeStep.Wait) != .There && frames < 4 {
+        let step = (w.probe_step(q) ?? ProbeStep.Wait).nav(w, false)
+        assert probe_search(mut w, mut name, .None, [step]).is_empty()
+        frames += 1
+    }
+    let last = (w.probe_step(q) ?? ProbeStep.Wait).nav(w, true)
+    assert last.confirm && probe_search(mut w, mut name, .None, [last]).is_empty() && w.ctx.focus[0] == clear
+    // The ordinary button beside it sends its message, as before.
+    let save = w.probe_click(probe_button("Save")) ?? SeatNav {}
+    assert probe_search(mut w, mut name, .None, [save]) == [StageMsg.B].to_vec()
+}
+
+test "a button whose mark leads to no text box that can be written in does nothing" {
+    let (v, name, q) = (stage_view(), TextBuf {}, probe_button("Clear"))
+    let _ = probe_search(mut v, mut name, .None, [SeatNav { active: true }])
+    let at = (v.probe(q) ?? ProbeFound {}).node
+    let good = v.ctx.nodes[at].extra
+    assert probe_refusal(v, q).is_empty() && good.to_u64() < at
+    // None, the row around it, itself, the button after it, and no node at all.
+    for bad in [0u32, good - 1u32, at.to_u32(), at.to_u32() + 1u32, 9999u32] {
+        v.ctx.nodes[at].extra = bad
+        assert probe_refusal(v, q) == "ui.probe_disabled" && probe_step_refusal(v, q) == "ui.probe_disabled" && (v.probe(q) ?? ProbeFound {}).role == .Button
+    }
+    v.ctx.nodes[at].extra = good
+    // Two controls with the id of the box: nobody can say which of them it works on.
+    let (item, other) = (v.ctx.nodes[good.to_u64()].focus_idx.to_u64(), v.ctx.focus_items.len() - 1)
+    let before = v.ctx.focus_items[other].id
+    v.ctx.focus_items[other].id = v.ctx.focus_items[item].id
+    assert probe_refusal(v, q) == "ui.probe_same_id" && probe_step_refusal(v, q) == "ui.probe_same_id"
+    v.ctx.focus_items[other].id = before
+    assert probe_refusal(v, q).is_empty()
+    v.ctx.focus_items[item].edits = false
+    assert probe_refusal(v, q) == "ui.probe_disabled"
+}
+
+test "a button that works on a text box is refused to a seat that may not have the box" {
+    let (v, name, rest) = (stage_view(), TextBuf {}, SeatNav { active: true })
+    let _ = probe_search(mut v, mut name, .Some(1u32), [rest, rest])
+    assert probe_refusal(v, probe_button("Clear")) == "ui.probe_other_seat" && probe_step_refusal(v, probe_button("Clear")) == "ui.probe_other_seat"
+    assert probe_step_refusal(v, probe_button("Clear", 1u32)).is_empty() && probe_refusal(v, probe_button("Save")).is_empty()
+    // The box lies under a dialog, and the button is in it.
+    let (w, st, msgs) = (stage_view(), DialogState {}, Vec.new<StageMsg>())
+    w.begin(400.0f32, 300.0f32, Insets.zero())
+    w.pane("page", core.Rect.new(0.0f32, 0.0f32, 200.0f32, 40.0f32), .None) { mut v => let _ = v.text_input("box", FILLED, mut name) }
+    let own = w.ctx.nodes.len().to_u32() - 1u32
+    w.dialog("ask", true, mut st, .None) { mut v => v.pane("p", core.Rect.new(0.0f32, 100.0f32, 100.0f32, 40.0f32), .None) { mut v => probe_silent(mut v, own) } }
+    w.finish_draws([rest], mut msgs)
+    assert (w.probe(probe_button("Clear")) ?? ProbeFound {}).block == .Dialog && probe_refusal(w, probe_button("Clear")) == "ui.probe_dialog"
+}
+
+/// A text box whose lines are texts of their own, one of them on a card, beside a button and a label.
+priv fn probe_lines(mut v: View<StageMsg>, mut name: TextBuf, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v =>
+        v.col("form", Box { gap: 10.0f32 }) { mut v =>
+            let _ = v.text_input("box", sized(200.0f32, 30.0f32), mut name)
+            let own = v.ctx.nodes.len().to_u32() - 1u32
+            v.text("line", "Save", Style.plain())
+            probe_mark(mut v, own)
+            v.button("ok", "Save", sized(80.0f32, 30.0f32), .A)
+            v.pressable("card", sized(200.0f32, 60.0f32), .B) { mut v =>
+                v.text("title", "Notes", Style.plain())
+                v.text("line", "private words", Style.plain())
+                probe_mark(mut v, own)
+            }
+            v.text("label", "Harbour", Style.plain())
+        }
+    }
+    v.finish_draws(seats, mut msgs)
+    msgs
+}
+
+test "a line of a text box names neither itself nor what it is in, and is found by its id" {
+    let (v, name, line) = (stage_view(), TextBuf {}, probe_id(["top", "form", "line"]))
+    let _ = probe_lines(mut v, mut name, [SeatNav { active: true }])
+    let nav = v.probe_click(ProbeQuery { name: "Save" }) ?? SeatNav {}
+    assert probe_lines(mut v, mut name, [nav]) == [StageMsg.A].to_vec()
+    let found = v.probe(ProbeQuery { id: line }) ?? ProbeFound {}
+    assert found.id == line && found.role == .Text && found.block == .NotControl && found.sight == .Full
+    let inner = (v.probe(ProbeQuery { id: probe_id(["top", "form", "card", "line"]) }) ?? ProbeFound {}).node
+    let good = v.ctx.nodes[inner].extra
+    // A mark that leads nowhere keeps the words back too.
+    for mark in [good, 9999u32] {
+        v.ctx.nodes[found.node].extra = mark
+        v.ctx.nodes[inner].extra = mark
+        for q in [ProbeQuery { name: "Save", role: .Some(.Text) }, ProbeQuery { name: "Save", id: line }, ProbeQuery { name: "private words" }, probe_button("private words"), ProbeQuery { name: "private words", role: .Some(.Text) }] {
+            assert probe_refusal(v, q) == "ui.probe_none"
+        }
+    }
+    assert (v.probe(ProbeQuery { name: "Harbour" }) ?? ProbeFound {}).role == .Text
+    let card = v.probe_click(ProbeQuery { name: "Notes" }) ?? SeatNav {}
+    assert probe_lines(mut v, mut name, [card]) == [StageMsg.B].to_vec()
+}
+
+/// A list of 200 by 100 in a clip of this height, over a button. It takes the focus itself where `reads` says so.
+priv fn probe_reader(mut v: View<StageMsg>, mut list: ScrollState, reads: bool, cut: f32, mut st: DialogState, open: bool, seats: [SeatNav]) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v =>
+        v.col("page", Box { gap: 10.0f32 }) { mut v =>
+            v.clip_rect("cut", sized(200.0f32, cut)) { mut v =>
+                let (at, id) = (v.ctx.nodes.len(), v.id("read"))
+                v.scroll("read", sized(200.0f32, 100.0f32), mut list) { mut v => v.rect("long", sized(200.0f32, 400.0f32)) }
+                if reads {
+                    v.ctx.nodes[at].focus_idx = v.ctx.focus_items.len().to_i32()
+                    let e = focus_entry(v, id, at)
+                    v.ctx.focus_items.push(e)
+                }
+            }
+            v.button("next", "Next", sized(100.0f32, 40.0f32), .A)
+        }
+    }
+    v.dialog("ask", open, mut st, .None) { mut v => v.pane("p", core.Rect.new(250.0f32, 200.0f32, 100.0f32, 40.0f32), .None) { mut v => v.button("ok", "OK", FILLED, .B) } }
+    v.finish_draws(seats, mut msgs)
+    msgs
+}
+
+test "a list that takes the focus is gone to with a pad, and is not clicked in its middle" {
+    let (v, list, st, rest) = (stage_view(), ScrollState {}, DialogState {}, SeatNav { active: true })
+    let (q, id) = (ProbeQuery { role: .Some(.List) }, probe_id(["top", "page", "cut", "read"]))
+    let _ = probe_reader(mut v, mut list, true, 100.0f32, mut st, false, [rest])
+    v.ctx.focus[0] = probe_id(["top", "page", "next"])
+    let _ = probe_reader(mut v, mut list, true, 100.0f32, mut st, false, [rest])
+    let found = v.probe(q) ?? ProbeFound {}
+    assert found.id == id && found.role == .List && found.focusable && !found.focused && found.block == .None && found.sight == .Full
+    assert probe_refusal(v, q) == "ui.probe_part" && probe_refusal(v, q, .None, true) == "ui.probe_part" && probe_refusal(v, q, .Some(.Track)) == "ui.probe_part"
+    let step = v.probe_step(q) ?? ProbeStep.Wait
+    assert step == .Go(.Up) && probe_reader(mut v, mut list, true, 100.0f32, mut st, false, [step.nav(v, false)]).is_empty()
+    assert v.ctx.focus[0] == id && (v.probe_step(q) ?? ProbeStep.Wait) == .There
+    // Cut off, under a dialog, or one that takes no focus: refused as anything else is.
+    let _ = probe_reader(mut v, mut list, true, 50.0f32, mut st, false, [rest])
+    assert (v.probe(q) ?? ProbeFound {}).sight == .Partial && probe_step_refusal(v, q) == "ui.probe_partial"
+    let _ = probe_reader(mut v, mut list, true, 100.0f32, mut st, true, [rest])
+    assert probe_refusal(v, q) == "ui.probe_dialog" && probe_step_refusal(v, q) == "ui.probe_dialog"
+    let (w, plain, none) = (stage_view(), ScrollState {}, DialogState {})
+    let _ = probe_reader(mut w, mut plain, false, 100.0f32, mut none, false, [rest])
+    let passive = w.probe(q) ?? ProbeFound {}
+    assert passive.role == .List && !passive.focusable && probe_refusal(w, q) == "ui.probe_not_control" && probe_step_refusal(w, q) == "ui.probe_not_control"
+}
+
+test "a list that takes the focus is its own seat's only" {
+    let (v, list, st, rest) = (stage_view(), ScrollState {}, DialogState {}, SeatNav { active: true })
+    let _ = probe_reader(mut v, mut list, true, 100.0f32, mut st, false, [rest, rest])
+    let at = v.ctx.nodes[(v.probe(ProbeQuery { role: .Some(.List) }) ?? ProbeFound {}).node].focus_idx.to_u64()
+    v.ctx.focus_items[at].seats = seat_bit(1u32)
+    assert probe_step_refusal(v, ProbeQuery { role: .Some(.List) }) == "ui.probe_other_seat" && probe_step_refusal(v, ProbeQuery { role: .Some(.List), seat: 1u32 }).is_empty()
+}
+
+test "a probe of a button that works on a text box allocates nothing" {
+    let (v, name) = (stage_view(), TextBuf {})
+    let _ = probe_search(mut v, mut name, .None, [SeatNav { active: true }])
+    let (found, nav) = probe_warm(v, ProbeQuery { name: "Clear" })
+    assert found.block == .None && nav.mouse_clicked
+}
+
+@budget(max_heap_allocs: 0)
+priv fn probe_warm(v: View<StageMsg>, q: ProbeQuery) -> (ProbeFound, SeatNav) { (v.probe(q) ?? ProbeFound {}, v.probe_click(q) ?? SeatNav {}) }
+
+@budget(max_heap_allocs: 0)
+priv fn probe_frame_after(mut v: View<StageMsg>, mut st: DialogState, seats: [SeatNav], mut msgs: Vec<StageMsg>) { shared_draw(mut v, mut st, false, seats, mut msgs) }
+
+test "a probe that finds its widget allocates nothing, nor do the frames after it" {
+    let (v, st, msgs, q) = (stage_view(), DialogState {}, Vec.with_capacity<StageMsg>(8), probe_button("2"))
+    for _ in 0..4 { shared_draw(mut v, mut st, false, [SeatNav { active: true }], mut msgs) }
+    for _ in 0..3 {
+        let (found, nav) = probe_warm(v, q)
+        assert found.sight == .Full && nav.mouse_clicked
+        probe_frame_after(mut v, mut st, [nav], mut msgs)
+        assert msgs.len() == 1 && msgs[0] == .C
+    }
+}
