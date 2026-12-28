@@ -49,17 +49,24 @@ priv fn em_of(st: Style) -> f32 { if st.size > 0.0f32 { st.size } else { st.scal
 /// What the font has not is a question mark.
 priv fn glyph_or(m: text.FontMetrics, ch: u32) -> Option<(u32, text.FontGlyph)> { if m.glyph(ch) is .Some(found) { .Some(found) } else { m.glyph(63u32) } }
 
-/// The width of a line, how far its capitals are above the baseline, and the height of its line.
-priv fn measure_font(m: text.FontMetrics, line: [u8], em: f32) -> (f32, f32, f32) {
-    let (w, at, last) = (0.0f32, 0u64, (0u32, 0u32))
-    while at < line.len() {
-        let (ch, next) = char_at(line, at)
+/// How wide a line is, in ems, that is `wide` before `more` and whose last letter, with its face, is `before`: and its last
+/// letter then. A line that is measured in parts is as wide as one that is measured at once.
+priv fn walk_font(m: text.FontMetrics, more: [u8], wide: f32, before: (u32, u32)) -> (f32, (u32, u32)) {
+    let (w, at, last) = (wide, 0u64, before)
+    while at < more.len() {
+        let (ch, next) = char_at(more, at)
         if glyph_or(m, ch) is .Some((face, g)) {
             w += g.advance + if last.0 == face { m.kern(face, last.1, ch) } else { 0.0f32 }
             last = (face, ch)
         }
         at = next
     }
+    (w, last)
+}
+
+/// The width of a line, how far its capitals are above the baseline, and the height of its line.
+priv fn measure_font(m: text.FontMetrics, line: [u8], em: f32) -> (f32, f32, f32) {
+    let (w, _) = walk_font(m, line, 0.0f32, (0u32, 0u32))
     if m.face(0u32) is .Some(f) { (w * em, f.cap_height * em, (f.ascent + f.descent) * em) } else { (w * em, em * 0.7f32, em) }
 }
 
