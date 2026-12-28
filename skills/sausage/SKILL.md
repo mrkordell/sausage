@@ -105,7 +105,7 @@ Full list: [references/traps.md](references/traps.md).
 
 ## Install
 
-Linux x86-64 (`glibc 2.31+`, Clang 16+, Vulkan or Mesa `lavapipe`):
+Linux x86-64 (`glibc 2.31+`, Clang 16+, Vulkan or Mesa `lavapipe`), and macOS 15+ on Apple silicon (`xcode-select --install`; it draws with Metal):
 
 ```sh
 curl -fsSL https://sausage-engine.org/install.sh | sh

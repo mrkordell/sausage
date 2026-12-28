@@ -21,7 +21,7 @@
 
 > [!WARNING]
 > **Sausage is early pre-alpha (`0.0.1`) and will change a lot, with no backward compatibility before `1.0`.**
-> It targets Blood `0.0.25` and currently supports **Linux x86-64** and **Windows x86-64** (Vulkan).
+> It targets Blood `0.0.25` and currently supports **Linux x86-64**, **Windows x86-64** (both on Vulkan) and **macOS on Apple silicon** (Metal).
 
 Sausage puts game rules, assets, rendering, physics, UI, audio, networking, and observability into one coherent Blood workspace — with thin, statically linked, batched C/C++ shims (`SDL3` / `SDL_GPU`, `JoltPhysics`, `ENet`, `libsodium`, `libopus`) isolated behind Blood's algebraic effect system (`service` / `layer` / `provide`).
 
@@ -30,13 +30,13 @@ Sausage puts game rules, assets, rendering, physics, UI, audio, networking, and 
 - **Built for human + agent collaboration.** Run `sausage ask "Jump late"` so a human records a moment once and your agent gets a filmstrip, inputs, and live loop; use `sausage say --arrow ...` to point at a tick in-game; or drive everything autonomously with `sausage dev --headless`, virtual gamepads, screenshots, z-fighting checks, a 30-second DVR, and per-actor decision traces.
 - **Text-first with full code parity.** Blueprints (`.bp.toml`), scenes (`.scene.toml`), physics rigs (`.rig.toml`), cameras (`.cam.toml`), looks (`.look.toml`), effects (`.fx.toml`), and WGSL shaders (`.saus.wgsl`) live in plain text with Postel's Law diagnostics — or construct the exact same typed structs directly in Blood.
 - **Zero-allocation hot paths.** Simulation, pools, transform graphs, navigation, animation blending, and 4-seat UI are guarded with `@budget(max_heap_allocs: 0)` and `sausage test --max-allocs 0`.
-- **Batteries included.** Vulkan renderer, Jolt articulated physics, procedural humanoids, NavMesh/flow-field navigation, multi-bus DSP audio, host-authoritative netcode + deterministic chaos lab, Opus voice chat, Steamworks integration, `.patty` content packs, and mods.
+- **Batteries included.** Vulkan and Metal renderer, Jolt articulated physics, procedural humanoids, NavMesh/flow-field navigation, multi-bus DSP audio, host-authoritative netcode + deterministic chaos lab, Opus voice chat, Steamworks integration, `.patty` content packs, and mods.
 
 ## Get started
 
 Install [Blood](https://github.com/anomalyco/blood#get-started) first (`0.0.25`; Sausage uses the version pinned by each project's `workspace.blood`).
 
-**Linux (x86-64):**
+**Linux (x86-64) and macOS 15+ (Apple silicon):**
 
 ```sh
 curl -fsSL https://sausage-engine.org/install.sh | sh
@@ -63,14 +63,14 @@ sausage build --release     # build/kitchen + build/kitchen.packs/ + build/licen
 |---|---|---|
 | Linux x86-64 | glibc 2.31+, Clang 16+, Vulkan driver (Mesa `lavapipe` works headlessly) | Supported |
 | Windows 10/11 x86-64 | Clang 16+, MSVC C++ Build Tools, Vulkan driver ([ADR 0034](docs/decisions/0034-windows-as-built.md)) | Supported |
-| macOS | Metal shader lowering exists ([ADR 0069](docs/decisions/0069-shaders-for-direct3d-12-and-metal.md)), runtime not yet proven | Not yet supported |
+| macOS 15+ on Apple silicon | Apple's command line tools (`xcode-select --install`); Metal comes with the system ([ADR 0110](docs/decisions/0110-metal-shaders-by-default.md)). Built games are not signed or notarized | Supported |
 
 Shipped x86-64 binaries target `x86-64-v3` (AVX2). `sausage update` installs new releases on demand without touching existing games; `sausage toolchain use <ver>` moves a project between installed releases (`sausage guide releases`).
 
 <details>
 <summary><strong>Build from source</strong> (for engine development or local checkouts)</summary>
 
-Requires [Blood](https://github.com/anomalyco/blood#get-started), `bun`, `cmake`, `ninja`, and a C++17 compiler (`clang`/`gcc` on Linux; `clang-cl` + Visual Studio C++ tools on Windows).
+Requires [Blood](https://github.com/anomalyco/blood#get-started), `bun`, `cmake`, `ninja`, and a C++17 compiler (`clang`/`gcc` on Linux; Apple's command line tools on macOS; `clang-cl` + Visual Studio C++ tools on Windows).
 
 ```sh
 git clone https://github.com/precogg/sausage && cd sausage

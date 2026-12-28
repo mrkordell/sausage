@@ -114,6 +114,15 @@ const PARTS: Part[] = [
       { ...proof(), expect: '"driver":"Metal"' }, proof("--glass"), proof("--look", "all"),
     ],
   },
+  { name: "window", about: "Ragball opens a window on Metal and draws into it", minutes: 10, needs: ["cli"], steps: [{ cmd: ["bun", "tools/mac_window.ts", ".local/mac/pictures"], env: METAL }] },
+  {
+    // As the job `macos` of .github/workflows/release.yml.
+    name: "release", about: "A release is packed, installed, and makes a game that is tested, reloaded, built and played", minutes: 30, needs: ["deps"], all: true,
+    steps: [
+      { cmd: ["bun", "tools/release.ts", "package", "--dirty", "--out", "build/release-check", "--verify"] },
+      { cmd: ["sh", "-c", 'SAUSAGE_ARCHIVE="$(ls "$PWD"/build/release-check/sausage-*.tar.gz)" bun test ./tools/install_script.test.ts'] },
+    ],
+  },
 ];
 
 /** Its output goes to `log`. What went wrong, or nothing. */
