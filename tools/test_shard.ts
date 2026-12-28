@@ -1,7 +1,7 @@
 /**
  * Run one part of the workspace's tests with the pinned Blood CLI.
  *
- *     bun tools/test_shard.ts INDEX COUNT [--list] [--timeout TEST=SECONDS]...    INDEX starts at zero
+ *     bun tools/test_shard.ts INDEX COUNT [--list]    INDEX starts at zero
  *
  * A package's tests stay together. Most of the time goes into compiling, and tests that are dealt out one by one make every part
  * compile nearly the whole workspace.
@@ -39,11 +39,11 @@ export function parts(names: string[], count: number): string[][] {
 if (import.meta.main) {
   const { positionals: [indexArg, countArg, ...extra], values } = parseArgs({
     allowPositionals: true,
-    options: { list: { type: "boolean" }, timeout: { type: "string", multiple: true } },
+    options: { list: { type: "boolean" } },
   });
   const [index, count] = [Number(indexArg), Number(countArg)];
   if (!Number.isSafeInteger(index) || !Number.isSafeInteger(count) || index < 0 || index >= count || extra.length) {
-    fail("usage: bun tools/test_shard.ts INDEX COUNT [--list] [--timeout TEST=SECONDS]... (INDEX starts at zero)", 2);
+    fail("usage: bun tools/test_shard.ts INDEX COUNT [--list] (INDEX starts at zero)", 2);
   }
   const db = process.env.TEST_DB ? ["--db", process.env.TEST_DB] : [];
   const plan = Bun.spawnSync(["blood", ...db, "--json", "test", "--list"], { cwd: ROOT, stderr: "inherit" });
@@ -54,16 +54,12 @@ if (import.meta.main) {
   const names = choices.map(({ name }) => name).filter((name) => !theirs.has(packageOf(name)));
   if (new Set(names).size !== names.length) fail("Blood listed duplicate test names; exact-name sharding would run them more than once");
   const selected = parts(names, count)[index];
-  // Blood refuses a limit for a test that it does not run, so each goes to the part that has its test.
-  const testOf = (limit: string) => limit.slice(0, limit.lastIndexOf("="));
-  for (const limit of values.timeout ?? []) if (!names.includes(testOf(limit))) fail(`there is no test '${testOf(limit)}' to give a time limit to`, 2);
-  const limits = (values.timeout ?? []).filter((limit) => selected.includes(testOf(limit)));
   if (!selected.length) fail(`shard ${index + 1}/${count} has no tests`);
 
   console.error(`Shard ${index + 1}/${count}: ${selected.length} of ${names.length} tests, of ${[...new Set(selected.map(packageOf))].join(" ")}`);
   // Not `run`, which would repeat all those names when a test fails.
   const result = Bun.spawnSync(["blood", ...db, ...(values.list ? ["--json"] : []), "test", "--exact", "--all-reaching",
-    ...(values.list ? ["--list"] : ["--slowest", "10", ...limits.flatMap((t) => ["--timeout", t])]), ...selected.flatMap((name) => ["-k", name])],
+    ...(values.list ? ["--list"] : ["--slowest", "10"]), ...selected.flatMap((name) => ["-k", name])],
     { cwd: ROOT, stdio: ["inherit", "inherit", "inherit"] });
   if (result.exitCode !== 0) fail(`tests failed in shard ${index + 1}/${count}`, result.exitCode || 1);
 }
