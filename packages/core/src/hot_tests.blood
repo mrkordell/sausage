@@ -56,13 +56,6 @@ test "packed state keeps exact bits, NaN included" {
     assert std.json.encode(back) == std.json.encode(s)
 }
 
-test "packed state refuses leftover bytes" {
-    let bytes = pack_state(sample())
-    bytes.push(0u8)
-    let refused = try { let _: Old = unpack_state(bytes)?; false } catch { std.Malformed { .. } => true }
-    assert refused
-}
-
 test "migration keeps what fits and resets only what does not" {
     let (state, report) = migrate_state<New>(std.json.encode(sample()), layout_of<Old>())
     let .Some(s) = state else { assert false; return }

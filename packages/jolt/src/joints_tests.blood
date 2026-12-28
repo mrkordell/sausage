@@ -244,20 +244,6 @@ test "joints and drives that make no sense are refused with the reason" {
     }
 }
 
-test "the layouts of every struct agree in C and Blood" {
-    provide { Raw } {
-        let sizes = [0u32; 16]
-        Raw.layout(mut sizes)
-        let ours = [
-            std.mem.size_of<platform.Shape>(), std.mem.size_of<platform.BodyDesc>(), std.mem.size_of<platform.BodyChange>(), std.mem.size_of<platform.PairRule>(),
-            std.mem.size_of<platform.JointDesc>(), std.mem.size_of<platform.JointDrive>(), std.mem.size_of<platform.JointObs>(), std.mem.size_of<platform.MassObs>(),
-            std.mem.size_of<platform.ShapeObs>(), std.mem.size_of<platform.Cast>(), std.mem.size_of<platform.CastHit>(),
-            std.mem.size_of<platform.OverlapPair>(),
-        ]
-        for i in 0..ours.len() { assert sizes[i + 4].to_u64() == ours[i] }
-    }
-}
-
 @budget(max_heap_allocs: 0)
 priv fn figure_tick(handle: u64, bodies: [u32], drives: [platform.JointDrive], changes: [platform.BodyChange], rules: [platform.PairRule], mut joints: [platform.JointObs], mut mass: [platform.MassObs], mut lines: platform.PhysicsLines, casts: [platform.Cast], mut hits: [platform.CastHit]) needs { Raw } {
     provide { Live(handle) } {

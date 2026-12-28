@@ -33,11 +33,14 @@ test "a figure walks up and down single steps and flights of stairs" {
     }
 }
 
-test "a figure steps sideways, slantwise and backwards, and keeps its feet apart" {
+test "a figure steps sideways, slantwise and backwards on the ground, with its feet apart and its arms going with them" {
     provide { jolt.Raw } {
         let f = human.wobbly()?
         for course in ["left:0.001:0.30:1", "right:0.001:0.30:1", "slant:0.001:0.30:1", "askew:0.001:0.30:1", "back:0.001:0.30:1"] {
-            for t in climbs(f, course, 2u64)? { assert t.apart > 0.15f32 && t.stalls == 0u32 && t.slide < 0.45f32 }
+            for t in climbs(f, course, 2u64)? {
+                assert t.apart > 0.15f32 && t.stalls == 0u32 && t.slide < 0.45f32
+                if !course.starts_with("slant") { assert t.air_s < 0.15f32 && t.slid_s < 0.1f32 && t.arms > 0.75f32 && t.arms < 1.5f32 }
+            }
         }
     }
 }
@@ -54,15 +57,6 @@ test "going down stairs nobody slides, hops or marks time at the top" {
                         fix: "look at it: --steps ${course} ${seed} ${std.num.max(t.slid_tick, 940u32) - 60u32} 9 FILE.png" }
                 }
             }
-        }
-    }
-}
-
-test "steps sideways and back stay on the ground, and the arms go with the feet" {
-    provide { jolt.Raw } {
-        let f = human.wobbly()?
-        for course in ["left:0.001:0.30:1", "right:0.001:0.30:1", "askew:0.001:0.30:1", "back:0.001:0.30:1"] {
-            for t in climbs(f, course, 2u64)? { assert t.air_s < 0.15f32 && t.slid_s < 0.1f32 && t.arms > 0.75f32 && t.arms < 1.5f32 }
         }
     }
 }

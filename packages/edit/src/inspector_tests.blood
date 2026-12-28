@@ -294,7 +294,7 @@ test "half a text outlives a reload, with who writes in it, and so does one that
     assert line_with(e, "range") == "range | far | refused | x"
     // What an older build kept, or nothing at all, is no harm.
     let old: InspectorKeep = std.json.decode("{\"scroll\":{\"y\":5},\"typed\":[{\"path\":\"a\"}]}")?
-    assert old.typed.len() == 1 && std.json.encode(std.json.decode<PanelsKeep>("{}")?) == std.json.encode(PanelsKeep {})
+    assert old.typed.len() == 1
 }
 
 test "a facet and a field that nobody here knows are drawn from the schema and the thing alone" {

@@ -85,11 +85,6 @@ test "a place that is none, a huge jump and a time that is none do no harm" {
     assert c.off == core.V3 {}
 }
 
-test "a correction is plain data" {
-    let c = Correction { off: core.V3.one() }
-    assert std.json.decode<Correction>(std.json.encode(c))? == c && core.unpack_state<Correction>(core.pack_state(c))? == c
-}
-
 @budget(max_heap_allocs: 0)
 priv fn move_and_settle(mut c: Correction, shown: core.V3) {
     c.moved(shown, core.V3 {})

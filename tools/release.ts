@@ -5,7 +5,8 @@
  *     bun tools/release.ts check            whether they agree, and whether this version is still free
  *     bun tools/release.ts bump 0.0.2       write a new version into all of them
  *     bun tools/release.ts package          the archive of this version for this system, in build/release or --out DIR
- *                                           --container builds it in Debian 11, as for a real release on Linux, and tries it there without playing
+ *                                           --container builds it in Debian 11, as for a real release on Linux, and tries it there without playing;
+ *                                           with --untried it only builds, and `verify ARCHIVE --container` does the rest
  *     bun tools/release.ts verify ARCHIVE   install it into an empty folder, and make, test, build and play games with it
  *     bun tools/release.ts site FOLDER      add the archives in build/release, or --out DIR, to the files of sausage-engine.org in FOLDER
  *
@@ -13,10 +14,10 @@
  * See docs/decisions/0104-releases-versioning-and-installation.md.
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { inContainer } from "./lib/container";
-import { packageRelease } from "./lib/package";
+import { TARGET, archiveName, packageRelease } from "./lib/package";
 import { ROOT, capture, fail } from "./lib/run";
 import { addToSite } from "./lib/site";
 import { verifyRelease } from "./lib/verify";
@@ -104,8 +105,8 @@ export function bump(root: string, version: string): string[] {
 }
 
 const USAGE = `usage: bun tools/release.ts check | bump X.Y.Z
-       bun tools/release.ts package [--out DIR] [--dirty] [--container | --verify [--any-glibc] [--no-gpu]]
-       bun tools/release.ts verify ARCHIVE [--any-glibc] [--no-gpu] [--keep]
+       bun tools/release.ts package [--out DIR] [--dirty] [--container [--untried] | --verify [--any-glibc] [--no-gpu]]
+       bun tools/release.ts verify ARCHIVE [--container | [--any-glibc] [--no-gpu] [--keep]]
        bun tools/release.ts site SITE_FOLDER [--out DIR]`;
 
 function versions(): void {
@@ -145,17 +146,23 @@ async function main(verb: string | undefined, args: string[]): Promise<void> {
       return main("check", []);
     }
     case "package": {
-      const { values } = wordsOf(args, { out: { type: "string" }, dirty: { type: "boolean" }, container: { type: "boolean" }, verify: { type: "boolean" }, ...TRY }, 0);
+      const { values } = wordsOf(args, { out: { type: "string" }, dirty: { type: "boolean" }, container: { type: "boolean" }, untried: { type: "boolean" }, verify: { type: "boolean" }, ...TRY }, 0);
       versions();
       const out = resolve(String(values.out ?? join(ROOT, "build/release")));
-      if (values.container) return inContainer(ROOT, out);
+      if (values.untried && !values.container) fail(USAGE, 2);
+      if (values.container) return inContainer(ROOT, out, values.untried ? "make" : undefined);
       const made = packageRelease(ROOT, out, values.dirty === true);
       console.log(`${made.path}\n${made.files} files, ${(made.size / 1e6).toFixed(1)} MB, sha256 ${made.sha256}`);
       return values.verify ? tryOut(made.path, values) : undefined;
     }
     case "verify": {
-      const { values, given } = wordsOf(args, TRY, 1);
-      return tryOut(resolve(given[0]), values);
+      const { values, given } = wordsOf(args, { ...TRY, container: { type: "boolean" } }, 1);
+      const archive = resolve(given[0]);
+      if (!values.container) return tryOut(archive, values);
+      // The container looks for the archive of the commit in the folder.
+      const name = archiveName(readFileSync(join(ROOT, VERSION), "utf8").trim(), TARGET);
+      if (!existsSync(archive) || basename(archive) !== name) fail(`error: ${archive} is not the ${name} of this commit`, 2);
+      return inContainer(ROOT, dirname(archive), "try");
     }
     case "site": {
       const { values, given } = wordsOf(args, { out: { type: "string" } }, 1);

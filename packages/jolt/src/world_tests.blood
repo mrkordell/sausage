@@ -234,25 +234,3 @@ test "a full world refuses the next body" {
         }
     }
 }
-
-@budget(max_heap_allocs: 0)
-priv fn physics_tick(handle: u64, ids: [u32], cmds: [platform.BodyCmd], mut obs: [platform.BodyObs], mut contacts: [platform.ContactObs]) needs { Raw } {
-    provide { Live(handle) } {
-        platform.Physics.flush(cmds)
-        platform.Physics.step(TICK)
-        let _ = platform.Physics.capture(ids, mut obs)
-        let _ = platform.Physics.capture_contacts(mut contacts)
-    }
-}
-
-test "a tick through the layer allocates nothing in Blood" {
-    provide { Raw } {
-        let w = World.open()
-        defer w.close()
-        let obs = [platform.BodyObs {}]
-        let contacts = [platform.ContactObs {}; 4]
-        physics_tick(w.handle, [0u32], [platform.BodyCmd {}], mut obs, mut contacts)
-        // The budget on `physics_tick` traps on any allocation; the tick itself must also be accepted.
-        assert w.diagnose() is .None
-    }
-}

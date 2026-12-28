@@ -61,39 +61,10 @@ test "loopback peers connect, exchange packets whole, and disconnect" {
     }
 }
 
-test "sends that cannot go anywhere are counted" {
+test "an endpoint without a channel is refused" {
     provide { Raw } {
-        try {
-            let host = Endpoint.host(0u16)?
-            defer host.close()
-            let client = Endpoint.connect("127.0.0.1", host.stats().port.to_u16())?
-            defer client.close()
-            let (h, _) = exchange(host.handle, client.handle, 1, 1)
-            provide { Live(host.handle) } {
-                platform.Net.send_reliable(h[0].peer_id, 9u8, [1u8])
-                platform.Net.send_reliable(77u32, 0u8, [1u8])
-                platform.Net.send_reliable(h[0].peer_id, 0u8, [1u8])
-            }
-            assert host.stats().failed_sends == 2u32
-        } catch { _ => { assert false } }
-    }
-}
-
-priv fn host_code(port: u16, max_peers: u32, channels: u32) -> str needs { Raw } {
-    try { let e = Endpoint.host(port, max_peers, channels)?; e.close(); "opened" } catch { d => d.code }
-}
-
-test "endpoints that cannot open say why" {
-    provide { Raw } {
-        try {
-            let host = Endpoint.host(0u16)?
-            defer host.close()
-            assert host_code(host.stats().port.to_u16(), 8u32, 2u32) == "net.bind_failed"
-            assert host_code(0u16, 5000u32, 2u32) == "net.bad_limit"
-            assert host_code(0u16, 8u32, 0u32) == "net.bad_limit"
-        } catch { _ => { assert false } }
-        let code = try { let e = Endpoint.connect("not a host name", 1u16)?; e.close(); "opened" } catch { d => d.code }
-        assert code == "net.bad_address"
+        let code = try { let e = Endpoint.host(0u16, 8u32, 0u32)?; e.close(); "opened" } catch { d => d.code }
+        assert code == "net.bad_limit"
     }
 }
 

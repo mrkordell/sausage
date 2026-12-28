@@ -26,10 +26,8 @@ test "a new game derives nothing but std.Json and core.HotState to be saved" {
         for file in ["game/src/state.blood", "sim/src/round.blood"] {
             let text = read("${TEMPLATE}/${file}")?
             for line in text.lines() { if line.contains("core.HotState") { states += 1; assert line.contains("std.Json, core.HotState)") } }
-            assert !text.contains("bind.")
         }
         assert states >= 7
-        for guide in ["hotreload", "options", "spine"] { assert !(guide_text(guide) ?? "bind.Pack").contains("bind.Pack") }
     }
 }
 

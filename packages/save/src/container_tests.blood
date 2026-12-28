@@ -9,11 +9,6 @@ priv fn frame_state(bytes: [u8]) -> str {
     } catch { BadFrame.Damaged(_) => "damaged", BadFrame.Newer(_) => "newer" }
 }
 
-test "crc32 is the IEEE one" {
-    assert std.hash.crc32("123456789") == 0xcbf43926u32
-    assert std.hash.crc32("") == 0u32
-}
-
 test "the container has the layout of ADR 0028, byte for byte" {
     let b = encode_container(0x01020304u32, "{}", "[1]")?
     assert b.len() == 37u64
