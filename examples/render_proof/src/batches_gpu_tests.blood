@@ -70,9 +70,25 @@ pub fn case_batches_2(s: sdl3.Session) needs { sdl3.Raw, std.test.Asserts, std.s
             let red = platform.DrawMesh { mesh, material: paint, pos_y: 1.0f32, param_0: 1.0f32 }
             let blue = platform.DrawMesh { param_0: 0.0f32, param_2: 1.0f32, ..red }
             let aside = platform.DrawMesh { material: other, pos_x: 50.0f32, ..red }
-            let alone = draw_all(s, gfx, [pane], [], [red])
-            assert draw_all(s, gfx, [pane], [], [red, aside, blue]).rgba == alone.rgba
-            assert draw_all(s, gfx, [pane], [], [blue, aside, red]).rgba != alone.rgba
+            // The same with many samples and with one, where the scene is drawn over the depth that the fog reads. This fog is too
+            // far off to be seen, so the pictures with and without it have to be the same: a missing pixel would show.
+            let floor = platform.DrawBox { pos_y: -0.6f32, hx: 40.0f32, hy: 0.5f32, hz: 40.0f32 }
+            let far_fog = platform.Fog { mode: .Distance, begin: 100000.0f32, end: 200000.0f32 }
+            for quality in [platform.RenderQuality { occlusion: .Off }, platform.RenderQuality { occlusion: .Off, contact_shadows: false, anti_aliasing: .Off }] {
+                assert platform.Render.set_quality(quality)
+                let clear: Vec<u8> = []
+                for fog in [platform.Fog {}, far_fog] {
+                    let world = platform.Environment { fog }
+                    platform.Render.set_frame_look(world, [])
+                    let alone = draw_all(s, gfx, [pane], [floor], [red])
+                    platform.Render.set_frame_look(world, [])
+                    assert draw_all(s, gfx, [pane], [floor], [red, aside, blue]).rgba == alone.rgba
+                    platform.Render.set_frame_look(world, [])
+                    assert draw_all(s, gfx, [pane], [floor], [blue, aside, red]).rgba != alone.rgba
+                    if clear.is_empty() { clear = alone.rgba.clone() } else { assert clear == alone.rgba }
+                }
+            }
+            assert platform.Render.set_quality(platform.RenderQuality {})
 
             // A look that would change every color, and does not.
             let seen: Vec<(i32, i32, i32)> = []

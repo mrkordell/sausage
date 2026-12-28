@@ -13,7 +13,7 @@ does it all, and `sausage guide <topic>` explains it. The same guides are in ref
 1. `sausage --version` says which release this is, and which one the game around you asks for. The game's own is used by itself.
 2. `sausage doctor` says what is missing on this machine.
 3. `sausage new <folder>` starts a small whole game. In one that exists, read its sausage.toml and sim/ first.
-4. Read references/spine.md, then references/play.md and references/api.md.
+4. Read references/spine.md, then references/play.md, references/api.md and references/traps.md.
 
 ## The loop
 

@@ -41,6 +41,7 @@ typedef struct SgPipelineDesc {
     uint32_t strides[3], per_instance[3];
     uint32_t stencil;
     uint32_t depth_compare;
+    float depth_bias;
 } SgPipelineDesc;
 // How a pipeline is: in `ms`, what the driver took once it is known.
 enum { SG_PIPELINE_REFUSED, SG_PIPELINE_PENDING, SG_PIPELINE_MADE };
