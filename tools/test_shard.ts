@@ -1,12 +1,17 @@
 /** Run one part of the workspace test plan with the pinned Blood CLI. */
 import { ROOT, fail, run } from "./lib/run";
+import { parseArgs } from "node:util";
 
-const [indexArg, countArg, list, ...extra] = process.argv.slice(2);
+const { positionals: [indexArg, countArg, ...extra], values } = parseArgs({
+  args: process.argv.slice(2),
+  allowPositionals: true,
+  options: { list: { type: "boolean" }, timeout: { type: "string", multiple: true } },
+});
 const index = Number(indexArg);
 const count = Number(countArg);
 if (!Number.isSafeInteger(index) || !Number.isSafeInteger(count) || index < 0 || index >= count ||
-    (list !== undefined && list !== "--list") || extra.length) {
-  fail("usage: bun tools/test_shard.ts INDEX COUNT [--list] (INDEX starts at zero)", 2);
+    extra.length) {
+  fail("usage: bun tools/test_shard.ts INDEX COUNT [--list] [--timeout TEST=SEC] (INDEX starts at zero)", 2);
 }
 
 const plan = Bun.spawnSync(["blood", "--json", "test", "--list"], { cwd: ROOT, stderr: "inherit" });
@@ -18,5 +23,7 @@ const selected = names.filter((_, position) => position % count === index);
 if (!selected.length) fail(`shard ${index + 1}/${count} has no tests`);
 
 console.error(`Shard ${index + 1}/${count}: ${selected.length} of ${names.length} tests`);
-run(["blood", ...(list ? ["--json"] : []), "test", "--exact", "--all-reaching",
-  ...(list ? [list] : ["--slowest", "10"]), ...selected.flatMap(name => ["-k", name])], { cwd: ROOT });
+run(["blood", ...(values.list ? ["--json"] : []), "test", "--exact", "--all-reaching",
+  ...(values.list ? ["--list"] : ["--slowest", "10"]),
+  ...(values.timeout ?? []).flatMap(timeout => ["--timeout", timeout]),
+  ...selected.flatMap(name => ["-k", name])], { cwd: ROOT });

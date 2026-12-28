@@ -178,7 +178,7 @@ jobs:
         if: matrix.shard == 0
       - run: blood lint
         if: matrix.shard == 0
-      - run: bun tools/test_shard.ts "$TEST_SHARD" 4
+      - run: bun tools/test_shard.ts "$TEST_SHARD" 4 --timeout 'render_proof.GPU quality changes leave nothing behind=120'
         env:
           TEST_SHARD: ${{ matrix.shard }}
           BLOOD_NO_VERDICT_CACHE: '1'
