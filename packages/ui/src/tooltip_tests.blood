@@ -1,0 +1,690 @@
+namespace ui
+
+/// The pointer at rest somewhere, pressing nothing.
+priv fn tooltip_over(x: f32, y: f32) -> SeatNav { SeatNav { active: true, mouse_x: x, mouse_y: y } }
+priv fn tooltip_box_id(seat: u32) -> u64 {
+    let id = hash_key(1u64, "tooltip")
+    for _ in 0u32..seat { id = hash_key(id, "seat") }
+    hash_key(hash_key(id, "hint"), "box")
+}
+/// The box that a hint of these tests is, for a seat; nothing while there is none.
+priv fn tooltip_box(v: View<StageMsg>, seat: u32 = 0u32) -> core.Rect { screen_of(v, tooltip_box_id(seat)) }
+priv fn tooltip_rect(x: f32, y: f32, w: f32, h: f32) -> core.Rect { core.Rect.new(x, y, w, h) }
+priv const TOOLTIP_NONE: core.Rect = core.Rect {}
+
+/// A button that works, and at `target` something that is unavailable, whose hint the button's focus shows too. The hint is a
+/// box of 40 high, and as wide as its value says.
+priv fn tooltip_frame(mut v: View<StageMsg>, mut tips: Tooltips<u32>, target: core.Rect, nav: SeatNav, now: time.SimTime = time.SimTime {}, spec: TooltipSpec = TooltipSpec {}) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    let go = hash_key(hash_key(1u64, "ok"), "go")
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("ok", core.Rect.new(0.0f32, 140.0f32, 60.0f32, 20.0f32), .None) { mut v => v.button("go", "GO", full(Color.ink()), .A) }
+    v.pane("at", target, .None) { mut v =>
+        v.rect("off", full(Color.ink()))
+        v.tooltip_target("off", mut tips, 100u32, go)
+    }
+    v.finish_draws([nav], mut msgs)
+    v.tooltip(mut tips, nav, now, spec) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 40.0f32).with_style(solid(Color.gold()))) }
+    msgs
+}
+
+test "a hint shows on something unavailable, is drawn last, and goes when the pointer does" {
+    let (v, tips) = (stage_view(), Tooltips.new<u32>())
+    let target = tooltip_rect(150.0f32, 100.0f32, 50.0f32, 20.0f32)
+    let _ = tooltip_frame(mut v, mut tips, target, tooltip_over(160.0f32, 110.0f32))
+    assert tooltip_box(v) == tooltip_rect(125.0f32, 128.0f32, 100.0f32, 40.0f32)
+    assert is_sound(v.ctx.draws) && v.ctx.faults.is_empty()
+    // The letters of the button are quads too.
+    let count = v.ctx.draws.quads.len()
+    let q = v.ctx.draws.quads[count - 1]
+    let corner = q.xf.point(core.V2.new(q.rect.x, q.rect.y))
+    assert near(corner.x, 125.0f32) && near(corner.y, 128.0f32) && near(q.rect.w, 100.0f32) && near(q.fill.r, Color.gold().r) && near(q.fill.b, Color.gold().b)
+    // The hint's own box does not hold it open.
+    let _ = tooltip_frame(mut v, mut tips, target, tooltip_over(170.0f32, 140.0f32))
+    assert tooltip_box(v) == TOOLTIP_NONE && v.ctx.draws.quads.len() == count - 1
+    // Nor does a player who left, or a target that went from under the pointer.
+    let _ = tooltip_frame(mut v, mut tips, target, tooltip_over(160.0f32, 110.0f32))
+    assert tooltip_box(v) != TOOLTIP_NONE
+    let _ = tooltip_frame(mut v, mut tips, tooltip_rect(300.0f32, 100.0f32, 50.0f32, 20.0f32), tooltip_over(160.0f32, 110.0f32))
+    assert tooltip_box(v) == TOOLTIP_NONE
+    let _ = tooltip_frame(mut v, mut tips, target, SeatNav { active: false, ..tooltip_over(160.0f32, 110.0f32) })
+    assert tooltip_box(v) == TOOLTIP_NONE
+}
+
+test "something unavailable with a hint is neither focused nor pressed, and a pad reads it from beside it" {
+    let (v, tips) = (stage_view(), Tooltips.new<u32>())
+    let target = tooltip_rect(150.0f32, 100.0f32, 50.0f32, 20.0f32)
+    assert tooltip_frame(mut v, mut tips, target, mouse_at(160.0f32, 110.0f32)).is_empty()
+    for n in v.dump_tree().nodes { if n.kind == "rect" { assert !n.focusable && n.open_to.is_empty() } }
+    for d in [Dir.Right, .Up, .Down] {
+        let _ = tooltip_frame(mut v, mut tips, target, SeatNav { mouse_x: -1000.0f32, mouse_y: -1000.0f32, ..dir(d) })
+        assert focus_text(v, 0) == "button GO"
+    }
+    let (pad, own) = (stage_view(), Tooltips.new<u32>())
+    let _ = tooltip_frame(mut pad, mut own, target, SeatNav { active: true })
+    assert focus_text(pad, 0) == "button GO" && tooltip_box(pad) == tooltip_rect(125.0f32, 128.0f32, 100.0f32, 40.0f32)
+    // The pointer comes and rests on nothing: the focus stays, and its hint goes until the pad is used again.
+    let _ = tooltip_frame(mut pad, mut own, target, tooltip_over(300.0f32, 250.0f32))
+    let _ = tooltip_frame(mut pad, mut own, target, tooltip_over(300.0f32, 250.0f32))
+    assert focus_text(pad, 0) == "button GO" && tooltip_box(pad) == TOOLTIP_NONE
+    let _ = tooltip_frame(mut pad, mut own, target, SeatNav { right: true, ..tooltip_over(300.0f32, 250.0f32) })
+    assert tooltip_box(pad) != TOOLTIP_NONE
+}
+
+test "a hint takes the side with room, and stays inside at every edge and corner" {
+    for (at, side, want) in [
+        (tooltip_rect(360.0f32, 280.0f32, 40.0f32, 20.0f32), TooltipSide.Below, tooltip_rect(300.0f32, 232.0f32, 100.0f32, 40.0f32)),
+        (tooltip_rect(0.0f32, 0.0f32, 40.0f32, 20.0f32), .Above, tooltip_rect(0.0f32, 28.0f32, 100.0f32, 40.0f32)),
+        (tooltip_rect(360.0f32, 100.0f32, 40.0f32, 20.0f32), .Right, tooltip_rect(252.0f32, 90.0f32, 100.0f32, 40.0f32)),
+        (tooltip_rect(0.0f32, 100.0f32, 40.0f32, 20.0f32), .Left, tooltip_rect(48.0f32, 90.0f32, 100.0f32, 40.0f32)),
+        (tooltip_rect(360.0f32, 0.0f32, 40.0f32, 20.0f32), .Right, tooltip_rect(252.0f32, 0.0f32, 100.0f32, 40.0f32)),
+        // As high as all there is: neither above nor below.
+        (tooltip_rect(150.0f32, 0.0f32, 50.0f32, 300.0f32), .Below, tooltip_rect(208.0f32, 130.0f32, 100.0f32, 40.0f32)),
+    ] {
+        let (v, tips) = (stage_view(), Tooltips.new<u32>())
+        let _ = tooltip_frame(mut v, mut tips, at, tooltip_over(at.x + 20.0f32, at.y + 10.0f32), time.SimTime {}, TooltipSpec { side })
+        assert near_rect(tooltip_box(v), want)
+    }
+}
+
+test "a hint stays in the pane it is given, and one that is too large is cut there" {
+    let (v, tips, over) = (stage_view(), Tooltips.new<u32>(), tooltip_over(170.0f32, 110.0f32))
+    let target = tooltip_rect(150.0f32, 100.0f32, 50.0f32, 20.0f32)
+    let _ = tooltip_frame(mut v, mut tips, target, over, time.SimTime {}, TooltipSpec { within: .Some(tooltip_rect(0.0f32, 0.0f32, 200.0f32, 150.0f32)) })
+    assert near_rect(tooltip_box(v), tooltip_rect(100.0f32, 52.0f32, 100.0f32, 40.0f32))
+    let small = tooltip_rect(140.0f32, 90.0f32, 80.0f32, 50.0f32)
+    let _ = tooltip_frame(mut v, mut tips, target, over, time.SimTime {}, TooltipSpec { within: .Some(small) })
+    let r = tooltip_box(v)
+    assert near(r.x, 140.0f32) && r.y >= 90.0f32 && r.y + r.h <= 140.01f32
+    for n in v.dump_tree().nodes { if n.id == hash_key(hash_key(hash_key(1u64, "tooltip"), "hint"), "box") { assert n.clip == small } }
+    // No numbers, and a pane without room.
+    let _ = tooltip_frame(mut v, mut tips, target, over, time.SimTime {}, TooltipSpec { gap: 0.0f32 / 0.0f32 })
+    assert has_fault(v, "ui.bad_tooltip") && near_rect(tooltip_box(v), tooltip_rect(125.0f32, 120.0f32, 100.0f32, 40.0f32))
+    let _ = tooltip_frame(mut v, mut tips, target, over, time.SimTime {}, TooltipSpec { within: .Some(core.Rect {}) })
+    assert tooltip_box(v) == TOOLTIP_NONE && v.ctx.faults.is_empty()
+}
+
+test "the delay goes by the caller's clock, starts again elsewhere, and a press sends the hint away" {
+    let (v, tips) = (stage_view(), Tooltips.new<u32>())
+    let (target, spec) = (tooltip_rect(150.0f32, 100.0f32, 50.0f32, 20.0f32), TooltipSpec { delay: time.SimTime.ms(300i64) })
+    let (on, off) = (tooltip_over(160.0f32, 110.0f32), tooltip_over(300.0f32, 250.0f32))
+    for (ms, nav, shows) in [
+        (0i64, on, false), (200i64, on, false), (200i64, on, false), (300i64, on, true),
+        (310i64, off, false), (320i64, on, false), (619i64, on, false), (620i64, on, true),
+        // A clock that goes back waits again.
+        (100i64, on, false), (400i64, on, true),
+        (410i64, SeatNav { mouse_clicked: true, ..on }, false), (900i64, on, false), (910i64, off, false), (920i64, on, false), (1220i64, on, true),
+    ] {
+        let _ = tooltip_frame(mut v, mut tips, target, nav, time.SimTime.ms(ms), spec)
+        assert (tooltip_box(v) != TOOLTIP_NONE) == shows
+    }
+    // Frames in which nobody asked for a hint are no waiting.
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.finish_draws([on], mut msgs)
+    let _ = tooltip_frame(mut v, mut tips, target, on, time.SimTime.ms(5000i64), spec)
+    assert tooltip_box(v) == TOOLTIP_NONE
+}
+
+/// Two rows of 100 by 40 in a list of 100 by 60, the second with a hint.
+priv fn tooltip_list(mut v: View<StageMsg>, mut tips: Tooltips<u32>, mut list: ScrollState, nav: SeatNav) {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("frame", core.Rect.new(50.0f32, 50.0f32, 100.0f32, 60.0f32), .None) { mut v =>
+        v.scroll("list", Box { w: .Fill, h: .Fill }, mut list) { mut v =>
+            v.col("c", Box {}) { mut v =>
+                v.rect("one", sized(100.0f32, 40.0f32))
+                v.rect("two", sized(100.0f32, 40.0f32))
+                v.tooltip_target("two", mut tips, 100u32)
+            }
+        }
+    }
+    v.finish_draws([nav], mut msgs)
+    v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 40.0f32)) }
+}
+
+test "a hint goes by what a list leaves of its target, where that is in this frame, and is not cut by the list" {
+    let (v, tips, list) = (stage_view(), Tooltips.new<u32>(), ScrollState {})
+    tooltip_list(mut v, mut tips, mut list, tooltip_over(100.0f32, 100.0f32))
+    assert near_rect(tooltip_box(v), tooltip_rect(50.0f32, 118.0f32, 100.0f32, 40.0f32))
+    for n in v.dump_tree().nodes { if n.id == hash_key(hash_key(hash_key(1u64, "tooltip"), "hint"), "box") { assert n.visible && n.clip == core.Rect {} } }
+    // What is cut off has none.
+    tooltip_list(mut v, mut tips, mut list, tooltip_over(100.0f32, 115.0f32))
+    assert tooltip_box(v) == TOOLTIP_NONE
+    // The wheel turns by the 20 there are, and the row is 70 to 110 in the same frame.
+    tooltip_list(mut v, mut tips, mut list, SeatNav { scroll_y: -1.0f32, ..tooltip_over(100.0f32, 75.0f32) })
+    assert near_rect(tooltip_box(v), tooltip_rect(50.0f32, 118.0f32, 100.0f32, 40.0f32))
+    tooltip_list(mut v, mut tips, mut list, SeatNav { scroll_y: 1.0f32, ..tooltip_over(100.0f32, 75.0f32) })
+    assert tooltip_box(v) == TOOLTIP_NONE
+}
+
+test "a mask cuts a target, and a canvas in a hint is drawn in its place" {
+    let (v, tips, msgs) = (stage_view(), Tooltips.new<u32>(), Vec.new<StageMsg>())
+    for (x, y, shows) in [(20.0f32, 20.0f32, true), (80.0f32, 80.0f32, false), (25.0f32, 20.0f32, true)] {
+        let nav = tooltip_over(x, y)
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        top(mut v) { mut v => v.clip_shape("m", sized(100.0f32, 100.0f32), corner_shape) { mut v =>
+            v.rect("r", full(Color.ink()))
+            v.tooltip_target("r", mut tips, 1u32)
+        } }
+        v.canvas("before", sized(10.0f32, 10.0f32), square_shape)
+        v.finish_draws([nav], mut msgs)
+        let before = v.ctx.draws.verts.len()
+        v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move _hint =>
+            v.col("box", Box { style: solid(Color.gold()) }) { mut v => v.text("t", "HINT", Style {}); v.canvas("k", sized(30.0f32, 20.0f32), square_shape) }
+        }
+        let (shown, count) = (tooltip_box(v), v.ctx.draws.verts.len())
+        assert is_sound(v.ctx.draws) && (shown != TOOLTIP_NONE) == shows && (count > before) == shows
+        for i in before..count { let p = v.ctx.draws.verts[i]; assert shown.expand(1.0f32).contains(p.x, p.y) }
+        if shows { assert v.ctx.draws.cmds[v.ctx.draws.cmds.len() - 1].kind == .Triangles }
+    }
+}
+
+test "a hint is as large as what is in its target's stage" {
+    let (v, tips, msgs, nav) = (stage_view(), Tooltips.new<u32>(), Vec.new<StageMsg>(), tooltip_over(120.0f32, 110.0f32))
+    v.begin(960.0f32, 540.0f32, Insets.zero())
+    v.stage("s", StageSpec {}) { mut v => v.pane("p", core.Rect.new(200.0f32, 200.0f32, 100.0f32, 40.0f32), .None) { mut v =>
+        v.rect("r", full(Color.ink()))
+        v.tooltip_target("r", mut tips, 100u32)
+    } }
+    v.finish_draws([nav], mut msgs)
+    v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 40.0f32)) }
+    assert near_rect(tooltip_box(v), tooltip_rect(100.0f32, 124.0f32, 50.0f32, 20.0f32))
+}
+
+/// A page with a target, a dialog with one, and a pane of seat 1 with one, each with a width of its own.
+priv fn tooltip_page(mut v: View<StageMsg>, mut tips: Tooltips<u32>, open: bool, mut st: DialogState, seats: [SeatNav]) {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("page", core.Rect.new(0.0f32, 0.0f32, 50.0f32, 20.0f32), .Some(0u32)) { mut v => v.button("a", "A", full(Color.ink()), .A); v.tooltip_target("a", mut tips, 60u32) }
+    v.pane("other", core.Rect.new(200.0f32, 0.0f32, 50.0f32, 20.0f32), .Some(1u32)) { mut v => v.button("b", "B", full(Color.ink()), .B); v.tooltip_target("b", mut tips, 70u32) }
+    v.dialog("ask", open, mut st, .Some(0u32)) { mut v =>
+        v.pane("p", core.Rect.new(100.0f32, 100.0f32, 50.0f32, 20.0f32), .None) { mut v => v.button("ok", "OK", full(Color.ink()), .C); v.tooltip_target("ok", mut tips, 80u32) }
+    }
+    v.finish_draws(seats, mut msgs)
+    for s in 0u32..2u32 { v.tooltip(mut tips, seats[s.to_u64()], time.SimTime {}, TooltipSpec { seat: s }) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 40.0f32)) } }
+}
+
+test "each seat has the hint of its own focus, and none of what a dialog covers" {
+    let (v, tips, st, rest) = (stage_view(), Tooltips.new<u32>(), DialogState {}, SeatNav { active: true })
+    tooltip_page(mut v, mut tips, false, mut st, [rest, rest])
+    assert tooltip_box(v).w == 60.0f32 && tooltip_box(v, 1u32).w == 70.0f32
+    // The pointer is seat 0's, and has nothing in seat 1's pane.
+    tooltip_page(mut v, mut tips, false, mut st, [tooltip_over(210.0f32, 10.0f32), rest])
+    assert tooltip_box(v) == TOOLTIP_NONE && tooltip_box(v, 1u32).w == 70.0f32
+    tooltip_page(mut v, mut tips, true, mut st, [tooltip_over(10.0f32, 10.0f32), rest])
+    assert tooltip_box(v) == TOOLTIP_NONE && tooltip_box(v, 1u32).w == 70.0f32
+    tooltip_page(mut v, mut tips, true, mut st, [tooltip_over(110.0f32, 110.0f32), rest])
+    assert tooltip_box(v).w == 80.0f32
+}
+
+test "of targets in each other the inner one counts, a group speaks for what is in it, and a button on top hides what is under it" {
+    for (nav, want) in [
+        (tooltip_over(110.0f32, 110.0f32), 30.0f32), (tooltip_over(190.0f32, 190.0f32), 20.0f32), (tooltip_over(150.0f32, 150.0f32), 0.0f32),
+        // The first button is in the group and has no hint of its own.
+        (SeatNav { active: true }, 20.0f32),
+    ] {
+        let (v, tips, msgs) = (stage_view(), Tooltips.new<u32>(), Vec.new<StageMsg>())
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        v.pane("group", core.Rect.new(100.0f32, 100.0f32, 100.0f32, 100.0f32), .None) { mut v =>
+            v.overlay("all", full(Color.transparent())) { mut v =>
+                v.pane("in", core.Rect.new(100.0f32, 100.0f32, 20.0f32, 20.0f32), .None) { mut v => v.rect("r", full(Color.ink())); v.tooltip_target("r", mut tips, 30u32) }
+                v.pane("low", core.Rect.new(100.0f32, 180.0f32, 20.0f32, 20.0f32), .None) { mut v => v.button("b", "", full(Color.ink()), .A) }
+            }
+            v.tooltip_target("all", mut tips, 20u32)
+        }
+        v.pane("over", core.Rect.new(140.0f32, 140.0f32, 20.0f32, 20.0f32), .None) { mut v => v.button("b", "", full(Color.ink()), .B) }
+        v.finish_draws([nav], mut msgs)
+        v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 40.0f32)) }
+        assert tooltip_box(v).w == want
+    }
+}
+
+test "a button in a hint is only a picture of one" {
+    let (v, tips, msgs) = (stage_view(), Tooltips.new<u32>(), Vec.new<StageMsg>())
+    // The second time the pointer is on the target and where the button showed.
+    for clicked in [false, true] {
+        let nav = SeatNav { mouse_clicked: clicked, ..tooltip_over(200.0f32, 150.0f32) }
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        v.rect("all", full(Color.ink()))
+        v.tooltip_target("all", mut tips, 1u32)
+        v.finish_draws([nav], mut msgs)
+        assert msgs.is_empty() && v.ctx.focus[0] == 0u64 && v.ctx.hovered == 0u64
+        v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move _hint => v.button("box", "PRESS", sized(400.0f32, 300.0f32), .A) }
+        if !clicked { let n = node_of(v.dump_tree(), "button"); assert n.text == "PRESS" && n.open_to.is_empty() && !n.hovered }
+    }
+}
+
+test "a hint before the end of the frame, or for no seat, is told" {
+    let (v, tips, msgs, nav) = (stage_view(), Tooltips.new<u32>(), Vec.new<StageMsg>(), tooltip_over(10.0f32, 10.0f32))
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.rect("all", full(Color.ink()))
+    v.tooltip_target("all", mut tips, 1u32)
+    v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move _hint => v.rect("box", sized(10.0f32, 10.0f32)) }
+    v.finish_draws([nav], mut msgs)
+    assert has_fault(v, "ui.tooltip_early") && tooltip_box(v) == TOOLTIP_NONE
+    v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec { seat: 4u32 }) { mut v, move _hint => v.rect("box", sized(10.0f32, 10.0f32)) }
+    assert has_fault(v, "ui.bad_seat") && tooltip_box(v) == TOOLTIP_NONE
+}
+
+// -------- Masks and the focus --------
+
+priv fn tooltip_far_corner(mut c: Canvas) { let (w, h) = (c.w, c.h); c.polygon([core.V2.new(w, 0.0f32), core.V2.new(w, h), core.V2.new(0.0f32, h)], .Flat(Color.white())) }
+priv fn tooltip_disc(mut c: Canvas) { c.disc(c.middle(), 50.0f32, .Flat(Color.white())) }
+priv fn tooltip_no_shape(mut _c: Canvas) {}
+
+/// The only button there is, at a place in what is around it.
+priv fn tooltip_only(mut v: View<StageMsg>, mut tips: Tooltips<u32>, at: core.Rect) {
+    v.pane("at", at, .None) { mut v => v.button("b", "M", full(Color.ink()), .A); v.tooltip_target("b", mut tips, 30u32) }
+}
+/// Whether a pad reads the hint of that button in a shape of 100 by 100, with the pointer elsewhere and nothing of before.
+priv fn tooltip_through(at: core.Rect, turn: core.Transform2D, shape: (mut Canvas) -> (), both: bool) -> bool {
+    let (v, tips, msgs, nav) = (stage_view(), Tooltips.new<u32>(), Vec.new<StageMsg>(), tooltip_over(300.0f32, 250.0f32))
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.transform("t", turn, core.V2.new(0.5f32, 0.5f32)) { mut v => v.clip_shape("m", sized(100.0f32, 100.0f32), shape) { mut v =>
+        if both { v.clip_shape("n", sized(100.0f32, 100.0f32), tooltip_far_corner) { mut v => tooltip_only(mut v, mut tips, at) } } else { tooltip_only(mut v, mut tips, at) }
+    } } }
+    v.finish_draws([nav], mut msgs)
+    v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 40.0f32)) }
+    // The focus goes there either way: only the hint depends on what shows.
+    assert focus_text(v, 0) == "button M" && v.ctx.faults.is_empty()
+    tooltip_box(v) != TOOLTIP_NONE
+}
+
+test "the focus shows no hint for what a mask hides, and does for what it leaves a part of" {
+    let (whole, mirrored) = (core.Transform2D.identity(), core.Transform2D.scale(-1.0f32, 1.0f32))
+    for turn in [whole, mirrored] {
+        assert !tooltip_through(tooltip_rect(80.0f32, 80.0f32, 10.0f32, 10.0f32), turn, corner_shape, false)
+        assert tooltip_through(tooltip_rect(10.0f32, 10.0f32, 10.0f32, 10.0f32), turn, corner_shape, false)
+        // Its middle is on the edge of the shape; and of a strip only one end shows.
+        assert tooltip_through(tooltip_rect(45.0f32, 45.0f32, 10.0f32, 10.0f32), turn, corner_shape, false)
+        assert tooltip_through(tooltip_rect(0.0f32, 90.0f32, 100.0f32, 10.0f32), turn, corner_shape, false)
+        // It only touches the edge.
+        assert !tooltip_through(tooltip_rect(50.0f32, 50.0f32, 50.0f32, 50.0f32), turn, corner_shape, false)
+    }
+    // Each of the two shapes leaves half of it, and together they leave nothing.
+    assert !tooltip_through(tooltip_rect(0.0f32, 0.0f32, 100.0f32, 100.0f32), whole, corner_shape, true)
+    assert tooltip_through(tooltip_rect(0.0f32, 0.0f32, 100.0f32, 100.0f32), whole, square_shape, true)
+    // A disc is many thin triangles, of which a small thing in the middle has less than a pixel each.
+    assert tooltip_through(tooltip_rect(48.0f32, 48.0f32, 4.0f32, 4.0f32), whole, tooltip_disc, false)
+    assert !tooltip_through(tooltip_rect(0.0f32, 0.0f32, 10.0f32, 10.0f32), whole, tooltip_disc, false)
+    assert !tooltip_through(tooltip_rect(10.0f32, 10.0f32, 10.0f32, 10.0f32), whole, tooltip_no_shape, false)
+}
+
+// -------- Presses and owners --------
+
+/// A button with a hint 100 wide, which may be one seat's, and a text that nobody can press with one 60 wide.
+priv fn tooltip_owned(mut v: View<StageMsg>, mut tips: Tooltips<u32>, owner: Option<u32>, seats: [SeatNav]) {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("own", core.Rect.new(150.0f32, 100.0f32, 50.0f32, 20.0f32), .None) { mut v =>
+        v.button("b", "B", full(Color.ink()), .A)
+        v.tooltip_target("b", mut tips, 100u32)
+        if owner is .Some(s) { v.own(v.id("b"), s) }
+    }
+    v.pane("off", core.Rect.new(10.0f32, 10.0f32, 50.0f32, 20.0f32), .None) { mut v => v.rect("r", full(Color.ink())); v.tooltip_target("r", mut tips, 60u32) }
+    v.finish_draws(seats, mut msgs)
+    for s in 0u32..seats.len().to_u32() { v.tooltip(mut tips, seats[s.to_u64()], time.SimTime {}, TooltipSpec { seat: s }) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 40.0f32)) } }
+}
+
+test "a press in the frame a seat comes to a target opens no hint, until the seat comes again" {
+    let (v, tips) = (stage_view(), Tooltips.new<u32>())
+    // On the button, and on what cannot be pressed.
+    for (x, y, want) in [(160.0f32, 110.0f32, 100.0f32), (20.0f32, 20.0f32, 60.0f32)] {
+        for off in [300.0f32, 301.0f32] { tooltip_owned(mut v, mut tips, .None, [tooltip_over(off, 250.0f32)]) }
+        assert tooltip_box(v) == TOOLTIP_NONE
+        tooltip_owned(mut v, mut tips, .None, [mouse_at(x, y)])
+        assert tooltip_box(v) == TOOLTIP_NONE
+        for _ in 0..2 { tooltip_owned(mut v, mut tips, .None, [tooltip_over(x, y)]); assert tooltip_box(v) == TOOLTIP_NONE }
+        tooltip_owned(mut v, mut tips, .None, [tooltip_over(300.0f32, 250.0f32)])
+        tooltip_owned(mut v, mut tips, .None, [tooltip_over(x, y)])
+        assert tooltip_box(v).w == want
+    }
+    // The same with a pad, in its first frame.
+    for nav in [confirm(), SeatNav { active: true, cancel: true }] {
+        let (pad, own) = (stage_view(), Tooltips.new<u32>())
+        tooltip_owned(mut pad, mut own, .None, [nav])
+        assert focus_text(pad, 0) == "button B" && tooltip_box(pad) == TOOLTIP_NONE
+        tooltip_owned(mut pad, mut own, .None, [SeatNav { active: true }])
+        assert tooltip_box(pad) == TOOLTIP_NONE
+    }
+}
+
+/// A slider with a hint.
+priv fn tooltip_slide(mut v: View<StageMsg>, mut tips: Tooltips<u32>, nav: SeatNav) {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v =>
+        v.slider("s", "Sound", "50", 0.5f32, 0.1f32, { x => .Set((x * 10.0f32).to_u32()) })
+        v.tooltip_target("s", mut tips, 60u32)
+    }
+    v.finish_draws([nav], mut msgs)
+    v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 40.0f32)) }
+}
+
+test "a slider that is let go does not bring the hint back that its press sent away" {
+    let (v, tips) = (stage_view(), Tooltips.new<u32>())
+    for off in [390.0f32, 391.0f32] { tooltip_slide(mut v, mut tips, tooltip_over(off, 290.0f32)) }
+    let p = core.V2 {}
+    for n in v.dump_tree().nodes { if n.part == "track" { p = middle(n.screen) } }
+    tooltip_slide(mut v, mut tips, tooltip_over(p.x, p.y))
+    assert tooltip_box(v).w == 60.0f32
+    tooltip_slide(mut v, mut tips, SeatNav { mouse_down: true, ..mouse_at(p.x, p.y) })
+    assert v.ctx.grabbed != 0u64 && tooltip_box(v) == TOOLTIP_NONE
+    tooltip_slide(mut v, mut tips, SeatNav { mouse_down: true, ..tooltip_over(p.x + 5.0f32, p.y) })
+    assert v.ctx.grabbed != 0u64 && tooltip_box(v) == TOOLTIP_NONE
+    tooltip_slide(mut v, mut tips, tooltip_over(p.x + 5.0f32, p.y))
+    assert v.ctx.grabbed == 0u64 && tooltip_box(v) == TOOLTIP_NONE
+}
+
+test "what is one seat's shows its hint to that seat alone, and what nobody can press shows it to the pointer" {
+    let (v, tips, rest) = (stage_view(), Tooltips.new<u32>(), SeatNav { active: true })
+    let on = tooltip_over(160.0f32, 110.0f32)
+    tooltip_owned(mut v, mut tips, .Some(1u32), [on, rest])
+    assert tooltip_box(v) == TOOLTIP_NONE && tooltip_box(v, 1u32).w == 100.0f32
+    tooltip_owned(mut v, mut tips, .Some(1u32), [tooltip_over(20.0f32, 20.0f32), rest])
+    assert tooltip_box(v).w == 60.0f32 && tooltip_box(v, 1u32).w == 100.0f32
+    tooltip_owned(mut v, mut tips, .Some(0u32), [on, rest])
+    assert tooltip_box(v).w == 100.0f32 && tooltip_box(v, 1u32) == TOOLTIP_NONE
+}
+
+/// A card made of a picture with a hint, in a set for one seat at a time.
+priv fn tooltip_card(mut v: View<StageMsg>, mut tips: Tooltips<u32>, owner: Option<u32>, seats: [SeatNav]) {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.focus_set("cards", FocusSet { alone: true }) { mut v => v.pane("p", core.Rect.new(150.0f32, 100.0f32, 50.0f32, 20.0f32), .None) { mut v =>
+        if owner is .Some(s) { v.own(v.id("card"), s) }
+        v.pressable("card", full(Color.ink()), .A) { mut v => v.rect("icon", full(Color.gold())); v.tooltip_target("icon", mut tips, 100u32) }
+    } }
+    v.finish_draws(seats, mut msgs)
+    v.tooltip(mut tips, seats[0], time.SimTime {}, TooltipSpec {}) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 40.0f32)) }
+}
+
+test "what is in another seat's card shows no hint, also when that seat only holds it in a set for one at a time" {
+    let on = tooltip_over(160.0f32, 110.0f32)
+    let (v, tips) = (stage_view(), Tooltips.new<u32>())
+    tooltip_card(mut v, mut tips, .None, [on, SeatNav {}])
+    assert tooltip_box(v).w == 100.0f32
+    tooltip_card(mut v, mut tips, .Some(1u32), [on, SeatNav {}])
+    assert tooltip_box(v) == TOOLTIP_NONE
+    let (held, own) = (stage_view(), Tooltips.new<u32>())
+    tooltip_card(mut held, mut own, .None, [SeatNav {}, SeatNav { active: true }])
+    tooltip_card(mut held, mut own, .None, [on, SeatNav { active: true }])
+    assert held.ctx.focus[1] != 0u64 && held.ctx.focus[0] == 0u64 && tooltip_box(held) == TOOLTIP_NONE
+}
+
+// -------- Panes and dialogs as targets --------
+
+/// Draws the hints of the first two seats, each a box as wide as its value.
+priv fn tooltip_both(mut v: View<StageMsg>, mut tips: Tooltips<u32>, seats: [SeatNav]) {
+    for s in 0u32..2u32 { v.tooltip(mut tips, seats[s.to_u64()], time.SimTime {}, TooltipSpec { seat: s }) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 40.0f32)) } }
+}
+
+/// A pane that may be one seat's, with a button in it. The hint is of the pane itself, or of what fills it.
+priv fn tooltip_pane_frame(mut v: View<StageMsg>, mut tips: Tooltips<u32>, owner: Option<u32>, itself: bool, seats: [SeatNav]) {
+    let msgs = Vec.new<StageMsg>()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("other", core.Rect.new(200.0f32, 0.0f32, 50.0f32, 20.0f32), owner) { mut v =>
+        v.overlay("all", full(Color.transparent())) { mut v => v.button("b", "B", full(Color.ink()), .B) }
+        if !itself { v.tooltip_target("all", mut tips, 70u32) }
+    }
+    if itself { v.tooltip_target("other", mut tips, 70u32) }
+    v.finish_draws(seats, mut msgs)
+    tooltip_both(mut v, mut tips, seats)
+}
+
+test "a pane with a hint itself is told and shows it to nobody, and what fills it shows it to its seat alone" {
+    let seats = [tooltip_over(210.0f32, 10.0f32), SeatNav { active: true }]
+    for (owner, first, second) in [(Option.Some(1u32), 0.0f32, 70.0f32), (.Some(0u32), 70.0f32, 0.0f32), (.None, 70.0f32, 70.0f32)] {
+        let (v, tips) = (stage_view(), Tooltips.new<u32>())
+        tooltip_pane_frame(mut v, mut tips, owner, true, seats)
+        assert tooltip_box(v) == TOOLTIP_NONE && tooltip_box(v, 1u32) == TOOLTIP_NONE && has_fault(v, "ui.tooltip_pane")
+        // Both seats asked, and it is told once.
+        assert v.ctx.faults.len() == 1
+        tooltip_pane_frame(mut v, mut tips, owner, false, seats)
+        assert tooltip_box(v).w == first && tooltip_box(v, 1u32).w == second && v.ctx.faults.is_empty()
+    }
+}
+
+/// A page with a target 60 wide, and over it a dialog that has a hint itself, 80 wide. In it there may be another, for seat 0,
+/// which has none.
+priv fn tooltip_asked(seat: Option<u32>, open: bool, inner: bool, at: core.V2) -> (f32, f32) {
+    let (v, tips, msgs, st, deep) = (stage_view(), Tooltips.new<u32>(), Vec.new<StageMsg>(), DialogState {}, DialogState {})
+    let seats = [tooltip_over(at.x, at.y), SeatNav { active: true }]
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("page", core.Rect.new(0.0f32, 0.0f32, 50.0f32, 20.0f32), .None) { mut v => v.rect("r", full(Color.ink())); v.tooltip_target("r", mut tips, 60u32) }
+    v.dialog("ask", open, mut st, seat) { mut v =>
+        v.pane("p", core.Rect.new(100.0f32, 100.0f32, 50.0f32, 20.0f32), .None) { mut v => v.button("ok", "OK", full(Color.ink()), .C) }
+        v.dialog("sure", inner, mut deep, .Some(0u32)) { mut v => v.rect("r", sized(10.0f32, 10.0f32)) }
+    }
+    v.tooltip_target("ask", mut tips, 80u32)
+    v.finish_draws(seats, mut msgs)
+    tooltip_both(mut v, mut tips, seats)
+    assert v.ctx.faults.is_empty()
+    (tooltip_box(v).w, tooltip_box(v, 1u32).w)
+}
+
+test "a dialog with a hint itself shows it to the seats it is for, and not under a dialog in it" {
+    let (page, button, free) = (core.V2.new(10.0f32, 10.0f32), core.V2.new(110.0f32, 110.0f32), core.V2.new(300.0f32, 250.0f32))
+    for (seat, open, inner, at, first, second) in [
+        // Seat 1's lies over all, and seat 0 goes on with the page.
+        (Option.Some(1u32), true, false, button, 0.0f32, 80.0f32), (.Some(1u32), true, false, free, 0.0f32, 80.0f32), (.Some(1u32), true, false, page, 60.0f32, 80.0f32),
+        // Seat 0's covers the page for it.
+        (.Some(0u32), true, false, button, 80.0f32, 0.0f32), (.Some(0u32), true, false, free, 80.0f32, 0.0f32), (.Some(0u32), true, false, page, 80.0f32, 0.0f32),
+        (.None, true, false, free, 80.0f32, 80.0f32), (.None, true, true, free, 0.0f32, 80.0f32), (.None, true, true, button, 0.0f32, 80.0f32),
+        (.None, false, false, free, 0.0f32, 0.0f32), (.None, false, false, page, 60.0f32, 0.0f32),
+    ] {
+        assert tooltip_asked(seat, open, inner, at) == (first, second)
+    }
+}
+
+test "another seat's button over a shared target shows the hint of the target, never its own" {
+    for (owner, first, second) in [(1u32, 60.0f32, 90.0f32), (0u32, 90.0f32, 0.0f32)] {
+        let (v, tips, msgs, seats) = (stage_view(), Tooltips.new<u32>(), Vec.new<StageMsg>(), [tooltip_over(110.0f32, 110.0f32), SeatNav { active: true }])
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        v.pane("low", core.Rect.new(100.0f32, 100.0f32, 50.0f32, 20.0f32), .None) { mut v => v.rect("r", full(Color.ink())); v.tooltip_target("r", mut tips, 60u32) }
+        v.pane("over", core.Rect.new(100.0f32, 100.0f32, 50.0f32, 20.0f32), .Some(owner)) { mut v => v.button("b", "B", full(Color.ink()), .B); v.tooltip_target("b", mut tips, 90u32) }
+        v.finish_draws(seats, mut msgs)
+        tooltip_both(mut v, mut tips, seats)
+        assert (v.ctx.hovered == 0u64) == (owner == 1u32)
+        assert tooltip_box(v).w == first && tooltip_box(v, 1u32).w == second
+    }
+}
+
+// -------- A mask as a target, and turned targets in a clip --------
+
+/// Whether a mask of 100 by 100 with a hint itself shows it, around a button or around a picture, in a shape of the same size.
+priv fn tooltip_of_mask(turn: core.Transform2D, outer: (mut Canvas) -> (), shape: (mut Canvas) -> (), pressable: bool, nav: SeatNav) -> bool {
+    let (v, tips, msgs) = (stage_view(), Tooltips.new<u32>(), Vec.new<StageMsg>())
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.transform("t", turn, core.V2.new(0.5f32, 0.5f32)) { mut v => v.clip_shape("o", sized(100.0f32, 100.0f32), outer) { mut v =>
+        v.clip_shape("m", sized(100.0f32, 100.0f32), shape) { mut v => if pressable { v.button("b", "M", full(Color.ink()), .A) } else { v.rect("r", full(Color.ink())) } }
+        v.tooltip_target("m", mut tips, 30u32)
+    } } }
+    v.finish_draws([nav], mut msgs)
+    v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 40.0f32)) }
+    assert v.ctx.faults.is_empty()
+    tooltip_box(v) != TOOLTIP_NONE
+}
+
+test "a mask with a hint itself shows it only where its shape leaves something" {
+    for turn in [core.Transform2D {}, core.Transform2D.scale(-1.0f32, 1.0f32), core.Transform2D.rotate_deg(90.0f32), core.Transform2D.rotate_deg(33.0f32)] {
+        let whole = core.Transform2D.around_pivot(core.V2.new(50.0f32, 50.0f32), turn)
+        for (x, y, shows) in [(30.0f32, 30.0f32, true), (70.0f32, 70.0f32, false)] {
+            let p = whole.point(core.V2.new(x, y))
+            assert tooltip_of_mask(turn, square_shape, corner_shape, false, tooltip_over(p.x, p.y)) == shows
+        }
+        // The pointer is elsewhere, and the focus on the button in it.
+        let away = tooltip_over(300.0f32, 250.0f32)
+        assert tooltip_of_mask(turn, square_shape, corner_shape, true, away)
+        assert !tooltip_of_mask(turn, square_shape, tooltip_no_shape, true, away)
+        // The mask around it leaves the other half.
+        assert !tooltip_of_mask(turn, corner_shape, tooltip_far_corner, true, away)
+    }
+}
+
+/// Whether a pad reads the hint of a button of 100 by 100, turned about its middle, in a clip of `size` at its corner.
+priv fn tooltip_turned(turn: core.Transform2D, size: f32) -> bool {
+    let (v, tips, msgs, nav) = (stage_view(), Tooltips.new<u32>(), Vec.new<StageMsg>(), tooltip_over(300.0f32, 250.0f32))
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.clip_rect("c", sized(size, size)) { mut v => v.transform("t", turn, core.V2.new(0.5f32, 0.5f32)) { mut v =>
+        v.button("b", "M", sized(100.0f32, 100.0f32), .A)
+        v.tooltip_target("b", mut tips, 30u32)
+    } } }
+    v.finish_draws([nav], mut msgs)
+    v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 40.0f32)) }
+    assert focus_text(v, 0) == "button M" && v.ctx.faults.is_empty()
+    tooltip_box(v) != TOOLTIP_NONE
+}
+
+test "the focus shows no hint for what is turned or slanted out of a clip, though the box around it is in there" {
+    let (turned, slanted) = (core.Transform2D.rotate_deg(45.0f32), core.Transform2D.skew_deg(-45.0f32, 0.0f32))
+    assert !tooltip_turned(turned, 10.0f32) && tooltip_turned(turned, 20.0f32)
+    assert !tooltip_turned(slanted, 10.0f32) && tooltip_turned(slanted, 40.0f32)
+    assert tooltip_turned(core.Transform2D {}, 10.0f32) && tooltip_turned(core.Transform2D.rotate_deg(90.0f32), 10.0f32)
+}
+
+// -------- After the frame --------
+
+/// A picture in a mask from (0, 0) to (100, 100), whose hint the focus of a button of seat 1 shows too.
+priv fn tooltip_masked_page(mut v: View<StageMsg>, mut tips: Tooltips<u32>) {
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    // So that the shape of the mask is not the first in the vectors.
+    v.canvas("before", sized(10.0f32, 10.0f32), square_shape)
+    let go = hash_key(hash_key(1u64, "p"), "go")
+    top(mut v) { mut v => v.clip_shape("m", sized(100.0f32, 100.0f32), corner_shape) { mut v => v.rect("r", full(Color.ink())); v.tooltip_target("r", mut tips, 1u32, go) } }
+    v.pane("p", core.Rect.new(300.0f32, 200.0f32, 40.0f32, 20.0f32), .Some(1u32)) { mut v => v.button("go", "GO", full(Color.ink()), .A) }
+}
+/// Whether that picture is at a place.
+priv fn tooltip_page_hit(v: View<StageMsg>, x: f32, y: f32) -> bool {
+    let .Some(i) = tooltip_node(v.ctx, hash_key(hash_key(hash_key(1u64, "top"), "m"), "r")) else { return false }
+    is_under(v.ctx, i, core.V2.new(x, y))
+}
+/// Whether what is in the mask of a seat's hint is so far from the corner of that.
+priv fn tooltip_hint_hit(v: View<StageMsg>, seat: u32, x: f32, y: f32) -> bool {
+    let (id, r) = (tooltip_box_id(seat), tooltip_box(v, seat))
+    let .Some(i) = tooltip_node(v.ctx, hash_key(id, "in")) else { return false }
+    is_under(v.ctx, i, core.V2.new(r.x + x, r.y + y))
+}
+
+test "masks are hit right after hints with masks were added, however many" {
+    for (x, y, shows) in [(20.0f32, 20.0f32, true), (80.0f32, 80.0f32, false)] {
+        let (v, tips, msgs) = (stage_view(), Tooltips.new<u32>(), Vec.new<StageMsg>())
+        let seats = [tooltip_over(x, y), SeatNav { active: true }]
+        // The second frame begins with the shapes in their own units again.
+        for _ in 0..2 {
+            tooltip_masked_page(mut v, mut tips)
+            v.finish_draws(seats, mut msgs)
+            for s in [1u32, 0u32, 1u32, 0u32] {
+                let before = v.ctx.draws.verts.len()
+                v.tooltip(mut tips, seats[s.to_u64()], time.SimTime {}, TooltipSpec { seat: s }) { mut v, move _hint =>
+                    v.clip_shape("box", sized(40.0f32, 40.0f32), corner_shape) { mut v => v.rect("in", full(Color.gold())); v.canvas("k", sized(5.0f32, 5.0f32), square_shape) }
+                }
+                assert (v.ctx.draws.verts.len() > before) == (s == 1u32 || shows)
+                assert tooltip_page_hit(v, 20.0f32, 20.0f32) && !tooltip_page_hit(v, 80.0f32, 80.0f32)
+                assert tooltip_hint_hit(v, 1u32, 10.0f32, 10.0f32) && !tooltip_hint_hit(v, 1u32, 35.0f32, 35.0f32)
+            }
+            assert (tooltip_box(v) != TOOLTIP_NONE) == shows && tooltip_hint_hit(v, 0u32, 10.0f32, 10.0f32) == shows && !tooltip_hint_hit(v, 0u32, 35.0f32, 35.0f32)
+            assert is_sound(v.ctx.draws) && v.ctx.faults.is_empty()
+        }
+    }
+}
+
+test "a hint after the older finish is told and changes nothing, and the next frame can have one" {
+    let (v, tips, msgs, quads) = (stage_view(), Tooltips.new<u32>(), Vec.new<StageMsg>(), Vec.new<platform.UiQuad>())
+    let nav = tooltip_over(20.0f32, 20.0f32)
+    for plain in [true, false, true] {
+        tooltip_masked_page(mut v, mut tips)
+        if plain { v.finish([nav], mut msgs, mut quads) } else { v.finish_draws([nav], mut msgs) }
+        let (count, before) = (v.ctx.nodes.len(), v.ctx.draws.verts.len())
+        v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move _hint => v.canvas("box", sized(20.0f32, 20.0f32), square_shape) }
+        assert (tooltip_box(v) == TOOLTIP_NONE) == plain && (v.ctx.nodes.len() == count) == plain && (v.ctx.draws.verts.len() == before) == plain
+        assert v.ctx.faults.any({ f => f.code == "ui.needs_draw_list" && f.path == "tooltip" }) == plain
+        // The shapes stay where that way to finish has them.
+        assert tooltip_page_hit(v, 20.0f32, 20.0f32) && !tooltip_page_hit(v, 80.0f32, 80.0f32)
+    }
+}
+
+test "a pointer outside of the output is on nothing, also where a target reaches out of it" {
+    let (v, tips, target) = (stage_view(), Tooltips.new<u32>(), tooltip_rect(380.0f32, 100.0f32, 50.0f32, 20.0f32))
+    // Seat 0's focus shows this hint too, so the pointer has to be the one used last.
+    for (x, shows) in [(390.0f32, true), (410.0f32, false)] {
+        let _ = tooltip_frame(mut v, mut tips, target, tooltip_over(x, 110.0f32))
+        assert (tooltip_box(v) != TOOLTIP_NONE) == shows
+    }
+}
+
+// -------- Allocation --------
+
+/// Seat 0's pointer on a mask that has a hint itself, and seat 1 on a turned button in a clip; a mask in each hint.
+priv fn tooltip_draw_shapes(mut v: View<StageMsg>, mut tips: Tooltips<u32>, seats: [SeatNav], mut msgs: Vec<StageMsg>) {
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.clip_shape("m", sized(100.0f32, 100.0f32), corner_shape) { mut v => v.rect("r", full(Color.ink())) }; v.tooltip_target("m", mut tips, 1u32) }
+    v.pane("p", core.Rect.new(200.0f32, 0.0f32, 50.0f32, 50.0f32), .Some(1u32)) { mut v => v.clip_rect("c", full(Color.transparent())) { mut v =>
+        v.transform("t", core.Transform2D.rotate_deg(45.0f32), core.V2.new(0.5f32, 0.5f32)) { mut v => v.button("b", "B", sized(40.0f32, 40.0f32), .A); v.tooltip_target("b", mut tips, 2u32) }
+    } }
+    v.finish_draws(seats, mut msgs)
+    for s in 0u32..2u32 {
+        v.tooltip(mut tips, seats[s.to_u64()], time.SimTime {}, TooltipSpec { seat: s }) { mut v, move _hint =>
+            v.clip_shape("box", sized(20.0f32, 20.0f32), corner_shape) { mut v => v.rect("in", full(Color.gold())) }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn tooltip_steady_shapes(mut v: View<StageMsg>, mut tips: Tooltips<u32>, seats: [SeatNav], mut msgs: Vec<StageMsg>) { tooltip_draw_shapes(mut v, mut tips, seats, mut msgs) }
+
+test "hints of masks and turned things, with masks in them, allocate nothing once they have their room" {
+    let (v, tips, msgs, seats) = (stage_view(), Tooltips.new<u32>(), Vec.with_capacity<StageMsg>(8), [tooltip_over(20.0f32, 20.0f32), SeatNav { active: true }])
+    for _ in 0..4 { tooltip_draw_shapes(mut v, mut tips, seats, mut msgs) }
+    for _ in 0..4 { tooltip_steady_shapes(mut v, mut tips, seats, mut msgs) }
+    assert tooltip_box(v) != TOOLTIP_NONE && tooltip_box(v, 1u32) != TOOLTIP_NONE && is_sound(v.ctx.draws) && v.ctx.faults.is_empty()
+}
+
+priv fn tooltip_draw(mut v: View<StageMsg>, mut tips: Tooltips<u32>, seats: [SeatNav], mut msgs: Vec<StageMsg>) {
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.col("c", Box { gap: 4.0f32 }) { mut v =>
+        v.button("a", "A", sized(100.0f32, 40.0f32), .A)
+        v.tooltip_target("a", mut tips, 1u32)
+        v.rect("off", sized(100.0f32, 40.0f32))
+        v.tooltip_target("off", mut tips, 2u32)
+    } }
+    v.canvas("k", sized(10.0f32, 10.0f32), square_shape)
+    v.finish_draws(seats, mut msgs)
+    for s in 0u32..2u32 {
+        v.tooltip(mut tips, seats[s.to_u64()], time.SimTime {}, TooltipSpec { seat: s }) { mut v, move _hint =>
+            v.col("box", Box { style: solid(Color.ink()) }) { mut v => v.text("t", "Not now", Style {}); v.canvas("k", sized(20.0f32, 20.0f32), square_shape) }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn tooltip_steady(mut v: View<StageMsg>, mut tips: Tooltips<u32>, seats: [SeatNav], mut msgs: Vec<StageMsg>) { tooltip_draw(mut v, mut tips, seats, mut msgs) }
+
+/// Two seats on a button that two masks cut, each with a canvas in its hint.
+priv fn tooltip_draw_masked(mut v: View<StageMsg>, mut tips: Tooltips<u32>, seats: [SeatNav], mut msgs: Vec<StageMsg>) {
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.clip_shape("m", sized(100.0f32, 100.0f32), corner_shape) { mut v => v.clip_shape("n", sized(100.0f32, 100.0f32), tooltip_disc) { mut v =>
+        tooltip_only(mut v, mut tips, core.Rect.new(40.0f32, 40.0f32, 20.0f32, 20.0f32))
+    } } }
+    v.finish_draws(seats, mut msgs)
+    for s in 0u32..2u32 { v.tooltip(mut tips, seats[s.to_u64()], time.SimTime {}, TooltipSpec { seat: s }) { mut v, move _hint => v.canvas("box", sized(20.0f32, 20.0f32), square_shape) } }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn tooltip_steady_masked(mut v: View<StageMsg>, mut tips: Tooltips<u32>, seats: [SeatNav], mut msgs: Vec<StageMsg>) { tooltip_draw_masked(mut v, mut tips, seats, mut msgs) }
+
+test "hints of what masks cut allocate nothing once they have their room" {
+    let (v, tips, msgs, seats) = (stage_view(), Tooltips.new<u32>(), Vec.with_capacity<StageMsg>(8), [SeatNav { active: true }, SeatNav { active: true }])
+    for _ in 0..4 { tooltip_draw_masked(mut v, mut tips, seats, mut msgs) }
+    for _ in 0..4 { tooltip_steady_masked(mut v, mut tips, seats, mut msgs) }
+    assert tooltip_box(v) != TOOLTIP_NONE && tooltip_box(v, 1u32) != TOOLTIP_NONE && is_sound(v.ctx.draws) && v.ctx.faults.is_empty()
+}
+
+test "hints allocate nothing once they have their room" {
+    let (v, tips, msgs) = (stage_view(), Tooltips.new<u32>(), Vec.with_capacity<StageMsg>(8))
+    let seats = [tooltip_over(20.0f32, 60.0f32), SeatNav { active: true }]
+    for _ in 0..4 { tooltip_draw(mut v, mut tips, seats, mut msgs) }
+    for _ in 0..4 { tooltip_steady(mut v, mut tips, seats, mut msgs) }
+    assert tooltip_box(v) != TOOLTIP_NONE && tooltip_box(v, 1u32) != TOOLTIP_NONE && is_sound(v.ctx.draws) && v.ctx.faults.is_empty()
+}
