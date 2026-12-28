@@ -11,6 +11,7 @@ priv fn emit_view<Msg: Copy>(mut ctx: Context<Msg>, mut d: DrawList) {
         std.mem.swap(mut ctx.pen.verts, mut d.verts)
         std.mem.swap(mut ctx.pen.indices, mut d.indices)
     }
+    ctx.drawings_at = if d.plain { .PlacedInPen } else { .PlacedInDraws }
     emit_node(ctx, 0, mut d)
     d.clip = [0u32; 4]
     if !d.plain { end_clip(mut d) }

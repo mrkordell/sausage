@@ -149,8 +149,14 @@ priv fn is_inside_clip<Msg: Copy>(ctx: Context<Msg>, clip: u32, p: core.V2) -> b
         if c.canvas > 0u32 {
             let n = ctx.nodes[c.node.to_u64()]
             let k = ctx.pen.done[c.canvas.to_u64() - 1]
+            // Through a flat shape nothing is hit, wherever its vertices are.
             let .Some(q) = into_space(ctx.spaces, n.space, p) else { return false }
-            if !drawing_covers(ctx.pen, k, core.V2.new((q.x - n.x) * share(k.w, n.w), (q.y - n.y) * share(k.h, n.h))) { return false }
+            let covers = match ctx.drawings_at {
+                .Local => drawing_covers(ctx.pen.verts, ctx.pen.indices, k, core.V2.new((q.x - n.x) * share(k.w, n.w), (q.y - n.y) * share(k.h, n.h))),
+                .PlacedInPen => drawing_covers(ctx.pen.verts, ctx.pen.indices, k, p),
+                .PlacedInDraws => drawing_covers(ctx.draws.verts, ctx.draws.indices, k, p),
+            }
+            if !covers { return false }
         }
         at = c.parent
     }
