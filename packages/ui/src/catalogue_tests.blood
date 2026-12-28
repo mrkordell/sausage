@@ -1,0 +1,186 @@
+/// A small reading room, made of controls that are used together: notes beside a search, a shelf of titles and counts, and a guide
+/// with links behind a shape. Each `catalogue_*` function that begins a frame is one as a game would write it.
+namespace ui
+
+// -------- Notes and a search --------
+
+/// What a game keeps for the desk, from frame to frame.
+priv struct CatalogueDesk { kept: Writing, notes: TextArea, find: SearchState }
+
+/// Notes, a search that a slash or Ctrl with F opens, and a button. Seat 0 has the keys. Returns what happened to the two texts.
+priv fn catalogue_desk(mut v: View<StageMsg>, mut desk: CatalogueDesk, keys: platform.InputFrame, seats: [SeatNav]) -> (TextEdit, TextEdit) {
+    let (msgs, wrote, sought) = (Vec.new<StageMsg>(), TextEdit.None, TextEdit.None)
+    v.ctx.writing = desk.kept
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.keyboard(keys)
+    v.col("desk", Box { gap: 10.0f32 }) { mut v =>
+        wrote = v.text_area("notes", sized(200.0f32, 90.0f32), mut desk.notes)
+        sought = v.search("find", Box { w: .Fixed(200.0f32) }, mut desk.find, [SearchShortcut { keycode: SLASH }, SearchShortcut { keycode: LETTER_F, mods: platform.MOD_CTRL }], SearchOptions { placeholder: "Find a title" })
+        v.button("done", "Done", Box {}, .A)
+    }
+    v.finish_draws(seats, mut msgs)
+    desk.kept = v.ctx.writing
+    // Nothing here presses the button, and nothing is told.
+    assert msgs.is_empty() && v.ctx.faults.is_empty()
+    (wrote, sought)
+}
+priv fn catalogue_desk_id(key: str) -> u64 { hash_key(hash_key(1u64, "desk"), key) }
+
+test "notes keep what was typed before a shortcut, and the search is opened, emptied and left while another seat stays where it is" {
+    let (v, none, idle) = (stage_view(), platform.InputFrame {}, SeatNav { active: true })
+    let desk = CatalogueDesk { kept: Writing.new(), notes: TextArea.new("north shelf\nsouth shelf"), find: SearchState.new() }
+    let (notes, field, clear) = (catalogue_desk_id("notes"), hash_key(catalogue_desk_id("find"), "field"), hash_key(catalogue_desk_id("find"), "clear"))
+    let ctrl_f = held(LETTER_F, platform.MOD_CTRL)
+    // Seat 0 writes in the notes, and seat 1 goes down to the button.
+    for seats in [[idle, idle], [confirm(), dir(.Down)], [idle, dir(.Down)]] { let _ = catalogue_desk(mut v, mut desk, none, seats) }
+    assert desk.kept.box_of(0u32) == notes && focus_text(v, 1) == "button Done"
+
+    // In one poll: a slash, an x, and then Ctrl with F. The notes have both letters, once, and the shortcut has to be pressed again.
+    let _ = catalogue_desk(mut v, mut desk, keys_of("/x", [key_before(SLASH, 0u16, 2u8), ctrl_f]), [idle, idle])
+    assert catalogue_desk(mut v, mut desk, none, [idle, idle]) == (TextEdit.Changed, TextEdit.None)
+    assert desk.notes.text() == "north shelf\nsouth shelf/x" && desk.find.text.is_empty() && desk.kept.box_of(0u32) == notes
+    let _ = catalogue_desk(mut v, mut desk, keys_of("", [ctrl_f]), [idle, idle])
+    assert desk.kept.box_of(0u32) == field && v.dump_tree().nodes.any({ n => n.id == field && n.editing })
+    let _ = catalogue_desk(mut v, mut desk, keys_of("atlas", []), [idle, idle])
+    assert catalogue_desk(mut v, mut desk, none, [idle, idle]) == (TextEdit.None, TextEdit.Changed) && desk.find.text.text() == "atlas"
+
+    // A click on the sign at its end empties the search alone, and seat 0 writes on in it.
+    let sign = middle(screen_of(v, clear))
+    let _ = catalogue_desk(mut v, mut desk, none, [mouse_at(sign.x, sign.y), idle])
+    assert catalogue_desk(mut v, mut desk, none, [idle, idle]) == (TextEdit.None, TextEdit.Changed)
+    assert desk.find.text.is_empty() && desk.kept.box_of(0u32) == field && desk.notes.text() == "north shelf\nsouth shelf/x"
+
+    // Letters, and in the same poll a click behind "north": the letters are the search's, and what comes next is for that line.
+    let (style, box_at) = (v.ctx.look.row.style, screen_of(v, notes))
+    let (wide, tall) = v.measure_text("north", style)
+    let click = mouse_at(box_at.x + style.pad.left + wide, box_at.y + style.pad.top + tall * 0.5f32)
+    // Each text tells of its own letters in the frame after they were typed, the search first.
+    assert catalogue_desk(mut v, mut desk, keys_of("map", []), [click, idle]) == (TextEdit.None, TextEdit.None)
+    assert catalogue_desk(mut v, mut desk, keys_of("!", []), [idle, idle]) == (TextEdit.None, TextEdit.Changed)
+    assert desk.find.text.text() == "map" && desk.notes.text() == "north shelf\nsouth shelf/x"
+    assert catalogue_desk(mut v, mut desk, none, [idle, idle]) == (TextEdit.Changed, TextEdit.None)
+    assert desk.find.text.text() == "map" && desk.notes.text() == "north! shelf\nsouth shelf/x" && desk.kept.box_of(0u32) == notes
+    assert focus_text(v, 1) == "button Done" && desk.kept.box_of(1u32) == 0u64 && is_sound(v.ctx.draws)
+}
+
+// -------- Titles, counts and hints --------
+
+/// A title in one line of 160 pixels. Only one that is cut has a hint, which is its place in the list of titles.
+priv fn catalogue_title(mut v: View<StageMsg>, key: str, titles: [str], at: u32, style: Style, mut lines: Vec<LabelLine>, mut tips: Tooltips<u32>) {
+    let size = v.label(key, titles[at.to_u64()], 160.0f32, Box { style }, mut lines, LabelOptions { max_lines: 1u32 })
+    if size.truncated { v.tooltip_target(key, mut tips, at) }
+}
+
+/// Two titles over two counts in fields of one width. The hint of a title that is cut says all of it.
+priv fn catalogue_shelf(mut v: View<StageMsg>, theme: ThemeTokens, titles: [str], mut lines: Vec<LabelLine>, mut tips: Tooltips<u32>, nav: SeatNav, mut msgs: Vec<StageMsg>) {
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let (heading, count) = (v.typeset(theme, theme.heading(.Subsection)), v.typeset(theme, TypeSpec { role: .Number }))
+    let words = v.typeset(theme, TypeSpec { role: .Heading, size: 12.0f32 }).with_bg(theme.colors.panel)
+    top(mut v) { mut v => v.col("shelf", Box { gap: 6.0f32 }) { mut v =>
+        catalogue_title(mut v, "long", titles, 0u32, heading, mut lines, mut tips)
+        catalogue_title(mut v, "short", titles, 1u32, heading, mut lines, mut tips)
+        v.number("lent", "1,111", count, .Fixed(120.0f32), .End)
+        v.number("kept", "8,888", count, .Fixed(120.0f32), .End)
+    } }
+    v.finish_draws([nav], mut msgs)
+    v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move at => v.text("box", titles[at.to_u64()], words) }
+}
+@budget(max_heap_allocs: 0)
+priv fn catalogue_steady_shelf(mut v: View<StageMsg>, theme: ThemeTokens, titles: [str], mut lines: Vec<LabelLine>, mut tips: Tooltips<u32>, nav: SeatNav, mut msgs: Vec<StageMsg>) {
+    catalogue_shelf(mut v, theme, titles, mut lines, mut tips, nav, mut msgs)
+}
+priv fn catalogue_shelf_id(key: str) -> u64 { hash_key(hash_key(hash_key(1u64, "top"), "shelf"), key) }
+
+test "a title that is cut says all of it in a hint, one that fits has none, and counts end at one edge" {
+    let (v, theme, titles) = (stage_view(), typed_theme(), ["Reading room timetable", "Maps"])
+    let (lines, tips, msgs) = (Vec.new<LabelLine>(), Tooltips.new<u32>(), Vec.with_capacity<StageMsg>(4))
+    // A font with every sign of the page, the ellipsis too. Its 1 is half as wide as its 8.
+    let face = uneven_face()
+    face.glyphs.push(text.FontGlyph { ch: 0x2026u32, advance: 0.6f32 })
+    let _ = v.ctx.fonts.add("body", text.FontMetrics.new([face])?)
+
+    catalogue_shelf(mut v, theme, titles, mut lines, mut tips, tooltip_over(390.0f32, 290.0f32), mut msgs)
+    let (long, short, before) = (screen_of(v, catalogue_shelf_id("long")), screen_of(v, catalogue_shelf_id("short")), v.ctx.draws.glyphs.len())
+    assert tooltip_box(v) == TOOLTIP_NONE && long.w <= 160.0f32 && v.ctx.faults.is_empty()
+    assert v.dump_tree().nodes.any({ n => n.kind == "text" && n.text.ends_with("…") }) && v.dump_tree().nodes.any({ n => n.kind == "text" && n.text == "Maps" })
+
+    let (on_long, on_short) = (middle(long), middle(short))
+    catalogue_shelf(mut v, theme, titles, mut lines, mut tips, tooltip_over(on_long.x, on_long.y), mut msgs)
+    let hint = tooltip_box(v)
+    assert v.dump_tree().nodes.any({ n => n.id == tooltip_box_id(0u32) && n.text == "Reading room timetable" && n.visible })
+    // Right under the title, within the view, and its letters are in it.
+    assert near(hint.y, long.y + long.h + 8.0f32) && hint.x >= 0.0f32 && hint.x + hint.w <= 400.0f32
+    let glyphs = v.ctx.draws.glyphs
+    assert glyphs.len() > before && is_sound(v.ctx.draws)
+    for i in before..glyphs.len() { let g = glyphs[i]; assert hint.expand(0.1f32).contains(g.x + g.w * 0.5f32, g.y + g.h * 0.5f32) }
+    catalogue_shelf(mut v, theme, titles, mut lines, mut tips, tooltip_over(on_short.x, on_short.y), mut msgs)
+    assert tooltip_box(v) == TOOLTIP_NONE
+
+    // As many digits are as wide, whichever they are, and both end where their fields do.
+    let count = theme.text(.Number, v.ctx.fonts)
+    let ((lent, _), (kept, _)) = (v.measure_number("1,111", count), v.measure_number("8,888", count))
+    assert lent > 0.0f32 && near(lent, kept)
+    for key in ["lent", "kept"] {
+        let (field, figures) = (screen_of(v, catalogue_shelf_id(key)), screen_of(v, hash_key(catalogue_shelf_id(key), "figures")))
+        assert near(figures.w, lent) && near(figures.x + figures.w, 120.0f32) && near(field.x + field.w, 120.0f32)
+    }
+
+    // All of it together, with the hint there, allocates nothing once it runs.
+    let over = tooltip_over(on_long.x, on_long.y)
+    for _ in 0..4 { catalogue_shelf(mut v, theme, titles, mut lines, mut tips, over, mut msgs) }
+    for _ in 0..4 { catalogue_steady_shelf(mut v, theme, titles, mut lines, mut tips, over, mut msgs) }
+    assert tooltip_box(v) == hint && v.ctx.faults.is_empty() && msgs.is_empty()
+}
+
+// -------- A guide behind a shape --------
+
+/// The guide of `prose_guide` with a hint, moved, and cut to the upper left half of its window. A button lies under all of the window,
+/// and shows where the guide does not. Returns what the guide and the button heard.
+priv fn catalogue_guide(mut v: View<StageMsg>, p: ProsePage, mut state: ProseState, mut tips: Tooltips<u32>, nav: SeatNav) -> (Vec<ProseEvent>, Vec<StageMsg>) {
+    let (msgs, events) = (Vec.new<StageMsg>(), Vec.new<ProseEvent>())
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.pane("under", core.Rect.new(90.0f32, 52.0f32, 120.0f32, 44.0f32), .None) { mut v => v.button("reserve", "Reserve", full(Color.ink()), .A) }
+    v.anchor("page", .TopLeft, Insets { left: 60.0f32, top: 40.0f32 }) { mut v => v.transform("moved", core.Transform2D.translate(30.0f32, 12.0f32), core.V2 {}) { mut v =>
+        v.clip_shape("half", sized(120.0f32, 44.0f32), corner_shape) { mut v =>
+            v.prose("read", p.layout, p.kit.effects, p.typed, p.links, mut state, sized(120.0f32, 44.0f32))
+            v.tooltip_target("read", mut tips, 90u32)
+        }
+    } }
+    v.finish_draws([nav], mut msgs)
+    v.read_prose([nav], p.layout, p.links, mut state, mut events)
+    v.tooltip(mut tips, nav, time.SimTime {}, TooltipSpec {}) { mut v, move wide => v.rect("box", sized(wide.to_f32(), 20.0f32).with_style(solid(Color.crimson()))) }
+    assert v.ctx.faults.is_empty() && is_sound(v.ctx.draws)
+    (events, msgs)
+}
+/// Where the hint of the guide was drawn. Nothing else on the page has its color.
+priv fn catalogue_hint_quads(v: View<StageMsg>) -> Vec<core.Rect> {
+    let fill = Color.crimson().to_core()
+    [bounds_through(q.xf, q.rect) for q in v.ctx.draws.quads if q.fill == fill]
+}
+
+test "a link in a moved shape is used where it shows, and beyond the shape the button under it has the pointer" {
+    let (v, p, state, tips) = (stage_view(), prose_guide(), ProseState {}, Tooltips.new<u32>())
+    // On the link's first line, whose letters go on behind the edge of the shape. The two in the middle are nearer than a drag is long.
+    let y = 82.0f32
+    let (shown, inside, beyond, hidden) = (102.0f32, 127.5f32, 129.0f32, 162.0f32)
+
+    let _ = catalogue_guide(mut v, p, mut state, mut tips, prose_mouse_free(shown, y))
+    assert state.hovered_link() == .Some(7u64) && near_rect(tooltip_box(v), core.Rect.new(105.0f32, 104.0f32, 90.0f32, 20.0f32))
+    // The hint is drawn there too, once and over all else, not only laid out.
+    let (drawn, last) = (catalogue_hint_quads(v), v.ctx.draws.quads.len() - 1)
+    assert drawn.len() == 1 && near_rect(drawn[0], tooltip_box(v)) && v.ctx.draws.quads[last].fill == Color.crimson().to_core()
+    let _ = catalogue_guide(mut v, p, mut state, mut tips, prose_mouse_free(hidden, y))
+    assert state.hovered_link() is .None && tooltip_box(v) == TOOLTIP_NONE && catalogue_hint_quads(v).is_empty() && focus_text(v, 0) == "button Reserve"
+
+    // Down and up on the link: used once, and the button hears nothing.
+    let (down, pressed) = catalogue_guide(mut v, p, mut state, mut tips, prose_mouse_press(inside, y))
+    let (up, released) = catalogue_guide(mut v, p, mut state, mut tips, prose_mouse_free(inside, y))
+    assert down.is_empty() && up == [ProseEvent.Activated { link: 7u64, seat: 0u32 }].to_vec() && pressed.is_empty() && released.is_empty()
+    // Up where the shape has ended: neither of them.
+    let _ = catalogue_guide(mut v, p, mut state, mut tips, prose_mouse_press(inside, y))
+    let (left, none) = catalogue_guide(mut v, p, mut state, mut tips, prose_mouse_free(beyond, y))
+    assert left.is_empty() && none.is_empty() && !state.has_selection()
+    // A press out there is the button's alone.
+    let (missed, reserved) = catalogue_guide(mut v, p, mut state, mut tips, prose_mouse_press(hidden, y))
+    assert missed.is_empty() && reserved == [StageMsg.A].to_vec()
+}
