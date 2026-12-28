@@ -124,6 +124,20 @@ priv fn many_and(n: u64, more: str) -> Document fails { core.Diagnostic } {
     Document.new(YARD, made.scene, "0a1b")
 }
 
+test "when a scrolled scene shrinks its remaining rows are in reach in the first frame" {
+    let d = desk(many(64)?)
+    d.keep.outliner.scroll.y = 320.0f32
+    let _ = still(mut d)
+    d.o.doc = many(8)?
+    d.o.doc.rev = "2"
+    let _ = still(mut d)
+    let nodes = d.v.dump_tree().nodes
+    assert d.keep.outliner.made.rows.len() == 8
+    for r in d.keep.outliner.made.rows {
+        assert nodes.any({ n => n.id == r.id && n.visible && n.screen.intersects(n.clip) && n.open_to.contains(0u32) })
+    }
+}
+
 test "of a long list only what is near the window is made, and the wheel and the keys reach all of it" {
     let d = desk(many(500)?)
     let _ = still(mut d)
