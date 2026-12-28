@@ -36,7 +36,7 @@ covers = ["tools/release.ts", "tools/release.test.ts", "tools/lib"]
 id = "release-package"
 about = "An archive of the engine is packed, installed into an empty folder, and makes games that are tested, built, played and reloaded (ADR 0104)"
 run = "bun tools/release.ts package --dirty --out build/release-check --verify --any-glibc"
-covers = ["packages", "shaders", "docs/UPGRADE.md", "docs/skill", "tools/release.ts", "tools/release", "tools/fixtures", "tools/lib"]
+covers = ["packages", "shaders", "docs/UPGRADE.md", "skills/sausage/SKILL.md", "tools/release.ts", "tools/release", "tools/fixtures", "tools/lib"]
 minutes = 20
 env.SAUSAGE_HOME = ""
 

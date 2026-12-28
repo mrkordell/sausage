@@ -76,7 +76,7 @@ function skill(root: string, version: string, cli: string): Entry[] {
   const topics = overview.match(/^Topics: (.+)$/m)?.[1].split(", ") ?? [];
   if (topics.length < 2) throw new Error("`sausage guide` lists no topics");
   return [
-    text("share/skill/SKILL.md", readFileSync(join(root, "docs/skill/SKILL.md"), "utf8")),
+    text("share/skill/SKILL.md", readFileSync(join(root, "skills/sausage/SKILL.md"), "utf8")),
     text("share/skill/.version", `${version}\n`),
     ...topics.map((t) => text(`share/skill/references/${t}.md`, `${(t === "overview" ? overview : guide(t)).trimEnd()}\n`)),
   ];

@@ -100,7 +100,8 @@ An option is a field of `Options` in game/src/state.blood. The menu, the text on
 priv const SHIP: str = """
 # The Program That Ships
 
-  sausage build --release          build/NAME, one file with its assets in it; -o PATH puts it elsewhere
+  sausage build --release          build/NAME and its assets in build/NAME.packs/; -o PATH puts it elsewhere
+  sausage build --release --single-file   The same, with the assets packed into one binary
   build/NAME --smoke 200           200 ticks without a window: a line of JSON, and the last frame in smoke.png. Exit code 1 if something is wrong
   build/NAME --save-dir FOLDER     The player's files there, and not in their own folder
   build/NAME --allow-second-copy   No warning when the game runs twice on this machine

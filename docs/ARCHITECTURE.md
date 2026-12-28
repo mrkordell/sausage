@@ -1,9 +1,9 @@
 # Sausage — Architecture & Principles Specification
 
-**Project:** `precogg/sausage` (Blood Sausage)  
-**Status:** Draft Baseline Architecture  
-**Date:** 2026-12-23  
-**Primary Driver:** A physics-driven multiplayer game with active ragdolls, local seats, and online play
+- **Project:** `precogg/sausage` (Blood Sausage)
+- **Status:** Living Architecture Specification (pre-alpha `0.0.1`)
+- **Updated:** 2026-12-27
+- **Reference Games:** [`games/ragball`](../games/ragball/README.md) (active-ragdoll multiplayer) and [`examples/fireflies`](../examples/fireflies/README.md) (starter spine)
 
 ---
 
@@ -29,9 +29,9 @@ Blood's effect system and `allow_ffi` package boundaries enforce strict architec
 
 | Ring | Package(s) | Capabilities / FFI | Testing & Velocity |
 |---|---|---|---|
-| **Ring 0 — Simulation** | `sim/` | Zero `needs`, zero FFI, pure Blood. Explicit `dt`, inputs, observations, RNG. | Millisecond unit tests, property tests, differential oracles, `@budget(max_heap_allocs: 0)`. |
-| **Ring 1 — Game & Engine Logic** | `game/`, `sausage_ui`, `sausage_anim`, `sausage_render`, `sausage_observe` | Declares algebraic services (`needs { Physics, Gpu, Input, Audio, Net, Clock, Tape }`). **No `allow_ffi`.** | Runs identically against live native backends, in-memory mocks, deterministic replays, or fault-injected layers. |
-| **Ring 2 — Native Backends & Entry Roots** | `sausage_jolt`, `sausage_sdl3`, `sausage_enet`, `sausage_audio`, generated/thin `bin` roots | Only layer allowed `allow_ffi`. Owns static-linked native libs, batched `@repr(C)` C ABI, and `provide { Live }` wiring. | Isolated native integration & benchmark suites. |
+| **Ring 0 — Simulation** | `sim/`, `core`, `world`, `time`, `geo`, `nav`, `nav_bake`, `jobs` | Zero `needs`, zero FFI, `caps: []`, pure Blood. Explicit `dt`, inputs, observations, RNG. | Millisecond unit tests, property tests, differential oracles, `@budget(max_heap_allocs: 0)`. |
+| **Ring 1 — Game & Engine Logic** | `game/`, `platform`, `gpu`, `render`, `ui`, `anim`, `observe`, `scene`, `netcode`, etc. | Declares algebraic services (`needs { Physics, Gpu, Render, Input, Audio, Net, Assets, Host, Telemetry }`). **No `allow_ffi`.** | Runs identically against live native backends, in-memory mocks, deterministic replays, or fault-injected layers. |
+| **Ring 2 — Native Backends & Entry Roots** | `jolt`, `sdl3`, `net`, `audio`, `steam`, `voice_native`, `app/` | Only layer allowed `allow_ffi`. Owns static-linked native libs, batched `@repr(C)` C ABI, and `provide { Live }` wiring. | Isolated native integration, sanitizer, & benchmark suites. |
 
 ### P2. Text-First, Schema-First, Zero Hidden State
 - No GUI-only inspector state, no `.godot/imported` cache drift, no opaque binary scene files.
@@ -52,7 +52,7 @@ Inspired by Blood's parser and compiler ergonomics:
 An agent should never be blind inside a running game:
 - **True native headless GPU rendering** (offscreen Vulkan through `SDL_GPU`).
 - **Deterministic fixed-timestep stepping** with explicit tick counts and fail-fast exit on trap, leak, or assertion failure.
-- **Game Tape (`sausage_tape`)** built into the engine: compact binary/NDJSON frame stream capturing inputs, poses, physics contacts/impulses, animation states, UI tree + hitboxes + focus, audio cues, and custom game events—queryable by tick, actor, or diff.
+- **Game Tape (`observe`)** built into the engine: compact binary/NDJSON frame stream capturing inputs, poses, physics contacts/impulses, animation states, UI tree + hitboxes + focus, audio cues, and custom game events—queryable by tick, actor, or diff.
 - **Zero-allocation steady state** verified with Blood's `@budget(max_heap_allocs: 0)` on hot tick/render/UI loops.
 
 ### P5. Visuals Built for Multimodal Agents (Not Just Human Eyes)
@@ -145,28 +145,39 @@ An engine of another version than the program is refused (`toolchain.version_mis
 ```text
 sausage/
 ├── workspace.blood
+├── VERSION
+├── AGENTS.md
 ├── docs/
+│   ├── README.md                 # Documentation map
 │   ├── ARCHITECTURE.md           # This specification
-│   └── decisions/                # ADRs (0001-..., etc.)
+│   ├── UPGRADE.md                # Release-by-release migration notes
+│   └── decisions/                # ADRs (0001–0109)
+├── skills/
+│   └── sausage/                  # Coding-agent skill (SKILL.md + synced references/*.md)
 ├── packages/
 │   ├── core/                     # Ring 0: V2, V3, Quat, Transform, Mat4, Color, Rect, rays and shapes, Rng, FixedStep, Diagnostics
-│   ├── world/                    # Ring 0: Standardized Handle<T>, Pool<T> (SlotMap), SparseMap<K, V>, TransformGraph
+│   ├── world/                    # Ring 0: Standardized Handle<T>, Pool<T> (SlotMap), SparseMap<K, V>, TransformGraph, Events, SpatialGrid2D
+│   ├── time/                     # Ring 0: SimTime, ClockTree, Machine<S>, timelines, hitstop and game feel (ADR 0018, ADR 0078)
 │   ├── geo/                      # Ring 0: Meshes made by code to GSM2 bytes (with glow and shape keys, ADR 0065), 2D paths and gaps, scatter, placement (ADR 0038)
 │   ├── nav/                      # Ring 0 (optional): NavMesh, NavGrid/LayeredNavGrid, FlowField, ContextSteer16, TTC separation & off-mesh links (ADR 0082)
 │   ├── nav_bake/                 # Ring 0 (optional): NavMesh out of a 3D level of boxes, hulls and triangles, exact at their edges (ADR 0096)
 │   ├── jobs/                     # Ring 0 (optional): Work over many ticks: `JobQueue`, `WorkBudget`, `Cadence` (ADR 0100)
 │   ├── scene/                    # Ring 1 (optional): Typed Blueprints (.bp.toml + Blood DSL), variant patching, Scenes (.scene.toml) (ADR 0081)
 │   ├── scene_physics/            # Ring 1 (optional): Bodies and areas out of a resolved scene, kept in line with edits (ADR 0088)
-│   ├── platform/                 # Ring 1: Algebraic service contracts (Gpu, Render, Physics, Input, Window, Host, Audio, Net, Clock, Tape)
+│   ├── platform/                 # Ring 1: Algebraic service contracts (Gpu, Render, Physics, Input, Window, Host, Audio, Net, Assets, Online, Telemetry)
 │   ├── effort/                   # Ring 1 (optional): What a frame may spend on work that can wait, such as uploads: `EffortGovernor`, `EffortProfile` (ADR 0100)
 │   ├── gpu/                      # Ring 1: Low-level Render-Graph API over `platform.Gpu` + cooked shaders
 │   ├── render/                   # Ring 1: Opinionated stylized Forward+ renderer built ON TOP of `gpu` + debug overlay
+│   ├── camera/                   # Ring 1: Cinemachine-lite CameraRig, virtual cameras, blending and `.cam.toml` (ADR 0025)
 │   ├── jolt/                     # Ring 2: JoltPhysics C++17 static lib + batched rigid/articulated C ABI shim
 │   ├── sdl3/                     # Ring 2: SDL3 static lib + SDL_GPU backend + multi-device input + windowing
 │   ├── host/                     # Ring 2 (dev only): Loads, swaps and rolls back game cdylibs for hot-reload
 │   ├── runner/                   # Ring 2 (dev only): What `sausage dev` runs: window, GPU, physics, sound and input that outlive the game's code
 │   ├── guest/                    # Ring 2 (dev only): The same services inside a reloadable game library
 │   ├── audio/                    # Ring 2: Multi-bus SDL_AudioStream mixer + WAV/OGG/DSP + headless Audio Probe
+│   ├── sfx/                      # Ring 1: Named sound cues, `.buses.toml` racks, `.mix.toml` snapshots and procedural synth (ADR 0021, ADR 0050)
+│   ├── vfx/                      # Ring 1: Particles, trails, decals and budgeted VFX batches (ADR 0022)
+│   ├── fx/                       # Ring 1: Unified effect bundles (`.fx.toml`), haptics and show stage (ADR 0023, ADR 0043)
 │   ├── net/                      # Ring 2: ENet and libsodium static libs + UDP transport behind `platform.Net` and `platform.Sockets`
 │   ├── net_dev/                  # Ring 2 (dev only): The sockets of `net` in the program around the game, so that a reload keeps them (ADR 0074)
 │   ├── steam/                    # Ring 2: libsteam_api loaded at run time; lobbies behind `platform.Online`, Steam Datagram Relay behind `platform.Net` (ADR 0068); Deck, Big Picture, overlay and keyboard over `platform.Host` and `Window` (ADR 0073); achievements, stats and Steam Cloud behind `awards.Storefront` and `save.Cloud` (ADR 0094); DLC and the Workshop as `steam.Content` (ADR 0089)
@@ -178,41 +189,29 @@ sausage/
 │   ├── voice_native/             # Ring 2 (optional): The microphone over SDL3 and speech over a static libopus, behind `voice.Mic` and `voice.Codec`; built with `--with voice` (ADR 0075)
 │   ├── voice_dev/                # Ring 2 (dev only): Both of them in the program around the game, so that a reload keeps the microphone and frees old codecs (ADR 0075)
 │   ├── anim/                     # Ring 1: Skeletons, packed clips, CPU pose blending, active-ragdoll pose sampling
-│   ├── human/                    # Ring 1: Procedural humanoid reference figure and bind rig (ADR 0052)
+│   ├── rig/                      # Ring 1: Text physics rig blueprints (`.rig.toml`) and `anim` → `rig` pose drives (ADR 0024, ADR 0039)
+│   ├── human/                    # Ring 1: Parametric humanoid reference figure, wardrobe, faces, sockets and active-ragdoll controllers (ADR 0052)
 │   ├── human_nav/                # Ring 1 (optional): Leads a figure of `human` along the ways of `nav`, and over its links (ADR 0082)
+│   ├── input/                    # Ring 1: Multi-seat gamepad/keyboard routing, `SeatManager`, disconnect policy and action bindings (ADR 0026, ADR 0058, ADR 0072)
+│   ├── input_ui/                 # Ring 1: Key/gamepad rebinding UI widgets (ADR 0058)
+│   ├── options/                  # Ring 1: Typed `@options.Schema` settings, layers, persistence and profiles (ADR 0014)
+│   ├── options_ui/               # Ring 1: Schema-driven options menu built on `ui` (ADR 0014)
 │   ├── ui/                       # Ring 1: Declarative 0-alloc UI DSL, 4-seat focus, stages, transforms, canvases, masks, controls, themes, tree dump
-│   ├── text/                    # Ring 1: Rich-text markup, locales, seat prompts, line breaking, typewriter and glyph motion (ADR 0015)
-│   ├── script/                   # Ring 1 (optional): Sandboxed TS/JS modding & coroutines via pure-Blood PsychoScript
+│   ├── text/                     # Ring 1: Rich-text markup, locales, seat prompts, line breaking, typewriter and glyph motion (ADR 0015)
 │   ├── deck/                     # Ring 1 (dev only): The deck that `sausage dev` lays over the lower edge of a game: its bar, and the tape with events, costs and clocks (ADR 0107)
-│   ├── edit/                     # Ring 1 (dev/editor only): Requests about a scene, sizes, picking, looks at a running one, and the panels of the editor; fly-cam and gizmos to come (ADR 0093)
-│   ├── observe/                  # Ring 1: Game Tape, PNG/filmstrip compositor, visual/semantic diff, oracle harness
-│   ├── bridge/                   # Ring 1: Dev/Test JSON-RPC bridge (step, inspect, snapshot/restore, capture, inject)
-│   ├── client/                   # Ring 1: Typed Blood client to launch & drive games in tests/labs/tools
+│   ├── edit/                     # Ring 1 (dev/editor only): Scene inspection, picking, gizmos, `sausage edit` commands and in-game editor panels (ADR 0093)
+│   ├── observe/                  # Ring 1: Game Tape, PNG/filmstrip compositor, visual/semantic diff, decision traces, video writer
 │   ├── look/                     # Ring 1: Sky, fog and camera effects as `.look.toml` files, presets, and going from one look to another (ADR 0045)
 │   ├── save/                     # Ring 1: Save slots (checked container, backup recovery, migrations, write queue), OS storage paths, and slots in step with a store's cloud (ADR 0094)
 │   ├── awards/                   # Ring 1 (optional): Achievements and stats: a ledger in the state, and a teller for the store (ADR 0094)
-│   ├── assets/                   # Ring 1: A game's asset files: names, the cooked folder or the packs of a shipped program, and which of them are there now
-│   ├── cook/                     # Ring 1: Incremental content-hashed asset & shader cooker (library + CLI)
-│   └── cli/                      # Ring 1: The `sausage` front-door CLI + reusable game-CLI SDK
+│   ├── assets/                   # Ring 1: A game's asset files: names, the cooked folder or the `.patty` packs of a shipped program, and which of them are there now
+│   ├── cook/                     # Ring 1: Incremental content-hashed asset & shader cooker
+│   └── cli/                      # Ring 1: The `sausage` front-door CLI and embedded guides
 ├── shaders/                      # Built-in WGSL shaders (shadow, forward/cel, ink, sky, ui, msdf, debug, tonemap)
-├── vendor/                       # Pinned native sources/build scripts (SDL3, JoltPhysics, ENet, libsodium)
-└── examples/                     # Minimal engine labs & stress tests
-    ├── fireflies/                # A small whole game on the spine that `sausage new` gives (ADR 0083); a project of its own, not in workspace.blood
-    ├── sandbox_audio/           # The mixer checked by its samples, and what it costs
-    ├── native_backends/          # Jolt, ENet and SDL_GPU together in one headless binary
-    ├── render_proof/             # The renderer with a game's own surface shaders, glass (`-- --glass`), a full frame (`-- --load`), batches (`-- --batches`, `-- --batch-bench`), what loading a scope costs a frame (`-- --scope-bench`, `-- --sound-bench FOLDER`) and an offscreen target
-    ├── geo_proof/                # A place built by code with `geo`, on one sheet from six sides
-    ├── sandbox_human/            # Character turntable, portrait and elbow deformation studies
-    ├── sandbox_ragdoll/          # Articulated active-ragdoll lab + physics oracle
-    ├── pack_finder/              # What the reader of `.patty` packs says of thousands of broken ones, for `packages/assets/vectors/find.ts` (ADR 0099)
-    ├── nav_shapes/               # 6,216 ramps, stairs, bridges and walls and 1,000 heaps for `nav_bake`: who gets where, and how long a bake takes (ADR 0096)
-    ├── sandbox_nav/              # A house on two floors where bodies find their way: doors, links, a swarm and overlays (ADR 0082); a project of its own, not in workspace.blood
-    ├── sandbox_render_graph/     # Custom low-level `sausage_gpu` render-graph demo
-    ├── sandbox_scene/            # Three rooms out of blueprints, edited while they are played (ADR 0081), and their ground, held against physics (ADR 0096), and a yard where scenes, ways, ground and files come in steps (ADR 0100); a project of its own, not in workspace.blood
-    ├── sandbox_ui_seats/         # 4-seat split-screen + focus UI lab
-    ├── sandbox_ui_stage/         # Stages, canvases, masks, controls and a theme, by the GPU and without one
-    ├── sandbox_net_chaos/        # A small game kept in step: a host and three guests over `netlab.Chaos` at 100 ms RTT / 2% drop
-    └── sandbox_netcode/          # A whole game over `netcode`: 8 machines, 22 figures, a lost guest and a rewind, over `netlab` and over ENet
+├── vendor/                       # Pinned native sources/build scripts (SDL3, JoltPhysics, ENet, libsodium, libopus)
+├── games/
+│   └── ragball/                  # Full showcase game built with `sausage new` (ADR 0031)
+└── examples/                     # See examples/README.md for all 19 labs, sandboxes, and proofs
 ```
 
 ### 4.2 A Consumer Game Repo (e.g., `precogg/my-game`)
@@ -224,14 +223,14 @@ my-game/
 ├── workspace.blood
 ├── sim/                          # Ring 0: Pure Blood game rules, AI, and stats (zero engine deps)
 ├── game/                         # Ring 1: Game presentation, camera, HUD, audio cues, net protocol
-├── app/                          # Ring 2 (thin): Production ship binary — wires `game` + `sausage` Live layers ONLY
-├── dev/                          # Dev-only (NEVER shipped): Dev/test runner entrypoint (links `sausage_bridge`),
-│                                 #   game-specific labs (`open-field`, `lineup`, `scrimmage`), and custom CLI verbs
-├── editor/                       # Optional (NEVER shipped): Game-specific visual editor build using `sausage_edit`
+├── app/                          # Ring 2 (thin): Production ship binary — wires `game` + live native layers ONLY
+├── dev/                          # Dev-only (NEVER shipped): Game-specific CLI tools invoked via `sausage x <name>`
+├── editor/                       # Optional (NEVER shipped): Game-specific visual editor build using `edit`
 │                                 #   (3D gizmos, venue/prop placement, inspector) writing canonical `.scene.toml`/`.bp.toml`
-├── tests/                        # Pure sim tests + headless/rendered game tests using `sausage_client`
-├── assets/                       # Source text manifests, WGSL game shaders (jersey SDF/palette), GLBs, audio, fonts
-└── build/                        # Gitignored: cooked assets, dev binaries, evidence bundles, tapes
+├── tests/                        # Pure sim tests + headless/rendered game tests
+├── assets/                       # Source text manifests, WGSL shaders, GLBs, audio, fonts
+├── .sausage/                     # Gitignored: staged engine packages, cooked assets, and dev session files
+└── build/                        # Gitignored: ship binaries, `.packs/`, and licenses
 ```
 
 ---
@@ -249,7 +248,7 @@ The CLI supports both the standard engine commands and game-specific development
    |---|---|
    | `sausage doctor` | Verifies Blood, Clang/CMake, Vulkan/GPU (or software fallback), and cached static libs. |
    | `sausage new <name>` | Scaffolds a three-ring project (`sim/`, `game/`, `app/`, `dev/`, `tests/`, `sausage.toml`) that is a small whole game: title, round, pause, results, options and a save (ADR 0083, `sausage guide spine`). |
-   | `sausage cook` | Incrementally cooks what is in `assets/`. *(Built so far: textures, meshes and surface shaders, into `.sausage/assets/`; see [ADR 0017](decisions/0017-asset-files.md).)* |
+   | `sausage cook` | Incrementally cooks what changed in `assets/` (textures, meshes, glTF, fonts, icons, audio, `.saus.wgsl` shaders, scenes, and baked navmeshes) into `.sausage/assets/` ([ADR 0017](decisions/0017-asset-files.md), [ADR 0039](decisions/0039-gltf-cooking-and-anim-rig-bridge.md), [ADR 0081](decisions/0081-blueprints-and-scenes.md)). |
    | `sausage edit discover\|inspect\|query\|pick` | Tells what a scene can be built with, all about one thing in it, what is in it by words, kind or place, and what is under a pixel, without a running game ([ADR 0093](decisions/0093-visual-editor.md)). |
    | `sausage edit look [SCENE] [OUT.png]` | Has the game that `sausage dev` plays draw its scene from any place, with boxes, markers, sockets, colliders and paths over it, through the game's own `editor/` package ([ADR 0093](decisions/0093-visual-editor.md)). |
    | `sausage edit place\|move\|set\|clear\|dup\|delete\|reparent\|batch\|undo\|redo` | Changes a scene in its text file, by the `doc_rev` of the last answer. Whatever stops it, the file has its old text or its new one, and one change can be taken back while later ones stay. With `--look OUT.png --frame affected` or `--wait`, the answer also says whether the running game has it, with a picture ([ADR 0093](decisions/0093-visual-editor.md)). |
@@ -257,27 +256,25 @@ The CLI supports both the standard engine commands and game-specific development
    | `sausage check` | Cooks metadata if stale, runs `blood check`, verifies ring rules (no dev imports in `app`; `caps: []` and no `ffi` or `allow_ffi` in what `sausage dev` reloads, see [ADR 0099](decisions/0099-one-reader-of-packs.md); no `std.perf`, `std.sync` or `effort` in `sim/`, in the packages that `[targets] rules` names and in the game's own packages that these use, but in their tests, see [ADR 0100](decisions/0100-jobs-and-effort-budgeting.md)). In the engine's folder it says the same of Ring 0. |
    | `sausage build [--release]` | Builds the **clean ship binary** (`app/`) and its content packs beside it, `<name>.packs/`; `--single-file` puts them into it. On x86-64 the program is for x86-64-v3 (AVX2), whatever `BLOOD_CPU` says. Never links `bridge`, `observe` debug UI, or `dev/`. |
    | `sausage run [-- ...]` | Cooks + builds + launches the game. |
-   | `sausage test [-k FILTER] [--tag T]` | Builds the **dev binary** (with 3-way build-hash stamp + `bridge`), sets `BLOOD_NO_VERDICT_CACHE=1` for integration tests, and runs all tests (Ring 0 pure + Ring 1 mock + native headless/rendered). |
-   | `sausage dev` | *(Built so far: code reload, see [ADR 0008](decisions/0008-build-run-dev.md), textures, meshes and shaders in place, see [ADR 0017](decisions/0017-asset-files.md), and `sausage loop`, see [ADR 0010](decisions/0010-record-and-loop.md).)* Watches source/assets/shaders; hot-reloads data/shaders in place, or warm-restarts Blood code while snapshotting and restoring both Blood state *and* Jolt physics state over the bridge. |
-   | `sausage lab <name> [args]` | Runs a game-registered lab/scenario through the dev binary (with `--headless`, `--ticks`, `--filmstrip`, `--debug-overlay`, `--tape`). |
+   | `sausage test [-k FILTER] [--max-allocs N]` | Syncs, cooks assets, and runs all tests (Ring 0 pure + Ring 1 mock + native headless/rendered), optionally enforcing a per-tick heap allocation ceiling ([ADR 0084](decisions/0084-headless-replay.md)). |
+   | `sausage dev` | Watches source/assets/shaders; hot-reloads data/shaders in place or swaps reloadable Blood `cdylib` code while preserving window, GPU, physics, audio, and sockets ([ADR 0008](decisions/0008-build-run-dev.md), [ADR 0010](decisions/0010-record-and-loop.md), [ADR 0107](decisions/0107-dev-deck.md)). |
    | `sausage editor` | `sausage dev` with the game's own `editor/` package open in its window; F4 opens and shuts it. The game stands still, and things of its scene are picked, moved and turned by mouse. Each change goes the way of `sausage edit` ([ADR 0093](decisions/0093-visual-editor.md)). Never linked into `app/`. |
    | `sausage say "WORDS"` | An agent's words in the bar of `sausage dev`, about a kept tick if it names one, with arrows, boxes and labels over the picture. `--wait` prints the reply. The runner holds the messages, `.sausage/dev/replies/` the replies, and `deck.Mark` is the one type for drawings. *(Built, see [ADR 0107](decisions/0107-dev-deck.md).)* |
    | `sausage dvr state\|diff\|timeline\|export` | Reads the running game's state by path, now or at a tick the DVR keeps, compares two such ticks, tells what was told in the kept ticks and what is in force at one, or saves what was just played as a take. F10 in the runner shows the same as a tree in the deck, and draws watched values as lanes of the tape ([ADR 0107](decisions/0107-dev-deck.md)). *(Built, see [ADR 0087](decisions/0087-decision-trace.md), [ADR 0085](decisions/0085-state-inspector.md) and [ADR 0020](decisions/0020-live-timeline-and-rolling-dvr.md).)* |
-   | `sausage tape <inspect\|diff\|filmstrip>` | Queries a recorded Game Tape as text/JSON, diffs two runs, or renders a contact sheet from a tick window. |
+   | `sausage tape <timeline\|perf\|diff\|video>` | Queries a recorded Game Tape as text/JSON, inspects perf summaries, diffs two runs, or renders a take to MP4/WebM/GIF. |
    | `sausage x <verb> [args]` | Dispatches to a **game-owned CLI tool** declared in `sausage.toml` (compiled from `dev/`). *(Built, see [ADR 0042](decisions/0042-game-dev-commands-and-domain-tape-records.md).)* |
-   | `sausage guide [topic]` | Prints concise, agent-readable reference topics (`json`, `rigs`, `render`, `ui`, `testing`, `tape`, `diagnostics`). |
+   | `sausage guide [topic]` | Prints concise, offline reference cards for all 38 topics (`spine`, `play`, `api`, `traps`, `hotreload`, `scenes`, `edit`, `ui`, `audio`, `net`, `dvr`, etc. — also readable in [`skills/sausage/references/`](../skills/sausage/references/README.md)). |
 
-2. **Game-Owned Dev CLI (`dev/` + `sausage_cli` SDK)**
+2. **Game-Owned Dev CLI (`dev/` + `sausage x`)**
    - Simple games need zero custom CLI code; `sausage` covers the full loop.
-   - Games can build their own tools in `dev/` with `sausage_client`, `sausage_observe`, and `sausage_cli`. For example, `sausage x oracle --seed 731` runs a game-owned verification tool.
-   - Because `dev/` is a separate workspace member from `app/`, **zero dev/lab/bridge/oracle code ever enters the production binary**.
+   - Games can build their own tools in `dev/` using engine packages such as `observe`, `jolt`, `sdl3`, and `gpu`. For example, `sausage x --release balance` in `games/ragball` runs headless bot matches.
+   - Because `dev/` is a separate workspace member from `app/`, **zero dev/lab/editor/oracle code ever enters the production binary** (`sausage check` enforces this via `check.ship_imports_dev`).
 
-### 5.2 The Dev Bridge & 3-Way Freshness
-Sausage controls the main loop, which lets it keep a stable host while game code reloads.
-- Only the dev binary links `sausage_bridge`. It activates strictly when launched with a private IPC token/socket (or in-process test harness).
-- **3-way freshness check**: `sausage` hashes sources + lock + cooked manifest hash before build, verifies after build, and checks the handshake hash reported by the running binary (`stale_build` / `sources_changed` fails immediately).
-- **Bridge capabilities**: `step_ticks(n)`, `inject_input(seat, state)`, `read_state(query)`, `snapshot_world()` / `restore_world(blob)`, `capture_png(opts)`, `capture_filmstrip(spec)`, `set_debug_overlay(flags)`, `dump_ui_tree()`, `drain_audio_probe()`, `drain_tape()`.
-- **Fail-fast guarantees**: Any Blood trap, leaked linear/GPU/Jolt resource, or unexpected `NaN` immediately aborts the test with a self-contained **evidence bundle** under `build/evidence/<test>/` (`actual.png`, `contact_sheet.png`, `diff.png`, `tape.ndjson`, `ui_tree.json`, `audio_log.json`, `error.json`).
+### 5.2 The Dev Runner Seam & IPC
+Sausage controls the main loop in `packages/runner` + `packages/host` + `packages/guest`, keeping a stable native host alive while game code reloads:
+- Only `sausage dev` (and `sausage editor`) links `runner`, `host`, `guest`, `deck`, and `edit`; production `app/` binaries never link them.
+- **File-based command & telemetry IPC** under `.sausage/dev/` drives `sausage pad`, `sausage look`, `sausage request`, `sausage ask`, `sausage say`, `sausage loop`, `sausage dvr`, `sausage audio`, and `sausage perf`, while `.sausage/dev/state.json` exposes live runner state and `sausage dev --jsonl` streams lifecycle events.
+- **Fail-fast crash capture**: Any Blood trap in game code is caught by `packages/host`, rolled back to the last good checkpoint, and saved as a self-contained crash take under `.sausage/dev/crashes/tick_<T>/` (`crash.json`, `take.json`, `trace.jsonl`, `timeline.jsonl`, `perf.jsonl`).
 
 ---
 
@@ -287,7 +284,7 @@ Sausage controls the main loop, which lets it keep a stable host while game code
 
 Traditional engines conflate four distinct concerns into one `Node`/`GameObject`/`AActor` tree: authoring templates, spatial attachment, runtime memory layout, and execution order. Sausage decouples them cleanly while shipping one blessed vocabulary so the ecosystem never fragments:
 
-#### 1. Standardized Entity & Spatial Containers (`sausage_world` — Ring 0)
+#### 1. Standardized Entity & Spatial Containers (`packages/world` — Ring 0)
 To prevent every Sausage game and library from inventing incompatible entity IDs and arenas—without forcing pure ECS scheduling onto gameplay—Sausage provides a few simple, zero-magic, Ring 0 primitives:
 - **`Handle<T>`**: Type-safe 64-bit generational handle (`index: u32, gen: u32`, `@derive(Copy, Eq)`). Eliminates raw `u32` ID collisions and dangling lookups.
 - **`Pool<T>` (Generational SlotMap)**: O(1) insert/remove/lookup, cache-friendly dense iteration, zero allocations after reserve, trivially serializable for snapshots and replays.
@@ -295,23 +292,23 @@ To prevent every Sausage game and library from inventing incompatible entity IDs
 - **`TransformGraph`**: Flat, depth-sorted contiguous arrays (`local`, `world`, `parent`, `socket`) for spatial attachment. One linear pass updates world transforms—no pointer-chasing OOP tree.
 - **`Events<E>`**: A bounded log of what happened, which every reader reads once with an `EventCursor` of its own, and is told when it missed something or the state went back ([ADR 0077](decisions/0077-events-that-every-reader-hears-once.md)).
 - **`SpatialGrid2D`**: Who is within a radius, or nearest, in an order that never varies. Made anew each tick from the positions ([ADR 0078](decisions/0078-a-state-machine-and-a-grid-for-neighbours.md)).
-- **`Machine<S>`** (in `sausage_time`, as it needs a clock): The state something is in, since when, and edges that are true for one tick ([ADR 0078](decisions/0078-a-state-machine-and-a-grid-for-neighbours.md)).
+- **`Machine<S>`** (in `packages/time`, as it needs a clock): The state something is in, since when, and edges that are true for one tick ([ADR 0078](decisions/0078-a-state-machine-and-a-grid-for-neighbours.md)).
 
 Games with fixed domain structure use plain structs + `Pool<T>` + `TransformGraph` in one explicit tick loop. Entity-heavy games (RTS, roguelike, factory) compose `Pool<T>` + `SparseMap<K, V>` using the exact same handle vocabulary, so reusable engine and community libraries interoperate cleanly.
 
-#### 2. Dual-Parity Blueprints & Scenes (`sausage_scene` — Ring 1, Optional)
+#### 2. Dual-Parity Blueprints & Scenes (`packages/scene` — Ring 1, Optional)
 *Decided in [ADR 0081](decisions/0081-blueprints-and-scenes.md). The structs, their text, the resolver, the transforms, the 3-way merge, cooking, live reload and the layouts out of Blender (`level.glb#scene`) are built. Bodies and areas out of them are `packages/scene_physics` ([ADR 0088](decisions/0088-scene-physics.md)).* Blueprints (prefabs/variants) and Scenes (spatial placements) are **pure, typed data**, never live runtime node trees:
 - **Text-first, zero synthetic IDs**: `.bp.toml` (closed engine facets + schema-validated game `[data]`, linear `extends` + conflict-checked `traits`, declared `[params]`/`[variants.*]`, keyed `[parts.*]`, and cooked `.glb#sockets`) and `.scene.toml` (named `[placements.*]` and `[subscenes.*]`, transforms, and validated sparse overrides). Zero synthetic `ExtResource` IDs, zero `.uid`/`.meta` sidecars, clean Git merges, instant Tier 0 hot-reload via `InstanceKey` 3-way merge, and single-writer-per-file Blender pipelines (`kit.glb#Part` + read-only `level.glb#scene`).
 - **Code-first parity (zero mandatory TOML)**: Blood code constructs and composes the **exact same** `Blueprint` / `Scene` structs whenever you are prototyping, writing tests, or generating procedural worlds—never forcing *"ugh, I have to write a `.toml` file just to stub this in."*
-- **Lossless round-tripping & surgical editor patching**: Because code and text share one canonical schema, a procedurally built Blood scene or blueprint serializes directly to canonical `.scene.toml` / `.bp.toml` (`to_toml()`), while `sausage_edit` uses a comment-preserving surgical TOML patcher for gizmo edits.
+- **Lossless round-tripping & surgical editor patching**: Because code and text share one canonical schema, a procedurally built Blood scene or blueprint serializes directly to canonical `.scene.toml` / `.bp.toml` (`to_toml()`), while `packages/edit` uses a comment-preserving surgical TOML patcher for gizmo edits.
 - **Postel's Law validation**: `sausage cook` resolves composition and validates every `extends`, trait conflict, field name, socket, and asset reference with structured diagnostics (exact path, closest match, provenance chain, fix hint), emitting canonical JSON so ship binaries link zero TOML parser.
 
-#### 3. General Navigation & Local Steering (`sausage_nav` — Ring 0, Optional)
+#### 3. General Navigation & Local Steering (`packages/nav` — Ring 0, Optional)
 *Decided in [ADR 0082](decisions/0082-navigation-and-pathfinding.md). Built so far: the shared contract, `NavGrid`, `FlowField`, `LayeredNavGrid`, HPA\*, `NavMesh` with its 2D builder and corridors, local steering, links with a watchdog for who is stuck, and `packages/human_nav`, which joins it with the figures of `packages/human`; neither of the two knows of the other. `examples/sandbox_nav` shows it. Figures walk steps of up to 0.15 m as plain ground, and step aside to give way ([ADR 0091](decisions/0091-steps-of-figures.md)). `packages/nav_bake` makes a `NavLevel` out of the solids of a 3D level, for code and for cookers: a `NavMesh`, and its doors as zones that `set_zone` opens and shuts by key. A `.scene.toml` with a table `[nav]` gets one for each body when it is cooked, `levels/yard.scene.toml#nav/person`, out of the colliders that physics gets, and in the same reload as the scene ([ADR 0096](decisions/0096-navmesh-from-3d-scenes.md)).* Pure-Blood, deterministic, zero-allocation (`@budget(max_heap_allocs: 0)`) pathfinding and local steering decoupled from `packages/human` and physics:
 - **Shared Ring 0 contract** (`AgentProfile`, `AreaMask`/`AreaCosts`, caller-owned `QueryScratch`, `OffMeshLink`) over **`NavMesh`** (convex polygons + pre-wound portals + pure-Blood 2D/2.5D `geo` builder + hardened 3D-projected SSFA + `NavCorridor`), **`NavGrid`/`LayeredNavGrid`** (with `true_clearance` and chunk-perimeter HPA\*), and tiled byte-sized **`FlowField`** for large shared-goal swarms.
 - **Layered local steering over `world.SpatialGrid2D`**: analytical 16-slot **`ContextSteer16`** (interest/danger rings with TTC/VO danger, inertia/turn-rate bias, hysteresis, and corridor clamping) plus lightweight **Predictive TTC separation** and an interruptible **Off-Mesh Traversal Link** state machine (`NavIntent` out, `NavAgentFeedback` with `actual_velocity` and `AgentRole` in).
 
-#### 4. Work over Many Ticks (`sausage_jobs` — Ring 0, Optional)
+#### 4. Work over Many Ticks (`packages/jobs` — Ring 0, Optional)
 *Decided in [ADR 0100](decisions/0100-jobs-and-effort-budgeting.md). Built so far: `core.Limit`, `packages/jobs`, `nav.PathCursor`, `scene_physics.SceneSpawnStepper`, and `packages/effort`, the budget of a frame for what is only seen and heard (Ring 1, Optional). `sausage guide jobs` shows how a game uses them.* A search, a level made by code or the thinking of 200 figures is cut into steps, and counts units of work, never time. So a tick does the same on every machine and in a replay:
 - **`core.Limit`**: `Zero`, `AtMost(n)` or `Unlimited`, so that 0 never means "no limit".
 - **`JobQueue<J>`**: jobs are plain data in the game's state, so a checkpoint has them half done. Four priorities, where waiting raises a job but never to `Critical`; one job for each key; and scopes that end all their jobs at once. A job that has begun always gets a last step to clean up. Nothing allocates after `new_with_root`, or after `ensure_room` in `on_reload`.
@@ -326,21 +323,21 @@ Loading and other work for the picture is no part of the state, and may go by th
 - **`AssetStore.pump(PumpLimit)`** uploads and has pipelines made as far as a slice goes, and never waits. A limit of zero asks nobody for anything. Only `finish_loading` waits.
 - **`frame` in `[targets]`** names the function that does this. The program that ships calls it once for each picture, with `EffortClock.Wall`. `sausage dev` calls it as the end of every tick, with `CountOnly`: no clock decides anything then, so a tick loads the same live, in loops, on the timeline and in a replay.
 
-#### 5. Game-Owned Editor Builds (`editor/` + `sausage_edit`)
+#### 5. Game-Owned Editor Builds (`editor/` + `packages/edit`)
 Instead of shipping a monolithic one-size-fits-all GUI editor with split-brain serialization, Sausage makes it trivial for any game to have its own **tailored in-game editor build** (`sausage editor`) with zero impact on the production binary (`app/`):
-- `editor/` links `game` + `sausage_ui` + **`sausage_edit`** (engine-provided editor building blocks: 3D translate/rotate/scale gizmos, ray-pick selection, fly/orbit camera, schema-driven property inspector, hot-reload watcher, and comment-preserving `.scene.toml`/`.bp.toml` persistence).
+- `editor/` links `game` + `ui` + **`edit`** (engine-provided editor building blocks: 3D translate/rotate/scale gizmos, ray-pick selection, fly/orbit camera, schema-driven property inspector, hot-reload watcher, and comment-preserving `.scene.toml`/`.bp.toml` persistence).
 - Because the editor runs on the game's real renderer/lighting/physics and reads/writes the exact same canonical TOML files, humans nudging props with 3D gizmos, Blender exports, and AI agents editing text in Git all share one unified source of truth.
 
 ---
 
-### 6.1 Two-Tier Rendering: `sausage_gpu` + `sausage_render`
+### 6.1 Two-Tier Rendering: `packages/gpu` + `packages/render`
 
 ```mermaid
 flowchart TB
     GAME["Game Presentation"]
-    RENDER["Tier 2: sausage_render (Opinionated Stylized Forward+ Pipeline)"]
-    GPU["Tier 1: sausage_gpu (Low-Level Render-Graph & Resource API)"]
-    SDL["Ring 2: sausage_sdl3 (Thin SDL_GPU Vulkan/DX12/Metal C Shim)"]
+    RENDER["Tier 2: packages/render (Opinionated Stylized Forward+ Pipeline)"]
+    GPU["Tier 1: packages/gpu (Low-Level Render-Graph & Resource API)"]
+    SDL["Ring 2: packages/sdl3 (Thin SDL_GPU Vulkan/DX12/Metal C Shim)"]
 
     GAME -->|"Viewports, Cameras, Meshes, Materials, Lights, FX, UI, Debug Flags"| RENDER
     GAME -.->|"Optional custom passes / future games"| GPU
@@ -348,16 +345,16 @@ flowchart TB
     GPU -->|"Batched Command Submission"| SDL
 ```
 
-#### Tier 1: `sausage_gpu` (Low-Level Render-Graph API)
+#### Tier 1: `packages/gpu` (Low-Level Render-Graph API)
 A clean, explicit, game-agnostic GPU abstraction over `SDL_GPU`:
 - **Resources**: Typed handles (`BufferId`, `TextureId`, `SamplerId`, `PipelineId`, `ShaderId`), with `linear` or generation-checked lifetimes and explicit transient render-target pooling.
 - **Shaders & Reflection**: WGSL (`.saus.wgsl`, [ADR 0035](decisions/0035-wgsl-shaders.md)) compiled by `bnaga`, in pure Blood, during `sausage cook` into SPIR-V (Vulkan), and on request also into Metal's language and, through Microsoft's DXC, into DXIL for Direct3D 12 ([ADR 0069](decisions/0069-shaders-for-direct3d-12-and-metal.md); neither driver is proven yet). Binding counts and uniform layouts come from shader reflection—never hand-duplicated in C structs.
-- **Render Graph**: A frame is built as a small list of declarative passes (`PassDesc` declaring color/depth attachments, sampled textures, clear/load/store ops, viewport/scissor rects, and draw/compute commands). `sausage_gpu` validates pass edges, manages transitions, executes passes onto `SDL_GPU`, and supports **offscreen texture readback** (for PNG screenshots, contact sheets, and portrait baking).
+- **Render Graph**: A frame is built as a small list of declarative passes (`PassDesc` declaring color/depth attachments, sampled textures, clear/load/store ops, viewport/scissor rects, and draw/compute commands). `gpu` validates pass edges, manages transitions, executes passes onto `SDL_GPU`, and supports **offscreen texture readback** (for PNG screenshots, contact sheets, and portrait baking).
 
 What exists so far, and the limits, are in [ADR 0007](decisions/0007-gpu-and-render-as-built.md). Compute passes are still to come; DXIL and MSL are cooked but have not run on their drivers ([ADR 0069](decisions/0069-shaders-for-direct3d-12-and-metal.md)).
 
-#### Tier 2: `sausage_render` (Opinionated Default Pipeline on Top of `sausage_gpu`)
-Ships with the engine and drives the driver game (keeping that game simple while proving `sausage_gpu` in production):
+#### Tier 2: `packages/render` (Opinionated Default Pipeline on Top of `gpu`)
+Ships with the engine and drives games such as Ragball and Fireflies while proving `gpu` in production:
 - **Standard Frame Graph**:
   1. **Shadow Pass** (directional sun shadow map, skinned + static + instanced)
   2. **Scene Pass** (linear HDR, configurable MSAA, per-viewport):
@@ -372,9 +369,9 @@ Ships with the engine and drives the driver game (keeping that game simple while
 - **Multi-Viewport Native**: A frame accepts `1..N` `Viewport` specs (e.g., 1–4 split-screen couch panes, each with its own camera, rect, and UI tree, plus offscreen render targets for player portraits or replay thumbnails).
 - **Kept Meshes and Poses** ([ADR 0047](decisions/0047-kept-meshes-and-poses-on-the-gpu.md)): solid meshes that do not move go to the GPU once, in parts with a mesh, a material and a range of distance. Each pane and shadow map draws the parts it can see. Figures among them play clips from a table of poses that is there too, each at its own moment. In a frame each mesh of a set can also have a move and numbers of its own, given in one call ([ADR 0060](decisions/0060-kept-meshes-values-of-a-frame-and-stretch.md)), and every mesh, kept or in the list, can be stretched along its own axes.
 - **Glow and Shape Keys** ([ADR 0065](decisions/0065-vertex-glow-and-shape-keys.md)): a mesh can say that its fourth skin weight is how much of its color each vertex gives off, which the built-in surface adds after the light. A cooked mesh can keep named shape keys, whose moves stay on the GPU; the weights of all draws come with the frame in one call, behind its joints, and move a vertex before its bones do.
-- **Zero Game-Specific Struct Fields**: `sausage_render` uses **generic Material + Instance Parameter Blocks** (four textures with a filter and a wrap mode each, twelve floats and flags per material, solid, see-through or adding light; four uints and four floats per instance). The driver game gives them its own meaning in `game/` and plugs in its own surface shaders.
+- **Zero Game-Specific Struct Fields**: `packages/render` uses **generic Material + Instance Parameter Blocks** (four textures with a filter and a wrap mode each, twelve floats and flags per material, solid, see-through or adding light; four uints and four floats per instance) plus built-in Standard PBR, Stylised, and Unlit finishes ([ADR 0109](decisions/0109-built-in-materials.md)). Games give parameters their own meaning in `game/` and plug in custom `.saus.wgsl` surface shaders.
 
-### 6.2 Batched Articulated Physics: `sausage_jolt`
+### 6.2 Batched Articulated Physics: `packages/jolt`
 
 Uses a batched C ABI (1 capture call + 1 flush call per tick instead of thousands of per-object FFI crossings).
 
@@ -393,26 +390,26 @@ Shapes, layers, joints with motors, removal, casts and debug lines are built, se
 - **Text Physics Rig Blueprints** *(built as `packages/rig`, see [ADR 0024](decisions/0024-figures-as-text-files.md))*: `.rig.toml` files with parts, shapes, masses, joints, limits, muscles and pairs that never touch, mirrored from one side, validated with Postel diagnostics, and swapped into a standing figure while the game runs. A figure follows a clip of `packages/anim` through `rig.PoseMap`, with an effort for each part ([ADR 0039](decisions/0039-gltf-cooking-and-anim-rig-bridge.md)).
 - **Snapshot & Restore** *(built, see [ADR 0009](decisions/0009-physics-snapshots.md) and, for joints, [ADR 0012](decisions/0012-articulated-physics.md))*: Expose Jolt's `SaveState` / `RestoreState` through the shim for deterministic rollback/testing and `sausage dev` warm restart!
 
-### 6.3 Skeletal Animation: `sausage_anim`
+### 6.3 Skeletal Animation: `packages/anim`
 
 - Packed skeletons, 24/60 fps clips, root/gait stride metadata, and zero-alloc CPU pose blending/layering.
-- Outputs both **GPU skinning matrices** (`JointMatrix[]`) and **physics target poses** (for active-ragdoll muscle drives in games like the driver game).
+- Outputs both **GPU skinning matrices** (`JointMatrix[]`) and **physics target poses** (for active-ragdoll muscle drives).
 - Pure Blood (Ring 1): 100% unit-testable without GPU or physics.
 
-### 6.4 Declarative Zero-Alloc UI: `sausage_ui`
+### 6.4 Declarative Zero-Alloc UI: `packages/ui`
 
 - Trailing-block immediate/retained hybrid DSL (`v.anchor`, `v.pin_world`, `v.row`, `v.col`, `v.overlay`, `v.button`, `v.bar`, `v.text`, `v.image`).
 - Pre-allocated arena buffers (`@budget(max_heap_allocs: 0)` steady state).
-- Built-in **1–4 seat couch focus navigation** + mouse hover/click on seat 0: focus sets that several seats share (a place each, by order or by places), things one seat owns, modal dialogs that give each seat its focus back, and `ui.nav_step`, the same directions without drawing (ADR 0059).
-- Text with an outline, a glow, a hard shadow or a text shader of the game's own from its `ui.Style`, in code and in themes; and things that go to their new place by themselves, keyed, coming in and leaving as copies nobody can press (ADR 0066).
-- **Additions needed for full games**:
-  - **MSDF/SDF font rendering** (cooked from `.ttf`/`.otf` in `sausage cook`) replacing quad/bitmap placeholders.
-  - **Textured images, sprite atlases, icons, badges, and offscreen render-target views** (for portraits/replays).
-  - **Scissor clipping & scroll containers.**
-  - **Observability built in**: `ui.dump_tree()` emits canonical JSON/text of every widget's ID, rect, text, state, and seat focus; `ui.emit_debug_overlay()` draws node bounds onto the frame (IDs are still to come).
+- Built-in **1–4 seat couch focus navigation** + mouse hover/click on seat 0: focus sets that several seats share (a place each, by order or by places), things one seat owns, modal dialogs that give each seat its focus back, and `ui.nav_step`, the same directions without drawing ([ADR 0059](decisions/0059-shared-focus-dialogs-and-headless-navigation.md)).
+- Text with an outline, a glow, a hard shadow or a text shader of the game's own from its `ui.Style`, in code and in themes; and things that go to their new place by themselves, keyed, coming in and leaving as copies nobody can press ([ADR 0066](decisions/0066-text-paint-and-keyed-motion.md)).
+- **Built capabilities**:
+  - **MSDF/SDF font cooking & rendering** (`sausage font`, variable fonts, tabular figures, GPOS kerning; [ADR 0037](decisions/0037-typography-precision-font-cooking-and-studio-harness.md), [ADR 0063](decisions/0063-variable-fonts-tabular-figures-gpos-kerning-and-glyph-outlines.md)).
+  - **Textured images, icon sheets, badges, baked portraits, and offscreen render-target views** ([ADR 0044](decisions/0044-icon-sheets-turntables-and-baked-portraits.md)).
+  - **2D stages, affine transforms, scissor clipping, masks, vector canvas, and `ui_fx` shaders** ([ADR 0036](decisions/0036-ui-stage-transforms-canvas-and-fx.md)).
+  - **Observability built in**: `ui.dump_tree()` emits canonical JSON/text of every widget's ID, rect, text, state, and seat focus; `ui.emit_debug_overlay()` draws node bounds onto the frame.
   - **Split screen**: `v.pane(key, rect, seat, body)` gives each seat its own layout, pins and focus in one shared tree.
 
-### 6.5 Multi-Seat Input: `sausage_input`
+### 6.5 Multi-Seat Input: `packages/input`
 
 - Supports simultaneous physical gamepads (`SDL_Gamepad` hot-plug & reconnect), mouse, and **split keyboard seats** (e.g., two players on one keyboard).
 - Device-to-seat routing cleanly separated from gameplay logic.
@@ -420,7 +417,7 @@ Shapes, layers, joints with motors, removal, casts and debug lines are built, se
 - **Built** ([ADR 0058](decisions/0058-game-key-bindings-pad-makers-and-key-labels.md)): a game binds the first seat's keys and mouse buttons with `platform.Input.bind_keys`, before the frame and the tape; `SeatInput.family` names the maker of each seat's pad; `platform.key_label` tells what the player's layout prints on a key.
 - **First-class Synthetic Input Service**: Tests, replays, and agent playtesters provide an `input.Scripted` or `input.Tape` layer with the exact same `Input` service contract—zero OS window focus or fake OS event hacks.
 
-### 6.6 Observable Multi-Bus Audio: `sausage_audio`
+### 6.6 Observable Multi-Bus Audio: `packages/audio` + `packages/sfx`
 
 **Built** in [ADR 0016](decisions/0016-audio-as-built.md), [ADR 0021](decisions/0021-sound-cues-and-synth.md) and [ADR 0050](decisions/0050-audio-bus-graph-dsp-and-streaming.md). The 48 kHz stereo mixer supports 64 resident voices, four listeners and eight concurrent streaming voices. The same mixer renders offline for sample tests.
 
@@ -428,18 +425,18 @@ Shapes, layers, joints with motors, removal, casts and debug lines are built, se
 - `sfx.Bank` binds named cues and snapshots to five standard buses and eleven Aux slots. A `.buses.toml` rack or typed `sfx.BusRack` defines the primary routes, parallel sends and DSP. A `.mix.toml` snapshot adjusts them without overriding player volume.
 - `platform.AudioProbe` records calls for device-free tests. The runner exposes routes, meters and per-stream telemetry in `.sausage/dev/state.json`. Use `sausage guide audio` for audition commands and examples.
 
-### 6.7 Networking & Prediction: `sausage_net` + `sausage_netcode`
+### 6.7 Networking & Prediction: `packages/net` + `packages/netcode`
 
 Sausage splits networking into two layers: a transport that moves packets, and building blocks for host-authoritative state, inputs and seats on top of it. A game that needs another model uses the transport alone.
 
-#### Layer 1: `sausage_net` (Transport — Ring 2) and `netlab` (Deterministic Chaos — Ring 1, dev only)
+#### Layer 1: `packages/net` (Transport — Ring 2) and `packages/netlab` (Deterministic Chaos — Ring 1, dev only)
 - Thin `ENet` UDP host/client service (`Net`) with reliable ordered, unreliable sequenced and unordered packets on channels, `receive` into the caller's buffer without allocating, peer lifecycle with `drop_peer`, MTU handling, and live RTT/jitter/loss telemetry.
 - **`platform.Sockets`** *(built, [ADR 0074](decisions/0074-core-and-optional-modules.md))*: a game opens its own links and keeps their numbers in its state. Under `sausage dev` the sockets are in the steady host, so peers stay connected across a code reload.
 - **`netlab.Chaos` Layer** *(built, [ADR 0062](decisions/0062-netlab-chaos-and-multi-peer-harness.md))*: `platform.Net` over an in-process `netlab.Network` on the caller's clock, with seeded RTT, jitter, packet drop %, duplication, and reordering per link and direction, disconnect and reconnect, and what ENet does with each datagram (retries, acknowledgements, sequencing, pings and timeouts). It lives in its own package, not in `net`, so that it never ships; ENet's loopback and Chaos pass one shared contract (`netlab.check_transport`). It replaces the transport and does not wrap a live socket.
 - **`netlab.Lab`** *(built)*: steps a host and 1–15 guests in one test process and reports tracking error (mean/p95/max), event convergence and KB/s per link. Multi-peer chaos gates at 100 ms RTT and 2% loss run deterministically in-process under `sausage test`—no external network proxy scripts.
 - **`steam.Relay` and `platform.Online`** *(built, [ADR 0068](decisions/0068-steamworks-shim.md))*: Steam Datagram Relay as another `platform.Net` layer, and lobbies, invitations, join requests and rich presence behind a store-neutral `platform.Online` service (`NullOnline` offline, `OnlineProbe` in tests). `libsteam_api` is loaded at run time, so a game without Steam needs nothing; the relay adds a small header so unreliable packets keep ENet's sequencing, and passes `netlab.check_transport` over a fake library.
 
-#### Layer 2: `sausage_netcode` (Pure-Blood Building Blocks — Ring 1)
+#### Layer 2: `packages/netcode` (Pure-Blood Building Blocks — Ring 1)
 *Decided in [ADR 0079](decisions/0079-netcode.md). Built so far: every part below, the `Host` and `Guest` that join them, and `examples/sandbox_netcode`, which proves them with a host, 7 guests and 22 figures over `netlab` and over ENet. Under `sausage dev` a session outlives reloads, traps, loops and the timeline ([ADR 0086](decisions/0086-online-play-under-sausage-dev.md); `sausage guide online`).* The host is the authority. It ticks at 60 Hz and sends state at 30 Hz.
 - **Rows and quantization**: a game describes its state as rows with a bounded range and precision for each number (a runtime schema, not `bind.Pack` on the wire). Schema, protocol and content hashes are compared when a guest joins, and a mismatch is a structured diagnostic.
 - **Snapshots**: every packet stands alone and fits one datagram (at most 1180 bytes). Each row is a delta against what that guest has acknowledged, or is sent whole. A budget for each guest and a priority decide which rows go first.
@@ -453,9 +450,9 @@ Sausage splits networking into two layers: a transport that moves packets, and b
 #### Beside it: `voice` (Optional — Ring 1, with `voice_native` in Ring 2)
 *Phases 1 and 2 of [ADR 0075](decisions/0075-voice-comms.md) are built.* `voice_native` has the microphone and Opus, and only a game that names it links them. `voice.Session` runs beside `netcode` on channels 2 and 3 of the same link, and `voice.Beside` keeps the packets of the two apart. The host knows a talker by its connection, decides who has a radio channel, and sends voices only to those in earshot. Voices are mixed in Ring 1 into two streams at most. It is part of the show: nothing of it is in the state, on a take or in a view of what was said (`sausage guide voice`).
 
-### 6.8 Incremental Asset Cooker: `sausage_cook`
+### 6.8 Incremental Asset Cooker: `packages/cook`
 
-*Built so far: PNG textures, cooked meshes, glTF models with their skeletons, clips and sockets ([ADR 0039](decisions/0039-gltf-cooking-and-anim-rig-bridge.md)), surface shaders, and WAV and OGG sounds, and where they go in a shipped program. See [ADR 0017](decisions/0017-asset-files.md). The rest of this section is the plan.*
+*Built for PNG/JPEG textures, cooked meshes, glTF models with skeletons/clips/sockets ([ADR 0039](decisions/0039-gltf-cooking-and-anim-rig-bridge.md)), `.icons.toml` sheets ([ADR 0044](decisions/0044-icon-sheets-turntables-and-baked-portraits.md)), `.saus.wgsl` shaders ([ADR 0035](decisions/0035-wgsl-shaders.md)), WAV/OGG sounds, `.bp.toml`/`.scene.toml` scenes ([ADR 0081](decisions/0081-blueprints-and-scenes.md)), 3D navmeshes ([ADR 0096](decisions/0096-navmesh-from-3d-scenes.md)), and `.patty` content packs ([ADR 0089](decisions/0089-content-packs-vfs-and-streaming.md)). See [ADR 0017](decisions/0017-asset-files.md).*
 
 - Uses a **content-hashed incremental pipeline** driven by text manifests (`sausage.toml` + asset manifests):
   - **Meshes & Rigs**: `.glb` → `.mesh` (vertex/index/skinning/bounds), `.anim` (skeleton + clips + gait metadata), `.physrig` (validated physics rig).
@@ -464,10 +461,10 @@ Sausage splits networking into two layers: a transport that moves packets, and b
   - **Icons**: `.svg`/`.png` named in an `.icons.toml` → one color or MSDF sheet + metrics (built, [ADR 0044](decisions/0044-icon-sheets-turntables-and-baked-portraits.md)).
   - **Audio**: `.wav`/`.ogg` → normalized runtime audio assets.
   - **Shaders**: `.saus.wgsl` → SPIR-V behind a header with its resource counts.
-- Supports **game-defined cooker hooks** for tasks such as assembling a character mesh cleanly via `dev/` without polluting core `sausage_cook`.
+- Supports **game-defined cooker hooks** for tasks such as assembling a character mesh cleanly via `dev/` without polluting core `packages/cook`.
 - Strict **Postel's Law diagnostics**: reports missing bones, mismatched UV channels, invalid shader bindings, or bad JSON paths with exact suggestions.
 
-### 6.9 Observability, Game Tape & Oracles: `sausage_observe`
+### 6.9 Observability, Game Tape & Oracles: `packages/observe`
 
 The centerpiece that makes Sausage uniquely agent-native:
 - **Game Tape (`Tape` service)**: Structured ring-buffer and disk format (compact binary + lossless text/NDJSON exporter) recording per-tick inputs, physics/body summaries, contacts, UI snapshots, audio cues, and typed game events. Supports:
@@ -503,7 +500,7 @@ On every file edit (by you or an AI agent), `sausage dev` picks the fastest safe
 | Tier | What Changed | Mechanism | State Preserved |
 |---|---|---|---|
 | **Tier 0: Data & Assets** | `.bp.toml`, `.scene.toml`, palettes, rigs, meshes, audio | Incremental `cook` → host swaps asset handle in place (~5–30 ms, zero compile). *Built for textures, meshes, sounds and figures.* | **100% live.** |
-| **Tier 1: Shaders** | `.saus.wgsl` files | `bnaga` → `sausage_gpu` rebuilds affected pipelines; compile error keeps old shader live + shows exact diagnostic (~50–150 ms). *Built.* | **100% live.** |
+| **Tier 1: Shaders** | `.saus.wgsl` files | `bnaga` → `packages/gpu` rebuilds affected pipelines; compile error keeps old shader live + shows exact diagnostic (~50–150 ms). *Built.* | **100% live.** |
 | **Tier 2: Exact-Layout Code Swap** | Gameplay logic, AI, physics tuning, UI layout (same `GameState` schema) | Compile-time **`@derive(core.HotState)` structural layout hash matches** → fast binary handoff by `HotState.save` and `load` ([ADR 0101](decisions/0101-hot-state-save-and-load.md), <1 ms) across the `cdylib` boundary (zero cross-image allocator or static-string lifetime hazards!), then clean `dlclose(old)`. *(Why not a swap in place: see below the table.)* | **100% live** (exact frame, camera, physics). |
 | **Tier 3: Migrating Code Swap** | **New feature added fields to `GameState`** (or renamed/removed fields) | Layout hash differs → old image exports `GameState` via `@derive(std.Json)` → new image imports it with **Postel's Law schema migration** (new fields initialize to their declared Blood defaults, removed fields drop cleanly with a log note, type-changed fields reset just that field with a warning) + calls `on_reload()` to load any newly referenced assets. | **~99% live!** Ask an agent for a brand-new feature while playtesting and watch it appear mid-play without closing the window. |
 
@@ -528,73 +525,38 @@ To make staying reload-safe obvious for both humans and agents:
 #### Live Loop-Tape (Playtest → Record → Loop → Live-Edit)
 *(Steps 1-3 are built, see [ADR 0010](decisions/0010-record-and-loop.md). An agent can also ask the player for a tape, see [ADR 0011](decisions/0011-ask-the-player.md), and gets filmstrips of before and after, see [ADR 0013](decisions/0013-pictures-of-play.md). The speed of step 4 is not built.)*
 
-Directly uniting hot-reload with `sausage_observe`:
+Directly uniting hot-reload with `packages/observe`:
 1. While playtesting, press **F5** (or run `sausage loop record`): host captures a **checkpoint** (`GameState` + Jolt `SaveState`) at tick `T0` and records every seat's `InputState` through `T1`.
 2. Press **F5** again (`sausage loop play`): the host continuously restores `T0` and replays `T0..T1` in real time.
 3. Edit gameplay code, muscle parameters, Blueprints, or shaders (or ask an agent to tweak the tackle feel): every save hot-reloads *inside the live loop*, letting you watch the exact same 5-second play evolve in real time.
 4. An agent can run the exact same `(checkpoint_T0, inputs_T0..T1)` tape **headless at 1000× speed**, inspect before/after filmstrips, and push the verified reload straight into your open window.
 
-### 6.11 Sandboxed Scripting & Modding: `sausage_script` (PsychoScript in Blood)
+### 6.11 Sandboxed Scripting & Modding: `packages/script` (Planned — Not Yet Built)
 
-For user mods, mutators, event-driven sequences, and live dev scripting, Sausage ships an optional Ring 1 package wrapping [`anomalyco/psychoscript` (Blood)](https://github.com/anomalyco/psychoscript/tree/dev/blood)—a **100% pure-Blood ECMAScript/TypeScript bytecode compiler, VM, GC, and durable snapshot engine** (`caps: []`, zero FFI):
+*Note: Data and asset mods ship today via `.patty` content packs ([ADR 0089](decisions/0089-content-packs-vfs-and-streaming.md), `sausage guide mods`). A dedicated `packages/script` runtime is planned for a future phase and is not yet in `workspace.blood`.*
+
+For scripted user mods, mutators, event-driven sequences, and live dev scripting, Sausage plans an optional Ring 1 package wrapping [`anomalyco/psychoscript` (Blood)](https://github.com/anomalyco/psychoscript/tree/dev/blood)—a **100% pure-Blood ECMAScript/TypeScript bytecode compiler, VM, GC, and durable snapshot engine** (`caps: []`, zero FFI):
 
 - **Ring-1 Native & Zero C Sandbox Risk**: Wired directly through Blood's algebraic `ps.Host` service—no Lua/QuickJS/Wasm C glue and zero `allow_ffi` in game code.
 - **Confined Untrusted Mod Safety**: No ambient `fs`, `net`, `eval`, or timers; strict instruction, memory, and output budgets (`ps.Limits`). Community mods and host-pushed lobby mutators cannot escape the sandbox, infinite-loop, or OOM the game.
 - **TypeScript/JS = LLM + Modder Superpower**: Built-in TypeScript support (`set_typescript`) makes mod authoring effortless for both human modders and AI agents.
 - **Resumable Coroutines + Durable Snapshots (`PSB1`)**: Scripts can `await` game events or tick delays (`PS_CB_SUSPEND`) and serialize their entire live VM state (`toBytes`/`fromBytes`) straight into Sausage's `GameState` checkpoints—surviving hot-reloads, loop-tape checkpoints, and save/load cleanly.
-- **Clear Performance Boundary**: Blood (`sim` + `game`) owns 60 Hz simulation, physics, rendering, UI, and netcode. `sausage_script` is strictly for **mods/mutators**, **event-driven coroutines** (cutscenes, stadium shows, tutorials/drills, quests, dialogue), and the **live `sausage dev` REPL**—using coarse-grained/event hooks rather than per-body per-tick VM calls.
+- **Clear Performance Boundary**: Blood (`sim` + `game`) owns 60 Hz simulation, physics, rendering, UI, and netcode. `packages/script` is intended strictly for **mods/mutators**, **event-driven coroutines** (cutscenes, stadium shows, tutorials/drills, quests, dialogue), and a **live `sausage dev` REPL**—using coarse-grained/event hooks rather than per-body per-tick VM calls.
 
 ### 6.12 The Unifying Spine: Checkpoint + Input Stream
 
-A deliberate architectural goal of Sausage is that **one** core primitive—**Checkpoint (`GameState` + Jolt `SaveState` + optional `PSB1` PsychoScript snapshot) + Input Stream**—powers five major subsystems with zero duplicated state-capture plumbing:
+A deliberate architectural goal of Sausage is that **one** core primitive—**Checkpoint (`GameState` + Jolt `SaveState` + optional future script snapshot) + Input Stream**—powers five major subsystems with zero duplicated state-capture plumbing:
 1. **Live Hot-Reload & Trap Rollback** (`sausage dev`)
 2. **Handmade Hero Live Loop-Tape** (`Record → Loop → Edit`)
-3. **Game Tape, Film Room & Golden Oracles** (`sausage_observe`)
-4. **Save/Load & Resumable Mod/Cutscene Scripts** (`sausage_script`)
-5. **Optional Host-Authoritative Netcode & Host/Guest Divergence Diffing** (`sausage_netcode`)
+3. **Game Tape, Film Room & Golden Oracles** (`packages/observe`)
+4. **Save/Load & Resumable Mod/Cutscene Scripts** (`packages/save`, planned `packages/script`)
+5. **Optional Host-Authoritative Netcode & Host/Guest Divergence Diffing** (`packages/netcode`)
 
 ---
 
-## 7. Phased Roadmap (Driver-Game-Led, Horizon-Aligned)
+## 7. Phased Roadmap (Historical & Horizon)
 
-Each phase delivers general-purpose Sausage subsystems and proves them immediately against a concrete vertical slice of the driver game (plus a small standalone example in `sausage/examples/`).
-
-### Phase 0 — Bootstrap `precogg/sausage`, Steady-Host Hot-Reload Seam & Agentic Core
-- Initialize `precogg/sausage` workspace with strict Ring 0 / Ring 1 / Ring 2 separation (`core`, `world`, `scene`, `platform`, `gpu`, `render`, `jolt`, `sdl3`, `net`, `anim`, `ui`, `observe`, `bridge`, `client`, `cook`, `cli`).
-- Bring up the static dependency build (`SDL3`, `JoltPhysics`, `ENet`) and the game-agnostic renderer, UI, and animation packages.
-- **Build the steady-host / reloadable-`cdylib` seam early** (`@derive(core.HotState)` layout fingerprint + Tier 0/1/2/3 hot-reload + trap-rollback) so every subsequent subsystem honors opaque host handles and `HotState` by construction.
-- Stand up the **`sausage` CLI** (`doctor`, `cook`, `check`, `build`, `run`, `test`, `dev`, `lab`, `guide`, `--json`, 3-way build hash) and **`sausage_observe`** (native PNG capture, filmstrip compositor, basic 3D/2D debug overlay, structured state/UI dump).
-- **Proof Milestone:** `examples/sandbox_render_graph` and `examples/sandbox_ui_seats` pass headless + visual filmstrip checks via `sausage test --json`, and live-edit logic + new `GameState` fields without closing the window in `sausage dev`.
-
-### Phase 1 — Articulated Active-Ragdoll Physics (`sausage_jolt` + `sausage_anim`) & Live Loop-Tape
-- *(Built, see [ADR 0012](decisions/0012-articulated-physics.md).)* Upgrade `sausage_jolt` with capsules/spheres/compounds, collision layers/masks/pair exceptions, 6DOF/hinge/swing-twist constraints, dynamic mass/layer toggles, inverse inertia capture, detailed batched contact pairs, ray/shape casts, and `SaveState`/`RestoreState`.
-- Wire `Jolt.SaveState` + `GameState` checkpoints into **Live Loop-Tape** (`Record → Loop → Hot-Reload` in `sausage dev` and headless filmstrip comparison).
-- *(Built, see [ADR 0024](decisions/0024-figures-as-text-files.md).)* Add declarative text Physics Rig Blueprints to `sausage_cook`.
-- *(Built as `platform.PhysicsLines`.)* Add `sausage_render` collider/joint/contact-vector debug overlay.
-- **Proof Milestones:**
-  1. `examples/sandbox_ragdoll` passes automated active-ragdoll stability + filmstrip checks in `sausage`.
-  - *Until then, `games/ragball` is the first whole game on the engine: see [ADR 0031](decisions/0031-games-in-this-repository.md).*
-  2. **Active ragdoll proof** runs natively on Sausage and checks body and contact output with a tape diff and contact sheet.
-
-### Phase 2 — Multi-Viewport Rendering, Rich UI & Multi-Seat Input
-- **Renderer (`sausage_render`)**: Multi-viewport split-screen (1–4 panes + offscreen targets), instanced static meshes, decals/trails/particles/rings, skybox, custom game material/instance uniform blocks.
-- **UI (`sausage_ui`)**: MSDF font cooking & rendering, textured icons/badges/portraits, scissor clipping, `dump_tree()` + visual hitbox overlay.
-- **Input (`sausage_input`)**: 4-seat gamepads + split keyboards, hot-plug, text action maps, synthetic input service.
-- **Proof Milestone:** **Local multiplayer game** with 1–4 couch seats, menus, a HUD, and replay at 60+ Hz, verified by headless scenario + filmstrip + allocation-budget tests.
-
-### Phase 3 — Audio, Venues/Crowd, Online Net & Native Film Room
-- **Audio (`sausage_audio`)**: Routable mixer, bus DSP, streaming, scheduled playback and headless probe. *Built in [ADR 0050](decisions/0050-audio-bus-graph-dsp-and-streaming.md).*
-- **Networking (`sausage_net` + `sausage_netcode`)**: `net.Chaos` fault-injection layer, quantized/delta packing, seats, proxy prediction, host-vs-guest tape diff, and game-owned lobby transport.
-- **Venues & Presentation**: Instanced stadium/crowd/props, offscreen portraits, replay wipes/post-FX.
-- **Game Tape & Film Room**: Engine-native `sausage_tape` powering game replay tools and `sausage tape inspect/diff`.
-- **Proof Milestone:** A complete networked game with lobbies, live play, and replay.
-
-### Phase 4 — Horizon & Multi-Game Hardening
-- Cross-platform builds & shaders: Windows x86-64 (DXIL / Vulkan) and macOS (MSL) via `bnaga`.
-- Game-owned visual editor kit (`sausage_edit`: 3D gizmos, ray picking, inspector, comment-preserving TOML writer).
-- Optional `sausage_script` integration wrapping pure-Blood PsychoScript for sandboxed mods, mutators, coroutine sequences, and live dev REPL.
-- Stress-test the lower-level `sausage_gpu` render-graph API with a second game prototype (e.g., different art style / lighting / compute pass) to prove engine generality.
-- Optional `sausage mcp` thin proxy over the same JSON-RPC bridge if agent ergonomics benefit from it.
+Phases 0–3 and most of Phase 4 (Windows x86-64 builds, `packages/edit`, `.patty` content packs, `packages/nav` / `nav_bake`, `packages/jobs` / `effort`, and releases/toolchains) are implemented across [ADRs 0001–0109](decisions/README.md). Remaining horizon work includes macOS runtime support, verifying Direct3D 12 and Metal shader backends on hardware ([ADR 0069](decisions/0069-shaders-for-direct3d-12-and-metal.md)), GPU-compressed textures ([ADR 0097](decisions/0097-gpu-compressed-pictures.md)), sealed ENet play ([ADR 0095](decisions/0095-sealed-play-over-enet.md)), and optional `packages/script` integration.
 
 ---
 
@@ -603,4 +565,4 @@ Each phase delivers general-purpose Sausage subsystems and proves them immediate
 1. ~~**Consumer Dependency Mechanics in Blood**~~ — **Settled in [ADR 0004](decisions/0004-consumer-dependencies-and-sync.md)**: 100% static linking for ship/console builds + incremental `sausage sync` into gitignored `.sausage/` (explicitly transitional for Blood sources as Blood's package manager matures; permanent cache for per-target static native archives).
 2. ~~**Shader Authoring & Binding Convention**~~ — **Settled in [ADR 0007](decisions/0007-gpu-and-render-as-built.md)**: a game's shader is a surface that includes `shaders/surface.part.saus.wgsl`, and needs no C changes. Effects for text and for the 2D draw list include `text_fx` or `ui_fx` instead ([ADR 0015](decisions/0015-rich-text-prompts-and-i18n.md), [ADR 0036](decisions/0036-ui-stage-transforms-canvas-and-fx.md)).
 3. **Physics Determinism & Precision Envelope**: Define the exact Jolt solver settings, fixed-step policy, and cross-machine tolerance contract for golden physics oracles.
-4. **Game Tape Schema**: Choose the compact binary + NDJSON envelope for `sausage_tape` so engine channels (physics, UI, audio, net) and arbitrary game-specific event payloads compose cleanly without tight coupling.
+4. **Game Tape Schema**: Choose the compact binary + NDJSON envelope for `packages/observe` so engine channels (physics, UI, audio, net) and arbitrary game-specific event payloads compose cleanly without tight coupling.
