@@ -205,7 +205,7 @@ test "the player gets the first language they read that is there" {
     let cases: Vec<(Vec<str>, str)> = [
         (["fr"], "fr"), (["pt-BR"], "pt-BR"),
         // By its region, and however it is written.
-        (["fr-CA"], "fr"), (["FR_ca"], "fr"), (["zh-Hant-TW"], "zh-Hant"), (["es-419", "en"], "es"),
+        (["fr-CA"], "fr"), (["FR_ca"], "fr"), (["zh-Hant-TW"], "zh-Hant"), (["zh-TW"], "zh-Hant"), (["zh-HK"], "zh-Hant"), (["es-419", "en"], "es"),
         // What is not there gives way to the next one, and not to the base.
         (["de", "es"], "es"), (["de-AT", "ja", "fr-CA", "es"], "fr"), (["pt-PT", "es"], "es"),
         // The base is a language like others when the player names it, with a region too.

@@ -199,3 +199,32 @@ test "the quality of the picture changes when the player applies it" {
     assert q.anti_aliasing == .Fxaa && q.render_scale == 75u32
     d.close()
 }
+
+test "accessibility options control captions, high contrast, reduced motion, and pad remapping" {
+    let d = Desk.open()
+    let h = d.start()
+    h.options.set_text("access.captions", "true")?
+    h.options.set_text("access.high_contrast", "true")?
+    h.options.set_text("access.reduced_motion", "true")?
+    h.options.set_text("input.seat_0.pad.south", "Pad:East")?
+    let _ = h.options.apply()
+    d.tick(mut h)
+    // Reduced motion removes wave markup from the pause title.
+    h.page = .Menu
+    assert h.title() == "PAUSED"
+    h.page = .Playing
+    // A goal pushes a caption and renders caption quads while playing.
+    d.s.blue = 1u32
+    d.s.phase = .Goal
+    d.tick(mut h)
+    assert h.over().len() > 0
+    // A seated pad follows the player's remapped button (East -> South).
+    d.pads[0] = platform.RawPadState { device_id: 7u32, device_fingerprint: 77u64, family: .Xbox, connected: 1u32, buttons: platform.BTN_WEST }
+    d.tick(mut h)
+    d.pads[0].buttons = 0u32
+    d.tick(mut h)
+    d.pads[0].buttons = platform.BTN_EAST
+    d.tick(mut h)
+    assert d.next.input.seats[0].buttons & platform.BTN_SOUTH != 0u32
+    d.close()
+}

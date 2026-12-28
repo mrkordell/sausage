@@ -97,6 +97,7 @@ priv fn play(move wants: Wants) needs { sdl3.Raw, audio.Raw, jolt.Raw, std.sys.F
                     input = input.after_tick()
                 }
                 last = now
+                mixer.set_mono(around.options.live.access.mono_audio)
                 follow(mut quality, around, view)
                 game.draw_with(state, mut show, core.Rect.new(0.0f32, 0.0f32, input.view_w.to_f32(), input.view_h.to_f32()), around.over(), around.title())
                 if view.last_error() is .Some(d) { fail d }
@@ -149,6 +150,7 @@ priv fn smoke(move wants: Wants) -> SmokeReport needs { sdl3.Raw, audio.Raw, jol
             for _ in 0..frames {
                 let next = around.tick(mut report.state, mut show, input, [platform.RawPadState {}; 8], 0u64)
                 if next.play { if show.waiting() { show.travel(report.state) } else { game.tick(mut report.state, mut show, next.input) } }
+                mixer.set_mono(around.options.live.access.mono_audio)
                 let _ = quality.follow(around.options.live.video.quality())
                 game.draw_with(report.state, mut show, core.Rect.new(0.0f32, 0.0f32, W.to_f32(), H.to_f32()), around.over(), around.title())
                 mixer.skip(audio.RATE / 60u32)
