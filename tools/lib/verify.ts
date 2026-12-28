@@ -4,7 +4,7 @@
  */
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { mirror } from "./mirror";
 import { TARGET, archiveName, sha256 } from "./package";
 import { ROOT, WINDOWS, program } from "./run";
@@ -91,6 +91,13 @@ function expect(right: boolean, message: string): void {
   if (!right) throw new Error(message);
 }
 
+/** Blood prints Windows paths with forward slashes and may report a short directory name. */
+function isEngineRoot(reported: unknown, expected: string): boolean {
+  if (!WINDOWS) return reported === expected;
+  return typeof reported === "string" && existsSync(reported) &&
+    relative(realpathSync(reported), realpathSync(expected)) === "";
+}
+
 /** Installs the archive with the command that is in it, from a site on this machine, as `sausage toolchain install` does from ours. */
 async function install(c: Clean, archive: string, version: string): Promise<void> {
   if (WINDOWS) {
@@ -121,13 +128,13 @@ async function install(c: Clean, archive: string, version: string): Promise<void
 async function same(c: Clean, version: string): Promise<void> {
   const home = join(c.root, "toolchains", `v${version}`);
   const who = JSON.parse(await c.sausage("", "--version", "--json"));
-  expect(who.version === version && who.dev === false && who.target === TARGET && who.toolchain_root === home, `it says of itself: ${JSON.stringify(who)}`);
+  expect(who.version === version && who.dev === false && who.target === TARGET && isEngineRoot(who.toolchain_root, home), `it says of itself: ${JSON.stringify(who)}`);
   // The same program in a folder of its own is no release, and takes a checkout for its engine.
   const alone = join(c.base, "alone", program("sausage"));
   cpSync(join(home, program("sausage")), alone);
   await Promise.all([c.sausage("", "new", "smoke"), c.must([alone, "new", "smoke", "--engine", ROOT], join(c.base, "alone"))]);
   const synced = JSON.parse(await c.sausage("smoke", "--json", "sync"));
-  expect(synced.engine_root === home, `the game has the engine of ${synced.engine_root}`);
+  expect(isEngineRoot(synced.engine_root, home), `the game has the engine of ${synced.engine_root}`);
   const [a, b] = ["games/smoke", "alone/smoke"].map((g) => tree(join(c.base, g)));
   // A checkout that nothing was built in, as on the machine that only tries an archive.
   const bare = !existsSync(join(ROOT, "packages/sdl3/vendor/lib"));
