@@ -76,7 +76,6 @@ test "GPU suite 3: look stress, post-processing, lens, and shadows" {
         defer s.close()
         case_look_2(s)?
         case_look_3(s)?
-        case_look_5(s)?
         case_look_7(s)?
         case_look_9(s)?
         case_post_1(s)?
@@ -96,6 +95,14 @@ test "GPU suite 3: look stress, post-processing, lens, and shadows" {
         case_shadow_4(s)?
         case_shadow_5(s)?
         case_shadow_6(s)?
+    }
+}
+
+test "GPU quality changes leave nothing behind" {
+    provide { std.sys.Host, sdl3.Raw } {
+        let s = sdl3.Session.open("test", 160u32, 120u32, true)?
+        defer s.close()
+        case_look_5(s)?
     }
 }
 
