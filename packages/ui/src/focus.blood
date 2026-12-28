@@ -141,7 +141,8 @@ priv fn is_under<Msg: Copy>(ctx: Context<Msg>, idx: u64, p: core.V2) -> bool {
 priv fn is_inside_clip<Msg: Copy>(ctx: Context<Msg>, clip: u32, p: core.V2) -> bool {
     if clip == 0u32 { return true }
     let .Some(r) = ctx.clips[clip.to_u64()].left else { return false }
-    if !r.contains(p.x, p.y) { return false }
+    // A row starting at the bottom or right edge has no area inside the clip.
+    if !(p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h) { return false }
     let at = clip
     while at > 0u32 {
         let c = ctx.clips[at.to_u64()]
