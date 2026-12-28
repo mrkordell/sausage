@@ -96,7 +96,10 @@ jobs:
             throw 'The Blood archive does not match its pinned checksum.'
           }
           Expand-Archive -LiteralPath $archive -DestinationPath $destination
-          $destination >> $env:GITHUB_PATH
+          $bloodBin = Join-Path $destination bin
+          & (Join-Path $bloodBin blood.exe) --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bloodBin >> $env:GITHUB_PATH
       - run: bun tools/build_deps.ts --with voice
       # The runner has no driver for Vulkan, so nothing is played.
       - run: bun tools/release.ts package --out dist --verify --no-gpu
