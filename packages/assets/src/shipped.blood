@@ -194,7 +194,7 @@ priv fn Library.spot_of(mut l: Library, c: Catalog, x: CatalogPack, folder: str,
     at
 }
 /// What a patch has is not in the catalog.
-priv fn CatalogPack.all_cosmetic(x: CatalogPack, cosmetic: [str]) -> bool { !x.optional_assets.is_empty() && x.optional_assets.all({ n => any_pattern(cosmetic, file_of(n)) }) }
+priv fn CatalogPack.all_cosmetic(x: CatalogPack, cosmetic: [str]) -> bool { !x.optional_assets.is_empty() && x.optional_assets.all({ n => is_cosmetic(cosmetic, n) }) }
 
 priv fn Library.spot_later(mut l: Library, c: Catalog, x: CatalogPack, starts: bool) -> Spot needs { std.sys.Fs } {
     if l.later.folder.is_empty() || !c.may_come_later(x.id) { return .Nowhere }

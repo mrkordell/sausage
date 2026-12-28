@@ -40,6 +40,8 @@ pub struct Project {
     pub content: cook.Content = cook.Content {}
     /// `[shaders] formats`: what the game's shaders are cooked to besides SPIR-V, for Direct3D 12 and Metal (ADR 0069, 0110).
     pub shaders: cook.Formats = cook.usual_formats()
+    /// Whether the file says so itself. A build then ships just that, and otherwise what its system can use (`ship_formats`).
+    pub shaders_said: bool = false
 }
 
 /// `[dev.perf]`, `[dev.dvr]`, `[dev.panels]`, `[dev.deck]` and `[dev.commands]`. What is empty or None is as the runner has it.
@@ -103,7 +105,8 @@ pub fn parse_project(text: str, dir: str) -> Project fails { core.Diagnostic } {
         schema: function_of(manifest_text(doc, path, "targets", "schema")? ?? "", game, path, "schema", "schema")?,
         rules: read_rules(doc, path)?,
         dev: read_dev_setup(doc, path, ship, game)?,
-        shaders: read_shader_formats(doc, path)?,
+        shaders: (read_shader_formats(doc, path)?) ?? cook.usual_formats(),
+        shaders_said: read_shader_formats(doc, path)? is .Some(_),
         ship, game, editor,
     }
 }
@@ -226,12 +229,12 @@ priv fn read_dev_setup(doc: toml.Value, path: str, ship: str, game: str) -> DevS
     out
 }
 
-/// `[shaders] formats = ["spirv", "msl", "dxil"]`, or one string with commas. Without it, `cook.usual_formats`.
-priv fn read_shader_formats(doc: toml.Value, path: str) -> cook.Formats fails { core.Diagnostic } {
-    let .Some(table) = doc.get("shaders") else { return cook.usual_formats() }
+/// `[shaders] formats = ["spirv", "msl", "dxil"]`, or one string with commas. None where the file says nothing of it.
+priv fn read_shader_formats(doc: toml.Value, path: str) -> Option<cook.Formats> fails { core.Diagnostic } {
+    let .Some(table) = doc.get("shaders") else { return .None }
     let example = "formats = [\"spirv\", \"msl\", \"dxil\"]"
     let .Table { entries } = table else { fail bad_setup(path, "shaders", "a table", "[shaders] with ${example}") }
-    if entries.is_empty() { return cook.usual_formats() }
+    if entries.is_empty() { return .None }
     let given: Vec<str> = []
     for e in entries {
         if e.key != "formats" { fail core.unknown_field(path, e.key, ["formats"]) }
@@ -241,7 +244,7 @@ priv fn read_shader_formats(doc: toml.Value, path: str) -> cook.Formats fails { 
             _ => fail bad_setup(path, "shaders.formats", "a list of formats", example),
         }
     }
-    cook.parse_formats(given.view_of(), path, "shaders.formats")?
+    .Some(cook.parse_formats(given.view_of(), path, "shaders.formats")?)
 }
 
 /// Ten minutes, which is what the runner takes.

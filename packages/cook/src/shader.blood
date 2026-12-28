@@ -223,16 +223,21 @@ pub struct ShaderCode {
 
 /// SPIR-V alone is the file `gpu.shader_desc` has always read. Otherwise "SGS2", and a table of the codes.
 pub fn ShaderCode.encode(c: ShaderCode, dxil: [u8]) -> Vec<u8> {
-    let out = std.bytes.Bytes.new()
     let spirv = std.bytes.Bytes.new()
     for w in c.spirv { spirv.push_u32_le(w) }
     let codes: Vec<(platform.ShaderFormat, Vec<u8>)> = [(platform.ShaderFormat.Spirv, spirv.into_vec())]
     if !c.msl.is_empty() { codes.push((.Msl, std.bytes.of_str(c.msl))) }
     if !dxil.is_empty() { codes.push((.Dxil, dxil.to_vec())) }
-    let head = [if codes.len() == 1 { gpu.SHADER_MAGIC } else { gpu.SHADER_MAGIC_MORE }, c.stage, c.samplers, c.buffers, c.uniforms]
-    for x in head { out.push_u32_le(x) }
+    encode_codes([c.stage, c.samplers, c.buffers, c.uniforms], codes.view_of())
+}
+
+/// A cooked file of `codes`, SPIR-V first. `about` is its stage and how many samplers, storage buffers and uniform buffers it has.
+priv fn encode_codes(about: [u32; 4], codes: [(platform.ShaderFormat, Vec<u8>)]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(if codes.len() == 1 { gpu.SHADER_MAGIC } else { gpu.SHADER_MAGIC_MORE })
+    for x in about { out.push_u32_le(x) }
     if codes.len() == 1 {
-        for w in c.spirv { out.push_u32_le(w) }
+        out.push_bytes(codes[0].1.view_of())
         return out.into_vec()
     }
     out.push_u32_le(codes.len().to_u32())
@@ -247,6 +252,19 @@ pub fn ShaderCode.encode(c: ShaderCode, dxil: [u8]) -> Vec<u8> {
         for _ in bytes.len()..(bytes.len() + 3u64) / 4u64 * 4u64 { out.push_byte(0u8) }
     }
     out.into_vec()
+}
+
+/// A cooked shader without the codes that `keep` does not name. None where there is nothing to take out, and for what is no
+/// cooked shader.
+pub fn keep_codes(cooked: [u8], keep: Formats) -> Option<Vec<u8>> {
+    let all = gpu.shader_codes(cooked)
+    let codes: Vec<(platform.ShaderFormat, Vec<u8>)> = []
+    for (format, from, len) in all {
+        if match format { .Spirv => true, .Msl => keep.msl, .Dxil => keep.dxil } { codes.push((format, cooked[from..from + len].to_vec())) }
+    }
+    if codes.len() == all.len() { return .None }
+    let about = [std.bytes.load_u32_le(cooked, 4), std.bytes.load_u32_le(cooked, 8), std.bytes.load_u32_le(cooked, 12), std.bytes.load_u32_le(cooked, 16)]
+    .Some(encode_codes(about, codes.view_of()))
 }
 
 /// The resources of one shader: what WGSL calls each, its kind and its slot.

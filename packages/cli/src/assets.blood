@@ -98,18 +98,46 @@ pub fn engine_formats(engine: str) -> Option<cook.Formats> needs { std.sys.Fs } 
     let mark = "pub const FULLSCREEN_VERT: [u8; "
     let at = std.text.find_sub_in(text, 0, text.len(), mark) ?? return .None
     let open = std.text.find_sub_in(text, at, text.len(), "b\"") ?? return .None
-    // b"\x53\x47…": four characters a byte.
-    let b = std.bytes.of_str(text)
-    let bytes: Vec<u8> = []
-    let i = open + 2u64
-    while i + 3u64 < b.len() && b[i] == 92u8 && b[i + 1u64] == 120u8 {
-        let (hi, lo) = (hex_digit(b[i + 2u64]) ?? return .None, hex_digit(b[i + 3u64]) ?? return .None)
-        bytes.push(hi * 16u8 + lo)
-        i += 4u64
-    }
-    let codes = gpu.shader_codes(bytes.view_of())
+    let codes = gpu.shader_codes(bytes_in_code(text, open + 2u64).view_of())
     if codes.is_empty() { return .None }
     .Some(cook.Formats { msl: codes.any({ c => c.0 == .Msl }), dxil: codes.any({ c => c.0 == .Dxil }) })
+}
+
+/// The bytes of b"\x53\x47…", from `from` on: four characters each, up to the first that is none.
+priv fn bytes_in_code(text: str, from: u64) -> Vec<u8> {
+    let b = std.bytes.of_str(text)
+    let out: Vec<u8> = []
+    let i = from
+    while i + 3u64 < b.len() && b[i] == 92u8 && b[i + 1u64] == 120u8 {
+        let (hi, lo) = (hex_digit(b[i + 2u64]) ?? return out, hex_digit(b[i + 3u64]) ?? return out)
+        out.push(hi * 16u8 + lo)
+        i += 4u64
+    }
+    out
+}
+
+/// The formats that a program for `os` ships, of those its shaders are cooked to: what the manifest says (`said`), or else what
+/// a driver there takes (ADR 0110).
+pub fn ship_formats(p: Project, os: std.os.Os) -> cook.Formats {
+    if p.shaders_said { return p.shaders }
+    let here = drivers_here(os, "")
+    cook.Formats { msl: here.any({ d => d.1 == "msl" }), dxil: here.any({ d => d.1 == "dxil" }) }
+}
+
+/// The text of `ENGINE_SHADERS` with only the code of `keep` in its shaders.
+pub fn engine_shaders_with(text: str, keep: cook.Formats) -> str {
+    let lines: Vec<str> = []
+    for line in text.split("\n") {
+        let head = std.text.find_sub_in(line, 0, line.len(), ": [u8; ")
+        let open = std.text.find_sub_in(line, 0, line.len(), "] = b\"")
+        let less = if line.starts_with("pub const ") && open is .Some(at) { cook.keep_codes(bytes_in_code(line, at + 6u64).view_of(), keep) } else { Option<Vec<u8>>.None }
+        if head is .Some(h) && less is .Some(bytes) {
+            let out = std.bytes.Bytes.new()
+            for b in bytes { out.push_byte(92u8); out.push_byte(120u8); out.push_hex(b.to_u64(), 2u64, .Lower) }
+            lines.push("${line[0..h]}: [u8; ${bytes.len()}] = b\"${std.text.from_utf8_lossy(out.view_of())}\"")
+        } else { lines.push(line.clone()) }
+    }
+    std.text.join(lines, "\n")
 }
 
 priv fn hex_digit(c: u8) -> Option<u8> {

@@ -489,7 +489,7 @@ priv fn Library.lay_mod(mut l: Library, at: u64, host: ModHost, mut m: Merge, mu
         for i in brings { let e = p.entry(i); m.hashes.insert(e.content, .Sha(e.sha256)) }
         let named = [(p.name(i), Under { place: PackPlace { pack: mine, entry: i }, content: p.entry(i).content }) for i in brings]
         // Also what a mod above it replaces: then two players with the same mods in another order still have the same mods.
-        if !any_pattern(host.cosmetic_only, file) { for i in all { mark.add(p.name(i), if p.entry(i).tombstone { .None } else { .Some(p.entry(i).sha256) }) } }
+        if !is_cosmetic(host.cosmetic_only, file) { for i in all { mark.add(p.name(i), if p.entry(i).tombstone { .None } else { .Some(p.entry(i).sha256) }) } }
         let below = m.lay(file, id, named)
         out.files += brings.len()
         if below { let list = if brings.is_empty() { out.hides } else { out.replaces }; if list.len() < MOST_NAMED { if brings.is_empty() { out.hides.push(file.clone()) } else { out.replaces.push(file.clone()) } } }

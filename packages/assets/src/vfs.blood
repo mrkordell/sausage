@@ -291,14 +291,14 @@ pub fn VfsGeneration.sign(mut g: VfsGeneration, packs: [Pack], host: ModHost) {
         let m = Mark {}
         for i in 0..packs[n].len() {
             let (name, e) = (packs[n].name(i), packs[n].entry(i))
-            if name.starts_with("${RESERVED_FOLDER}/") || any_pattern(host.cosmetic_only, file_of(name)) { continue }
+            if name.starts_with("${RESERVED_FOLDER}/") || is_cosmetic(host.cosmetic_only, name) { continue }
             m.add(name, if e.tombstone { .None } else { .Some(e.sha256) })
         }
         if m.is_mark() { own.push(SimPart { mount: g.mounts[n].id, pack: platform.SimPack { id: g.mounts[n].pack_id.clone(), version: host.game_version.clone(), mark: m.finish() } }) }
     }
     if g.place is .Folder {
         let m = Mark {}
-        for f in g.cooked ?? g.files { if !any_pattern(host.cosmetic_only, file_of(f.name)) { m.add_text(f.name, f.content.file()) } }
+        for f in g.cooked ?? g.files { if !is_cosmetic(host.cosmetic_only, f.name) { m.add_text(f.name, f.content.file()) } }
         if m.is_mark() { own.push(SimPart { pack: platform.SimPack { id: BOOT_PACK, version: host.game_version.clone(), mark: m.finish() } }) }
     }
     for p in g.sim_parts { own.push(p.clone()) }
@@ -315,13 +315,13 @@ pub fn VfsGeneration.digests(g: VfsGeneration, packs: [Pack], cosmetic: [str], l
         // Only a mod that is lost had it.
         let u = g.pick(i, lost) ?? continue
         let name = g.files[i].name
-        let k = if any_pattern(cosmetic, file_of(name)) { 1u64 } else { 0u64 }
+        let k = if is_cosmetic(cosmetic, name) { 1u64 } else { 0u64 }
         add_name(mut sums[k], name)
         if u.place.pack < packs.len() { sums[k].update(b"P"); sums[k].update(packs[u.place.pack].entry(u.place.entry).sha256) } else { sums[k].update(b"F"); sums[k].update(u.content.file()) }
     }
     let gone = g.hidden.keys()
     gone.sort()
-    for name in gone { let k = if any_pattern(cosmetic, file_of(name)) { 1u64 } else { 0u64 }; add_name(mut sums[k], name); sums[k].update(b"-") }
+    for name in gone { let k = if is_cosmetic(cosmetic, name) { 1u64 } else { 0u64 }; add_name(mut sums[k], name); sums[k].update(b"-") }
     (sums[0].finish(), sums[1].finish())
 }
 

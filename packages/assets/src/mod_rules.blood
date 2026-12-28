@@ -33,6 +33,9 @@ priv fn not_allowed(file: str, does: str, message: str, expected: str, fix: str)
 pub fn ModPolicy.speaks_of(p: ModPolicy, file: str) -> bool { any_pattern(p.allow_add, file) || any_pattern(p.allow_override, file) }
 
 pub fn any_pattern(patterns: [str], file: str) -> bool { patterns.any({ p => pattern_matches(p, file) }) }
+/// Whether two machines that play together may have different files of this name: what the game calls `cosmetic_only`, and every
+/// shader. A shader only draws, no mod can bring one, and a program ships it with the code that its own system can use (ADR 0110).
+pub fn is_cosmetic(patterns: [str], name: str) -> bool { kind_of(name) == .Some(.Surface) || any_pattern(patterns, file_of(name)) }
 priv fn patterns_text(key: str, patterns: [str]) -> str { if patterns.is_empty() { "nothing, as [content.mods] ${key} is empty" } else { "one of [content.mods] ${key}: ${std.text.join(patterns.to_vec(), ", ")}" } }
 
 /// Why a file of this name can come from no mod, whatever is in it. A pack with one is refused whole: `sausage pack` makes none.
