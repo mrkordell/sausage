@@ -54,6 +54,8 @@ pub struct Trip {
     /// To the top, and to the ground on the other side.
     pub up_s: f32 = 0.0f32
     pub all_s: f32 = 0.0f32
+    /// Furthest the pelvis travels towards the ledge in a course without steps.
+    pub edge_z: f32 = 0.0f32
     pub falls: u32 = 0u32
     /// Where it fell first, along the way, and in which tick.
     pub fell_z: f32 = 0.0f32
@@ -233,7 +235,11 @@ priv fn Climber.watch(mut x: Climber, f: human.Figure) needs { platform.Physics 
     }
     if !down { x.trip.apart = std.num.min(x.trip.apart, gap.dot(core.V3.new(x.b.heading.z, 0.0f32, -x.b.heading.x))) }
     if x.trip.up_s == 0.0f32 && root.z > x.c.top() + 0.35f32 { x.trip.up_s = x.tick.to_f32() * STEP }
-    if x.c.count == 0u32 { x.trip.there = x.tick >= 1200u32 && !down && root.y > 0.3f32; x.trip.all_s = root.z }
+    if x.c.count == 0u32 {
+        x.trip.there = x.tick >= 1200u32 && !down && root.y > 0.3f32
+        x.trip.all_s = root.z
+        x.trip.edge_z = std.num.max(x.trip.edge_z, root.z)
+    }
     else if !x.trip.there && root.z > x.c.foot() + 0.6f32 && !down { x.trip.there = true; x.trip.arms = x.trip.arms / (std.num.max(x.walked, 1u32).to_f32() * STEP); x.trip.all_s = x.tick.to_f32() * STEP; x.trip.slide = x.trip.slide / (x.c.foot() + 0.6f32) }
 }
 

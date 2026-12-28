@@ -103,7 +103,9 @@ test "nobody steps off an edge, whichever way they face" {
     provide { jolt.Raw } {
         let f = human.wobbly()?
         for way in ["left", "right", "slant", "askew", "back"] {
-            for t in climbs(f, "${way}:0.01:0.30:0", 2u64)? { assert t.all_s > 0.5f32 && t.all_s < FLIGHT_AT - 0.2f32 }
+            for t in climbs(f, "${way}:0.01:0.30:0", 2u64)? {
+                assert t.all_s > 0.5f32 && t.edge_z < FLIGHT_AT
+            }
         }
     }
 }

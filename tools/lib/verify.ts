@@ -190,8 +190,9 @@ async function live(c: Clean): Promise<void> {
     const decoder = new TextDecoder();
     for await (const part of stream) said += decoder.decode(part, { stream: true });
   }));
-  const wait = async (event: string) => {
-    for (let i = 0; i < 1200; i++) {
+  const wait = async (event: string, timeoutMs: number) => {
+    const deadline = performance.now() + timeoutMs;
+    while (performance.now() < deadline) {
       if (said.includes(`"event":"${event}"`)) return;
       if (dev.exitCode !== null || said.includes('"event":"build_failed"')) break;
       await Bun.sleep(100);
@@ -199,14 +200,14 @@ async function live(c: Clean): Promise<void> {
     throw new Error(`\`sausage dev\` never said "${event}":\n${said.slice(-3000)}`);
   };
   try {
-    await wait("started");
+    await wait("started", 300_000);
     await c.sausage("live", "pad", "plug", "1");
     await c.sausage("live", "pad", "tap", "1", "south");
     const before = readFileSync(rules, "utf8");
     const after = before.replace("SPEED: f32 = 7.0f32", "SPEED: f32 = 9.0f32");
     expect(after !== before, "the starter game has no SPEED of 7.0 to edit any more: change this check");
     writeFileSync(rules, after);
-    await wait("reloaded");
+    await wait("reloaded", 120_000);
     await Bun.sleep(1500);
     await c.sausage("live", "dvr", "export", "--last", "1", "--name", "one");
     await c.sausage("live", "look");
@@ -240,10 +241,11 @@ export async function verifyRelease(archive: string, { anyGlibc = false, keep = 
     // The first command in a game gets what Blood needs from elsewhere, where the machine has none of it. From then on nothing may ask the network.
     if (!(await c.step("the first command in a new game works", async () => void (await c.sausage("smoke", "check"))))) return c.failed;
     Object.assign(c.env, { SAUSAGE_OFFLINE: "1", SAUSAGE_TOOLCHAIN_AUTO: "0" });
+    // Give the cold dev build the runner before starting the other compiler-heavy checks.
+    if (gpu) await c.step("`sausage dev` reloads an edit, and a take plays again", () => live(c));
     await Promise.all([
       c.step("it is tested, packed, built and played", () => smoke(c, gpu)),
       c.step("Jolt, ENet and Opus link and work", () => natives(c)),
-      gpu && c.step("`sausage dev` reloads an edit, and a take plays again", () => live(c)),
     ]);
     if (!gpu) console.log("SKIPPED playing, which needs a graphics card or a software driver for Vulkan");
     if (process.platform !== "linux") return c.failed;

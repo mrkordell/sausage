@@ -85,6 +85,8 @@ pub fn case_transparent_1(s: sdl3.Session) needs { sdl3.Raw, std.test.Asserts, s
         let gfx = render.Session.open(render.Look {})?
         defer gfx.close()
         provide { render.Live(gfx.handle) } {
+            // The texel probes expect nearest or bilinear filtering at exact positions.
+            assert platform.Render.set_quality(platform.RenderQuality { anisotropy: 1u32 })
             let mesh = platform.Render.load_mesh(sheet(0u32).view_of()).raw
             let surface = platform.Render.add_surface(cooked("slots").view_of())
             // Black, then white.
