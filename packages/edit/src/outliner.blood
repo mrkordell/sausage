@@ -245,15 +245,19 @@ priv fn rows_of(mut v: ui.View<UiAction>, mut made: OutlinerRows, mut scroll: ui
     v.scroll("rows", ui.Box { w: .Fill, h: .Fill }, mut scroll) { mut v => rows_in(mut v, mut made, mut on, list, k) }
 }
 priv const ROWS_BEYOND: u64 = 8u64
+/// The first row to declare of a list that is `tall`, and the one after the last.
+priv fn rows_near(scrolled: f32, count: u64, row: f32, tall: f32) -> (u64, u64) {
+    // When the list got shorter, layout takes the old offset back only after the rows were chosen.
+    let y = std.f32.clamp(scrolled, 0.0f32, std.f32.max(0.0f32, count.to_f32() * row - tall))
+    // The wheel moves what is declared here in this very frame, so there are more rows on both sides than there is room for.
+    let from = std.f32.floor(y / row).to_u64()
+    let to = std.num.min(count, from + std.f32.ceil(tall / row).to_u64() + ROWS_BEYOND)
+    (std.num.min(from - std.num.min(from, ROWS_BEYOND), to), to)
+}
 priv fn rows_in(mut v: ui.View<UiAction>, mut made: OutlinerRows, mut on: OnRow, list: core.Rect, k: Ink) {
     made.know(v)
     let count = made.rows.len()
-    // When the scene shrinks, layout will clamp the old offset only after we have chosen the rows.
-    let y = std.f32.clamp(v.scrolled().y, 0.0f32, std.f32.max(0.0f32, count.to_f32() * k.row - list.h))
-    // The wheel moves what is declared here in this very frame, so there are more rows on both sides than there is room for.
-    let from = std.f32.floor(y / k.row).to_u64()
-    let to = std.num.min(count, from + std.f32.ceil(list.h / k.row).to_u64() + ROWS_BEYOND)
-    from = std.num.min(from - std.num.min(from, ROWS_BEYOND), to)
+    let (from, to) = rows_near(v.scrolled().y, count, k.row, list.h)
     for i in from..to { tree_row(mut v, made.rows, i, list, k) }
     v.pane("end", core.Rect.new(list.x, list.y + count.to_f32() * k.row - 1.0f32, 1.0f32, 1.0f32), .None) { mut v => v.rect("mark", ui.Box {}) }
     if on.id != 0u64 && v.ctx.focus[0] == on.id && count > 0 && !made.rows.any({ r => r.id == on.id }) { v.ctx.focus[0] = made.rows[std.num.min(on.row, count - 1)].id }

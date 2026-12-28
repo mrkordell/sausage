@@ -340,6 +340,23 @@ test "a thing of a model can be read and not changed" {
     assert presses(mut d, "cast_shadow", false).is_empty() && d.keep.inspector.typed.is_empty()
 }
 
+test "when a scrolled thing loses facets its remaining rows are in reach in the first frame" {
+    let d = on_thing(level(FULL)?, "all")
+    d.keep.inspector.scroll.y = 100000.0f32
+    let _ = still(mut d)
+    let _ = still(mut d)
+    assert d.keep.inspector.scroll.y > 300.0f32
+    d.o.doc = level("[placements.all]\nlight = { range = 6.0 }\n")?
+    d.o.doc.rev = "2"
+    let _ = still(mut d)
+    let nodes = d.v.dump_tree().nodes
+    // All of them fit into the window now.
+    assert d.keep.inspector.made.rows.len() < 30 && d.keep.inspector.made.rows.any({ r => can_focus(r) })
+    for r in d.keep.inspector.made.rows {
+        if can_focus(r) { assert nodes.any({ n => n.id == r.id && n.visible && n.screen.intersects(n.clip) && n.open_to.contains(0u32) }) }
+    }
+}
+
 test "keys and a pad reach every row, one by one, and the list goes along" {
     let d = on_thing(level(FULL)?, "all")
     let rows = d.keep.inspector.made.rows.len()

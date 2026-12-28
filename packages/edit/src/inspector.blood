@@ -413,9 +413,7 @@ priv fn things_in(mut v: ui.View<UiAction>, mut made: InspectorRows, mut typed: 
     }
     let count = made.rows.len()
     if count == 0 { return }
-    let from = std.f32.floor(v.scrolled().y / k.row).to_u64()
-    let to = std.num.min(count, from + std.f32.ceil(list.h / k.row).to_u64() + ROWS_BEYOND)
-    from = std.num.min(from - std.num.min(from, ROWS_BEYOND), to)
+    let (from, to) = rows_near(v.scrolled().y, count, k.row, list.h)
     for i in from..to { thing_row(mut v, mut made, mut typed, i, list, k, mut did) }
     v.pane("end", core.Rect.new(list.x, list.y + count.to_f32() * k.row - 1.0f32, 1.0f32, 1.0f32), .None) { mut v => v.rect("mark", ui.Box {}) }
 
