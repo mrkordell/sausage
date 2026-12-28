@@ -733,3 +733,36 @@ test "a kicked account stays refused however many were kicked before it" {
         assert host.refused(76561198100000000u64) && host.refused(76561198100000000u64 + 1099u64)
     }
 }
+
+test "each of Steam's languages has its tag" {
+    for (steam, tag) in [
+        ("arabic", "ar"), ("bulgarian", "bg"), ("schinese", "zh-Hans"), ("tchinese", "zh-Hant"), ("czech", "cs"), ("danish", "da"),
+        ("dutch", "nl"), ("english", "en"), ("finnish", "fi"), ("french", "fr"), ("german", "de"), ("greek", "el"),
+        ("hungarian", "hu"), ("indonesian", "id"), ("italian", "it"), ("japanese", "ja"), ("koreana", "ko"), ("norwegian", "nb"),
+        ("polish", "pl"), ("portuguese", "pt-PT"), ("brazilian", "pt-BR"), ("romanian", "ro"), ("russian", "ru"), ("spanish", "es"),
+        ("latam", "es-419"), ("swedish", "sv"), ("thai", "th"), ("turkish", "tr"), ("ukrainian", "uk"), ("vietnamese", "vi"),
+    ] { assert bcp47_of_language(steam) == tag }
+    assert bcp47_of_language(" French ") == "fr" && bcp47_of_language("pt-BR") == "pt-BR" && bcp47_of_language("fil") == "fil"
+    for none in ["", " ", "klingon", "x", "f?", "12"] { assert bcp47_of_language(none) == "" }
+}
+
+test "the game's language is what the player chose in Steam, or nothing" {
+    provide { std.sys.Host, Raw } {
+        let t = std.r#test.TempDir.with_prefix("steam-language")?
+        defer t.close() ?? ()
+        let fake = build_fake(t.path(), false)?
+        for (name, setup, steam, tag) in [("ann", "language=schinese\n", "schinese", "zh-Hans"), ("bea", "", "", ""), ("cat", "language=klingon\n", "klingon", ""), ("dan", "language=${"x".repeat(100u64)}\n", "", "")] {
+            let s = Session.open(Options { library: player(t.path(), fake, name, setup)? })?
+            let (said, locale) = (s.game_language(), s.preferred_locale())
+            s.close()
+            assert said == steam && locale == tag
+        }
+        // A library without it still has DLC, and one without DLC still has it.
+        let mute = Session.open(Options { library: player(t.path(), build_lacking(t.path(), "FAKE_NO_LANGUAGE")?, "eve", "language=french\n")? })?
+        defer mute.close()
+        assert mute.game_language() == "" && mute.preferred_locale() == "" && mute.content().why() == ContentWhy {}
+        let no_dlc = Session.open(Options { library: player(t.path(), build_lacking(t.path(), "FAKE_NO_DLC")?, "fay", "language=french\n")? })?
+        defer no_dlc.close()
+        assert no_dlc.preferred_locale() == "fr" && !no_dlc.content().why().dlc.is_empty()
+    }
+}

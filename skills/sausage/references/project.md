@@ -18,6 +18,7 @@ sausage.toml:
   [project] name     Names the program
             version  As 1.0.0; needed once the game has packs or mods
   [content] ...      Which assets ship together; see `sausage guide packs`
+  [text]    base     The language that the others in assets/locales/ are checked against (en). `sausage check` refuses a missing or unknown key, a placeholder that differs, and broken markup
   [engine]  path     The engine's folder. --engine and SAUSAGE_HOME win over it
   [targets] ship     The package with main (app)
             game     The package to reload (game)

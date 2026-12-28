@@ -28,6 +28,8 @@ pub struct CommandReport {
     pub stderr: str = ""
     /// What `sausage test --max-allocs` measured.
     @std.Json(omit_empty: true) pub allocs: Option<AllocsTold> = .None
+    /// What `sausage check` found in the game's languages. It is in `stderr` too, for people.
+    @std.Json(omit_empty: true) pub diagnostics: Vec<core.Diagnostic> = []
 }
 
 @derive(std.Json)
@@ -324,6 +326,7 @@ pub fn main() -> u8 {
                 } catch { d => { emit_diag(d, json_out); return 1u8 } }
                 // One report stays one line of JSON.
                 for d in warnings { r.stderr = "${r.stderr}${d.format_human()}\n" }
+                r.add_locales(check_locales(project))
             } else if r.ok && file_exists("packages/core/package.blood") {
                 // This is the engine.
                 try { check_ring_0(".")? } catch { d => { emit_diag(d, json_out); return 1u8 } }

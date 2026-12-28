@@ -8,5 +8,6 @@ Package {
         Dep { name: "platform", source: .Path { path: "../platform" } }
         Dep { name: "options", source: .Path { path: "../options" } }
         Dep { name: "ui", source: .Path { path: "../ui" } }
+        Dep { name: "text", source: .Path { path: "../text" } }
     ]
 }

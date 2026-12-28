@@ -128,6 +128,21 @@ priv fn Catalog.store(mut c: Catalog, move l: Locale) {
 priv fn Catalog.place(c: Catalog, tag: str) -> Option<u64> { c.locales.find_index { l => l.tag == tag } }
 pub fn Catalog.locale(c: Catalog, tag: str) -> Option<view Locale> { c.locales.get_view(c.place(normalize_tag(tag)) ?? return .None) }
 
+/// The language to show to a player who reads `preferred`, best first, as the system or a store tells them: the first of them that is here,
+/// itself or without its region. The base only counts where the player names it, or when nothing else fits, so that `fr-CA` and
+/// then `es` is Spanish in a game without French. Never the made-up language.
+pub fn Catalog.pick_locale(c: Catalog, preferred: [str]) -> str {
+    for raw in preferred {
+        let tag = normalize_tag(raw)
+        // Every chain ends in the base, also that of a language which has nothing to do with it.
+        let reads_base = tag == c.base || tag.starts_with("${c.base}-")
+        for t in fallback_chain(tag, c.base) {
+            if if t == c.base { reads_base } else { t != PSEUDO && c.place(t) is .Some(_) } { return t.clone() }
+        }
+    }
+    c.base.clone()
+}
+
 /// Reads every `<language>.toml` in the folder. What is wrong with one is in `validate`.
 pub fn Catalog.load_dir(mut c: Catalog, dir: str, vocab: Vocabulary = Vocabulary {}) needs { std.sys.Fs } {
     let files = try { [e.name.clone() for e in std.sys.Fs.list(dir)? if e.name.ends_with(".toml")] } catch { std.sys.IoError { .. } => {

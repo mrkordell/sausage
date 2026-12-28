@@ -193,3 +193,34 @@ test "a message or a language that is there twice is told, and the last one coun
         assert codes_at(told) == ["text.given_twice l/fr_ca.toml "].to_vec() && told[0].actual == "fr-CA.toml and fr_ca.toml" && told[0].fix.contains("fr-CA.toml")
     }
 }
+
+priv fn catalog_of(base: str, tags: [str]) -> Catalog {
+    let c = Catalog.new(base)
+    for t in tags { c.add(Locale.new(t)) }
+    c
+}
+
+test "the player gets the first language they read that is there" {
+    let c = catalog_of("en", ["en", "fr", "es", "pt-BR", "zh-Hant"])
+    let cases: Vec<(Vec<str>, str)> = [
+        (["fr"], "fr"), (["pt-BR"], "pt-BR"),
+        // By its region, and however it is written.
+        (["fr-CA"], "fr"), (["FR_ca"], "fr"), (["zh-Hant-TW"], "zh-Hant"), (["es-419", "en"], "es"),
+        // What is not there gives way to the next one, and not to the base.
+        (["de", "es"], "es"), (["de-AT", "ja", "fr-CA", "es"], "fr"), (["pt-PT", "es"], "es"),
+        // The base is a language like others when the player names it, with a region too.
+        (["en", "es"], "en"), (["en-GB", "es"], "en"), (["de", "en", "es"], "en"), (["es", "en"], "es"),
+        ([], "en"), (["de", "ja"], "en"), (["", " "], "en"), (["", "es"], "es"),
+        // Nobody reads the made-up one.
+        (["pseudo"], "en"), (["pseudo", "es"], "es"), (["pseudo-x"], "en"),
+    ]
+    for (preferred, want) in cases {
+        let got = c.pick_locale(preferred.view_of())
+        if got != want { std.test.fail_msg("${std.text.join(preferred, ", ")}: ${got}, not ${want}") }
+    }
+    assert catalog_of("en", ["en", "es"]).pick_locale(["fr-CA", "es"]) == "es"
+    // A base with a region is not what somebody from another one reads, and one that begins with the same letters is another language.
+    assert catalog_of("pt_br", ["pt-BR", "es"]).pick_locale(["pt-PT", "es"]) == "es"
+    assert catalog_of("en", ["en", "es"]).pick_locale(["enm", "es"]) == "es"
+    assert Catalog.new("en").pick_locale(["fr"]) == "en"
+}

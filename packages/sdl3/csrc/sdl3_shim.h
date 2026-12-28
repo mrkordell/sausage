@@ -229,5 +229,9 @@ uint32_t sausage_sdl_gpu_submit(
 uint64_t sausage_sdl_gpu_read(uint64_t ctx, uint32_t texture, uint8_t *out, size_t len);
 void sausage_sdl_gpu_stats(uint64_t ctx, SgGpuStats *out, size_t out_len);
 
+// The languages that the system's user reads, best first, as "fr-CA\nfr\nen". It needs no session. Returns the length of all of it, of
+// which `out` gets the whole lines that fit; 0 when the system does not say. SDL asks the system each time: once is enough.
+uint32_t sausage_sdl_preferred_locales(uint8_t *out, size_t out_len);
+
 void sausage_sdl_delay_ms(uint32_t ms);
 uint64_t sausage_sdl_ticks_ns(void);

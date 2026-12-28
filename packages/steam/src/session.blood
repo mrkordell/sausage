@@ -150,6 +150,39 @@ pub fn Session.view(s: Session) -> SessionView needs { Raw } {
     SessionView { status: provide { Live(s.handle) } { platform.Online.status() }, relay: s.stats(), peers: s.peers(), dropped_events: raw[0].dropped, content: s.content().view() }
 }
 
+/// Steam's names for languages, and what BCP 47 calls them (partner.steamgames.com/doc/store/localization/languages).
+priv const LANGUAGES: [(str, str); 30] = [
+    ("arabic", "ar"), ("bulgarian", "bg"), ("schinese", "zh-Hans"), ("tchinese", "zh-Hant"), ("czech", "cs"), ("danish", "da"),
+    ("dutch", "nl"), ("english", "en"), ("finnish", "fi"), ("french", "fr"), ("german", "de"), ("greek", "el"),
+    ("hungarian", "hu"), ("indonesian", "id"), ("italian", "it"), ("japanese", "ja"), ("koreana", "ko"), ("norwegian", "nb"),
+    ("polish", "pl"), ("portuguese", "pt-PT"), ("brazilian", "pt-BR"), ("romanian", "ro"), ("russian", "ru"), ("spanish", "es"),
+    ("latam", "es-419"), ("swedish", "sv"), ("thai", "th"), ("turkish", "tr"), ("ukrainian", "uk"), ("vietnamese", "vi"),
+]
+priv const LANGUAGE_MOST: u64 = 64u64
+
+/// The language that the player chose for this game in Steam, by Steam's name for it: `french`, `schinese`. "" when Steam does not say.
+pub fn Session.game_language(s: Session) -> str needs { Raw } {
+    let out = [0u8; 64]
+    let n = Raw.game_language(s.handle, mut out)
+    // Half of a name is another one, or none.
+    if n > LANGUAGE_MOST { "" } else { platform.clean_text(out[0..n], LANGUAGE_MOST) }
+}
+
+/// The BCP 47 tag of a language as Steam names it: `zh-Hans` for `schinese`. What is a tag already stays as it is, and a name that Steam
+/// does not have gives "".
+pub fn bcp47_of_language(steam_lang: str) -> str {
+    let name = steam_lang.trim().ascii_lower_str()
+    for (steam, tag) in LANGUAGES { if steam == name { return tag.clone() } }
+    // Steam has no name as short as the language of a tag.
+    let first = name.replace("_", "-").split("-")[0].clone()
+    let is_tag = first.len() is 2 | 3 && std.bytes.of_str(first).all({ b => b >= 'a' && b <= 'z' })
+    if is_tag { steam_lang.trim().clone() } else { "" }
+}
+
+/// `game_language` as a tag for `text.Catalog.pick_locale`, before those of the system: here the player chose it for this very game. "" when
+/// Steam does not say.
+pub fn Session.preferred_locale(s: Session) -> str needs { Raw } { bcp47_of_language(s.game_language()) }
+
 priv fn kind_code(kind: platform.LobbyKind) -> u32 {
     match kind { .Private => 0u32, .Friends => 1u32, .Public => 2u32, .Hidden => 3u32 }
 }

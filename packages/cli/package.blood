@@ -8,6 +8,9 @@ Package {
         Dep { name: "platform", source: .Path { path: "../platform" } }
         Dep { name: "observe", source: .Path { path: "../observe" } }
         Dep { name: "ui", source: .Path { path: "../ui" } }
+        // What these say to a player, which a game may translate: `sausage check` knows their keys.
+        Dep { name: "options_ui", source: .Path { path: "../options_ui" } }
+        Dep { name: "input_ui", source: .Path { path: "../input_ui" } }
         Dep { name: "text", source: .Path { path: "../text" } }
         Dep { name: "assets", source: .Path { path: "../assets" } }
         Dep { name: "cook", source: .Path { path: "../cook" } }
