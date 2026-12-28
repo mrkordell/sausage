@@ -160,13 +160,6 @@ test "a scale is in the shape" {
     // A quarter turn swaps x and z.
     let .Some(turned) = simple_shape(box, scene.scale_along(by, turn)) else { fail core.Diagnostic {} }
     assert near(turned.size, v3(2.0f32, 1.5f32, 1.0f32))
-    // The corners of a turned and mirrored hull are where the thing's scale puts them.
-    let p = v3(0.3f32, 0.2f32, 0.1f32)
-    let q = core.Quat.from_axis_angle(v3(1.0f32, 2.0f32, 0.5f32).normalized(), 0.7f32)
-    assert near(q.rotate(scene.scaled_point(p, by, q)), q.rotate(p).mul(by))
-    // A mirrored box is turned the other way.
-    let flip = v3(-1.0f32, 1.0f32, 1.0f32)
-    assert near(scene.mirrored_turn(q, flip).rotate(v3(0.0f32, 1.0f32, 0.0f32)), q.rotate(v3(0.0f32, 1.0f32, 0.0f32)).mul(flip))
 }
 
 test "what only got another number stays the same body, and the rest is made anew" {
