@@ -296,6 +296,22 @@ priv fn rows(mut v: View<StageMsg>, mut list: ScrollState, seats: [SeatNav]) -> 
 }
 priv fn row_id(i: u32) -> u64 { hash_key(hash_key(hash_key(hash_key(1u64, "frame"), "list"), "row ${i}"), "hit") }
 
+test "a click at the bottom or right edge of a list hits none of its rows" {
+    for (x, y, want) in [
+        (50.0f32, 20.0f32, StageMsg.Set(0u32)),
+        (200.0f32, 219.0f32, .Set(3u32)),
+        (349.0f32, 219.0f32, .Set(3u32)),
+        (200.0f32, 221.0f32, .None),
+        (200.0f32, 220.0f32, .None),
+        (350.0f32, 219.0f32, .None),
+    ] {
+        let (v, list) = (stage_view(), ScrollState {})
+        let msgs = rows(mut v, mut list, [mouse_at(x, y)])
+        assert v.ctx.faults.is_empty()
+        if want == .None { assert msgs.is_empty() } else { assert msgs == [want] }
+    }
+}
+
 test "a list whose rows are panes follows the focus and the wheel" {
     let (v, list) = (stage_view(), ScrollState {})
     let (rest, over) = (SeatNav { active: true }, SeatNav { active: true, mouse_x: 200.0f32, mouse_y: 100.0f32 })
