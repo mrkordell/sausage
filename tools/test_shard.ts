@@ -1,5 +1,5 @@
 /** Run one part of the workspace test plan with the pinned Blood CLI. */
-import { ROOT, fail, run } from "./lib/run";
+import { ROOT, fail } from "./lib/run";
 import { parseArgs } from "node:util";
 
 const { positionals: [indexArg, countArg, ...extra], values } = parseArgs({
@@ -31,7 +31,7 @@ const timeouts = (values.timeout ?? []).flatMap(timeout => {
 });
 
 console.error(`Shard ${index + 1}/${count}: ${selected.length} of ${names.length} tests`);
-run(["blood", ...(values.list ? ["--json"] : []), "test", "--exact", "--all-reaching",
-  ...(values.list ? ["--list"] : ["--slowest", "10"]),
-  ...timeouts,
-  ...selected.flatMap(name => ["-k", name])], { cwd: ROOT });
+const result = Bun.spawnSync(["blood", ...(values.list ? ["--json"] : []), "test", "--exact", "--all-reaching",
+  ...(values.list ? ["--list"] : ["--slowest", "10", ...timeouts]),
+  ...selected.flatMap(name => ["-k", name])], { cwd: ROOT, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+if (result.exitCode !== 0) fail(`Blood shard ${index + 1}/${count} failed`, result.exitCode || 1);
