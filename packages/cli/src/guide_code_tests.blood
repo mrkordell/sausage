@@ -121,6 +121,16 @@ test "--help tells of every verb, and other words lead to their topic" {
     assert (guide_text("overview") ?? "").contains("steam") && (guide_text("overview") ?? "").contains("input")
 }
 
+test "traps follows api in the guide and has both sections" {
+    let topics = guide_topics()
+    let api = topics.find_index({ t => t == "api" }) ?? 999u64
+    assert api + 1u64 < topics.len() && topics[api + 1u64] == "traps"
+    assert (guide_text("overview") ?? "").contains("api, traps,")
+    assert find_topic("traps") == .Some("traps")
+    let text = guide_text("traps") ?? ""
+    assert text.contains("## Compiles, and is wrong") && text.contains("## Refused, and the message does not say why") && !text.contains("bind.Pack")
+}
+
 priv fn option_told(verb: str, args: [str]) -> str { if no_such_option(verb, args) is .Some(d) { "${d.code} ${d.actual} ${d.did_you_mean}" } else { "" } }
 test "an option that a verb does not have is refused, and makes no folder" {
     assert option_told("new", ["my_game"]) == "" && option_told("new", ["--egnine", "x"]) == "cli.unknown_arg --egnine --engine"
