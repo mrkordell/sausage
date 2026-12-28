@@ -35,7 +35,16 @@ priv struct FocusEntry<Msg: Copy> {
     slack: bool = false
     /// In a space that is flat: nobody can reach it.
     gone: bool = false
+    /// A press of it empties this text box and goes there; 0 for none.
+    erases: u64 = 0u64
+    /// A seat asked to write in it from this frame on.
+    begins: Option<BeginWriting> = .None
 }
+
+/// Who begins to write in a text box, and how many of the frame's keys and bytes of text came before that and are not the box's.
+/// `by_game` is `View.begin_writing`, else it is a shortcut.
+@derive(Copy)
+priv struct BeginWriting { seat: u32, keys: u64, text: u64, by_game: bool = false }
 
 /// A focus set of `View.focus_set`.
 @derive(Copy)
@@ -269,6 +278,7 @@ priv fn press_item<Msg: Copy>(mut ctx: Context<Msg>, i: u64, p: core.V2, moved: 
     // What the pointer goes to is in view already. While the seat writes, only a click takes its focus away: hovering shows.
     if moved && ctx.writing.boxes[0] == 0u64 || nav.mouse_clicked { ctx.focus[0] = e.id; ctx.shown[0] = e.id }
     if !nav.mouse_clicked { return }
+    if e.erases != 0u64 { empty_box(mut ctx, 0, e.erases, true); return }
     // Of two parts that lie on each other, the one declared later is on top, and alone is hit.
     let on_less = e.less > 0u32 && is_under(ctx, e.less.to_u64(), p)
     let on_more = e.more > 0u32 && is_under(ctx, e.more.to_u64(), p)
@@ -291,6 +301,48 @@ priv fn press_item<Msg: Copy>(mut ctx: Context<Msg>, i: u64, p: core.V2, moved: 
         ctx.writing.boxes[0] = e.id
         if into_space(ctx.spaces, ctx.nodes[e.node_idx].space, p) is .Some(q) { let n = ctx.nodes[e.node_idx]; ctx.writing.pointed = .Some(PointedAt { id: e.id, x: q.x - n.x, w: n.w }) }
     }
+}
+
+/// A text box is emptied as it is declared next, and the seat goes there, as what it pressed may be gone by then. With `write` it
+/// also writes there, if it has the keys.
+priv fn empty_box<Msg: Copy>(mut ctx: Context<Msg>, s: u64, id: u64, write: bool) {
+    if find_open(ctx, id, s) is .None { return }
+    ctx.writing.ended_for[s] = id
+    ctx.writing.ended[s] = .Changed
+    ctx.focus[s] = id
+    if write && ctx.typing == .Some(s.to_u32()) { ctx.writing.boxes[s] = id }
+}
+
+/// Lets the seat that asked for it write in a text box, if it is there, has the keys and may reach the box now; else all stays as
+/// it was. Of several boxes it is the last one declared, and one that the game named goes before those of shortcuts. Returns the
+/// seat whose presses in this frame are used up by that.
+priv fn begin_asked<Msg: Copy>(mut ctx: Context<Msg>, seats: [SeatNav]) -> Option<u64> {
+    let found: Option<(u64, BeginWriting)> = .None
+    for i in 0..ctx.focus_items.len() {
+        let .Some(b) = ctx.focus_items[i].begins else { continue }
+        let (s, id) = (b.seat.to_u64(), ctx.focus_items[i].id)
+        if ctx.typing != .Some(b.seat) {
+            tell(mut ctx, core.Diagnostic {
+                code: "ui.no_keyboard", path: "${id}", field: "seat", message: "seat ${s} was to write in a text box, but this frame gave it no keys", expected: "v.keyboard(input, ${s}) after begin, each frame", actual: "no call for that seat",
+                fix: "give v.keyboard the seat that writes; until then it does not begin",
+            })
+            continue
+        }
+        let first = if found is .Some((_, had)) { b.by_game || !had.by_game } else { true }
+        if first && s < seats.len() && seats[s].active && can_land(ctx, i, s) { found = .Some((id, b)) }
+    }
+    let .Some((id, b)) = found else { return .None }
+    let s = b.seat.to_u64()
+    // It writes there already, and all the keys are the box's, a shortcut too.
+    if ctx.writing.boxes[s] == id { return if b.by_game { .Some(s) } else { .None } }
+    ctx.focus[s] = id
+    ctx.writing.boxes[s] = id
+    let (keys, bytes) = (std.num.min(b.keys, ctx.key_count), std.num.min(b.text, ctx.typed_len))
+    for i in keys..ctx.key_count { ctx.keys[i - keys] = ctx.keys[i] }
+    for i in bytes..ctx.typed_len { ctx.typed[i - bytes] = ctx.typed[i] }
+    ctx.key_count -= keys
+    ctx.typed_len -= bytes
+    .Some(s)
 }
 
 /// What a click hits, and where on it, as a share of its box.
@@ -335,6 +387,7 @@ priv fn use_pad<Msg: Copy>(mut ctx: Context<Msg>, s: u64, nav: SeatNav, mut msgs
             let now = ctx.focus_items[cur]
             if now.press is .Some(m) { send(mut ctx, mut msgs, m.clone(), s, now.id) } else if now.confirm is .Some(m) { send(mut ctx, mut msgs, m.clone(), s, now.id) }
             if now.edits && ctx.typing == .Some(s.to_u32()) { ctx.writing.boxes[s] = now.id }
+            if now.erases != 0u64 { empty_box(mut ctx, s, now.erases, false) }
         }
     }
     // Also where the game put it, or a dialog gave it back.
@@ -374,6 +427,7 @@ priv fn settle<Msg: Copy>(mut ctx: Context<Msg>, seats: [SeatNav], mut msgs: Vec
     let mouse_on = !seats.is_empty() && seats[0].active
     if ctx.writing.click is .Some(c) && mouse_on { press_held(mut ctx, c, mut msgs) }
     ctx.writing.click = .None
+    let begun = begin_asked(mut ctx, seats)
 
     // The keys of a text box that is still there for its writer go to it, in the next frame; one that is not stops.
     drop_held(mut ctx.writing)
@@ -404,6 +458,8 @@ priv fn settle<Msg: Copy>(mut ctx: Context<Msg>, seats: [SeatNav], mut msgs: Vec
         turn_wheel(mut ctx, seats[0])
         // The keys of seat 0 wait a frame, and so does its click: what a frame did keeps its order.
         let nav = seats[0]
+        // A click in the frame in which it began to write would end that and press something: the pointer only shows.
+        if begun == .Some(0) { nav = SeatNav { mouse_clicked: false, ..nav } }
         if nav.mouse_clicked && ctx.writing.held_for != 0u64 && ctx.writing.held_seat == 0 && (ctx.key_count > 0 || ctx.typed_len > 0) {
             // What it hit is found now, in the frame of the click: by the next one something may have moved there.
             ctx.writing.click = .Some(held_click(ctx, core.V2.new(nav.mouse_x, nav.mouse_y)))
@@ -412,7 +468,8 @@ priv fn settle<Msg: Copy>(mut ctx: Context<Msg>, seats: [SeatNav], mut msgs: Vec
         use_mouse(mut ctx, nav, mut msgs)
     }
     // In the order of the seats: of two that go to one place of a set that is for one at a time, the first has it.
-    for s in 0..4 { if s < seats.len() && seats[s].active { use_pad(mut ctx, s, seats[s], mut msgs) } }
+    // What a seat pressed to begin writing is no move and no confirm as well.
+    for s in 0..4 { if s < seats.len() && seats[s].active { use_pad(mut ctx, s, if begun == .Some(s) { SeatNav { active: true } } else { seats[s] }, mut msgs) } }
     for i in 0..ctx.scrolls.len() {
         let node = ctx.scrolls[i].node
         let (max_x, max_y) = scroll_reach(ctx.nodes, ctx.spaces, node)
