@@ -45,6 +45,31 @@ test "lines are aligned in the box" {
     assert l.lines[0].x == 15.0f32 && l.lines[1].x == 5.0f32 && l.glyphs[0].x == 15.0f32 && l.width == 40.0f32
 }
 
+test "a line has the room of its tallest glyph, and as much width as shows" {
+    let l = laid("ab {scale:2}c{/scale}\n\nd", 0.0f32)
+    // The second line is empty, and as high as its line break. The gap below each, 8 and then 4, is in none.
+    assert l.line_box(0) == core.Rect.new(0.0f32, 0.0f32, 50.0f32, 40.0f32) && l.line_box(1) == core.Rect.new(0.0f32, 48.0f32, 0.0f32, 20.0f32)
+    assert l.line_box(2) == core.Rect.new(0.0f32, 72.0f32, 10.0f32, 20.0f32) && l.line_box(3) == core.Rect {}
+    assert laid("ab  cdef", 50.0f32, .Right).line_box(0) == core.Rect.new(30.0f32, 0.0f32, 20.0f32, 20.0f32)
+}
+
+test "the room of a line goes where the block and the alignment put it" {
+    let k = Kit.new()
+    let at = LayoutOptions { size: 20.0f32, max_width: 300.0f32, align: .Right, valign: .BoxCenter, box_height: 300.0f32, ..LayoutOptions {} }
+    let l = k.lay_out(k.format_markup("go"), FontMetrics.fixed(0.5f32), at)
+    assert l.line_box(0) == core.Rect.new(280.0f32, 140.0f32, 20.0f32, 20.0f32) && l.width == 20.0f32 && l.height == 20.0f32
+    // On its baseline a line reaches above 0.
+    let b = k.lay_out(k.format_markup("go"), FontMetrics.fixed(0.5f32), LayoutOptions { align: .Left, valign: .Baseline, ..at }).line_box(0)
+    assert about(b.y, -16.0f32) && about(b.h, 20.0f32) && b.x == 0.0f32
+}
+
+test "a mark takes no room and stays on the line of its letter" {
+    for ch in [0x301u32, 0x3099u32, 0x309Au32, 0x200Du32, 0xFE0Fu32] { assert is_mark(ch) }
+    for ch in [97u32, 0x304Bu32, 0x309Bu32, NEWLINE, ICON_CHAR] { assert !is_mark(ch) }
+    let l = laid("か\u{3099}き", 20.0f32)
+    assert l.lines.len() == 2 && l.lines[0].count == 2u32 && l.glyphs[1].advance == 0.0f32 && l.glyphs[1].x == 20.0f32
+}
+
 test "sizes share a baseline, and spans keep their style" {
     let l = laid("a{scale:2}{color:red}B{/color}{/scale}c", 0.0f32)
     assert l.glyphs[0].y == 32.0f32 && l.glyphs[1].y == 32.0f32 && l.glyphs[1].advance == 20.0f32 && l.glyphs[2].x == 30.0f32

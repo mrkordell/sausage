@@ -117,8 +117,9 @@ priv const NEWLINE: u32 = 10u32
 
 priv fn is_space(c: u32) -> bool { c == 32u32 || c == 0x3000u32 || c == 0x200Bu32 || c >= 0x2000u32 && c <= 0x200Au32 && c != 0x2007u32 }
 priv fn is_blank(c: u32) -> bool { is_space(c) || c == NEWLINE || c == 0xA0u32 || c == 0x202Fu32 || c == 0x2060u32 }
-/// Sits on the character before it.
-priv fn is_mark(c: u32) -> bool { c >= 0x300u32 && c <= 0x36Fu32 || c >= 0xFE00u32 && c <= 0xFE0Fu32 || c == 0x200Du32 || c == 0x3099u32 || c == 0x309Au32 || c == 0x200Bu32 || c == 0x2060u32 }
+/// Sits on the character before it, takes no room of its own and is never parted from it by a line's end: accents, the voicing
+/// marks of kana, and signs without a width. For whoever puts a caret between glyphs or copies some of them.
+pub fn is_mark(c: u32) -> bool { c >= 0x300u32 && c <= 0x36Fu32 || c >= 0xFE00u32 && c <= 0xFE0Fu32 || c == 0x200Du32 || c == 0x3099u32 || c == 0x309Au32 || c == 0x200Bu32 || c == 0x2060u32 }
 /// Chinese, Japanese and Korean, which break between any two characters.
 priv fn is_wide(c: u32) -> bool {
     c >= 0x1100u32 && c <= 0x115Fu32 || c >= 0x2E80u32 && c <= 0xA4CFu32 || c >= 0xAC00u32 && c <= 0xD7A3u32 || c >= 0xF900u32 && c <= 0xFAFFu32
@@ -493,6 +494,19 @@ pub fn TextLayout.plain_text(l: TextLayout, shown: u32 = 0xFFFFFFFFu32) -> str {
         out.push(if over { std.text.trim_end(row) } else { row })
     }
     out
+}
+
+/// The room of line `i`: from its highest ascent to its lowest descent, and as wide as what shows in it. Blanks that hang over its
+/// end are not in it. A line that is not there has none. It allocates nothing.
+pub fn TextLayout.line_box(l: TextLayout, i: u64) -> core.Rect {
+    if i >= l.lines.len() { return core.Rect {} }
+    let line = l.lines[i]
+    let (up, down) = (0.0f32, 0.0f32)
+    for k in line.first.to_u64()..(line.first + line.count).to_u64() {
+        up = std.f32.max(up, l.glyphs[k].ascent)
+        down = std.f32.max(down, l.glyphs[k].descent)
+    }
+    core.Rect.new(line.x, line.baseline - up, line.width, up + down)
 }
 
 // -------- how it is drawn --------
