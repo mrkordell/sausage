@@ -2,7 +2,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TARGET, archiveName } from "./package";
+import { TARGET, archiveName, sha256 } from "./package";
 import { capture, run } from "./run";
 
 /** Builds a stage of the Dockerfile, or takes what Docker still has of it, and returns the image's id. */
@@ -22,9 +22,15 @@ export function inContainer(root: string, out: string): void {
   if (TARGET !== "linux-x86_64") throw new Error(`the container is for linux-x86_64, and this is ${TARGET}`);
   if (capture(["git", "status", "--porcelain"], root) !== "") throw new Error("the checkout has changes that are in no commit, and the container gets only the commit");
   const [maker, player] = [image(root, "maker"), image(root, "player")];
-  const cache = join(root, "build/release-cache", maker.replace("sha256:", "").slice(0, 12));
+  const cacheRoot = join(root, "build/release-cache");
+  const cache = join(cacheRoot, maker.replace("sha256:", "").slice(0, 12));
   const home = join(cache, "home");
-  mkdirSync(join(cache, "vendor"), { recursive: true });
+  // Fresh runners rebuild the same toolchain image with different image IDs.
+  const packages = capture(["docker", "run", "--rm", maker, "dpkg-query", "-W"]);
+  if (!packages) throw new Error("cannot identify the release container's native toolchain");
+  const recipe = readFileSync(join(root, "tools/release/Dockerfile"), "utf8");
+  const vendor = join(cacheRoot, "native", sha256(Buffer.from(`${recipe}\n${packages}`)));
+  mkdirSync(vendor, { recursive: true });
   // Blood refuses a cache that others could write to.
   mkdirSync(home, { recursive: true });
   chmodSync(home, 0o700);
@@ -40,7 +46,7 @@ export function inContainer(root: string, out: string): void {
     git("checkout", "--quiet", "--detach", commit!);
     const inside = (id: string, home: string, ...cmd: string[]) => run([
       "docker", "run", "--rm", "--init", "--user", `${process.getuid!()}:${process.getgid!()}`,
-      "--volume", `${work}:/work`, "--volume", `${join(cache, "vendor")}:/work/vendor`, "--volume", `${home}:/home/maker`, "--volume", `${out}:/out`,
+      "--volume", `${work}:/work`, "--volume", `${vendor}:/work/vendor`, "--volume", `${home}:/home/maker`, "--volume", `${out}:/out`,
       "--env", "HOME=/home/maker", "--env", "BLOOD_CACHE_MAX_GB=40", id, ...cmd,
     ], { echo: true });
     inside(maker, home, "bun", "tools/build_deps.ts", "--with", "voice");
