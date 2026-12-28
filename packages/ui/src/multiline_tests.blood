@@ -1,0 +1,559 @@
+namespace ui
+
+// -------- the text --------
+
+test "line breaks of every kind become one, and what cannot be seen is left out" {
+    let a = TextArea.new("a\u{D}\nb\u{D}c\u{2028}d\u{9}e\u{7}\u{FFFD}")
+    assert a.text() == "a\nb\nc\nd    e" && a.cursor() == 12 && a.selection() is .None
+    assert !a.insert("\u{7}") && !a.insert("") && a.text().len() == 12
+    // A selection stays when nothing can take its place.
+    a.select_all()
+    assert !a.insert("\u{7}") && a.selected_text() == "a\nb\nc\nd    e"
+    a.set("")
+    assert a.is_empty() && !a.erase(.Left) && !a.erase(.End) && a.cut() == "" && !a.undo() && !a.redo()
+    // Bytes that are no UTF-8: a lone one, a surrogate, and a letter written too long.
+    assert area_put(mut a, [0xFFu8, 65u8, 0xEDu8, 0xA0u8, 0x80u8, 0xC1u8, 0x81u8, 66u8], false) && a.text() == "AB"
+}
+
+test "the cursor goes by whole characters and across the ends of lines" {
+    let a = TextArea.new("e\u{301}x\n日本\n")
+    assert a.cursor() == 12
+    a.go(.Left)
+    assert a.cursor() == 11
+    a.go(.Left)
+    a.go(.Left)
+    assert a.cursor() == 5
+    a.go(.Left)
+    a.go(.LineStart)
+    assert a.cursor() == 0
+    a.go(.Right)
+    assert a.cursor() == 3
+    // An accent at the beginning of a line does not hold on to the line break.
+    a.set("a\n\u{301}b")
+    a.select(2u64, 2u64)
+    assert a.cursor() == 2 && a.erase(.Left) && a.text() == "a\u{301}b"
+    a.set("one two\nthree")
+    a.go(.WordLeft)
+    assert a.cursor() == 8
+    a.go(.WordLeft)
+    assert a.cursor() == 7
+    a.go(.WordLeft)
+    assert a.cursor() == 4 && a.erase(.LineEnd) && a.text() == "one \nthree"
+    a.go(.End)
+    a.go(.Start, true)
+    assert a.selection() == .Some((0u64, 10u64))
+    a.go(.Right)
+    assert a.cursor() == 10 && a.selection() is .None
+}
+
+test "a selection is replaced, cut and copied, and a range is edited, each as one step" {
+    let a = TextArea.new("one\ntwo\nsix")
+    a.select(7u64, 4u64)
+    assert a.selected_text() == "two" && a.cursor() == 4
+    assert a.insert("2\n2") && a.text() == "one\n2\n2\nsix" && a.cursor() == 7
+    // The selection comes back as it was, with the cursor on its side.
+    assert a.undo() && a.text() == "one\ntwo\nsix" && a.selection() == .Some((4u64, 7u64)) && a.cursor() == 4
+    assert a.cut() == "two" && a.text() == "one\n\nsix" && a.insert("two") && a.text() == "one\ntwo\nsix"
+    assert a.replace(3u64, 8u64, " ") && a.text() == "one six" && a.undo() && a.text() == "one\ntwo\nsix"
+    assert a.replace(99u64, 7u64, "") && a.text() == "one\ntwo" && !a.replace(2u64, 2u64, "")
+    // In the middle of a character counts as after it.
+    a.set("日本")
+    assert a.replace(1u64, 4u64, "x") && a.text() == "日x"
+}
+
+test "undo and redo go through the steps, and a new one ends what could be done again" {
+    let a = TextArea.new("")
+    assert area_put(mut a, std.bytes.of_str("ab"), true) && area_put(mut a, std.bytes.of_str("c"), true)
+    assert a.insert("\n") && area_put(mut a, std.bytes.of_str("d"), true) && a.text() == "abc\nd"
+    assert a.undo() && a.text() == "abc\n" && a.undo() && a.text() == "abc" && a.undo() && a.is_empty() && !a.undo()
+    assert a.redo() && a.redo() && a.redo() && !a.redo() && a.text() == "abc\nd"
+    // Backwards and ahead, what is erased in one go comes back in its order.
+    assert a.erase(.Left) && a.erase(.Left) && a.erase(.Left) && a.text() == "ab" && a.undo() && a.text() == "abc\nd" && a.cursor() == 5
+    a.go(.Start)
+    assert a.erase(.Right) && a.erase(.Right) && a.text() == "c\nd" && a.undo() && a.text() == "abc\nd" && a.cursor() == 0
+    assert a.insert("x") && !a.redo() && a.undo() && a.text() == "abc\nd"
+    // A move of the cursor begins a new step.
+    a.go(.End)
+    assert area_put(mut a, std.bytes.of_str("e"), true)
+    a.go(.End)
+    assert area_put(mut a, std.bytes.of_str("f"), true) && a.undo() && a.text() == "abc\nde"
+}
+
+test "the text and its history keep to their size, and drop what is oldest" {
+    let a = TextArea.new("", 8u64)
+    assert a.insert("日本語") && a.text() == "日本" && a.dropped() == 3
+    assert a.insert("ab") && a.dropped() == 0 && !a.insert("c") && a.dropped() == 1 && a.text() == "日本ab"
+    // What gives way makes room.
+    a.select(0u64, 6u64)
+    assert a.insert("123456789") && a.text() == "123456ab" && a.dropped() == 3
+    let b = TextArea.new("", 64u64, 8u64)
+    assert b.insert("aaaa") && b.insert("bbbb") && b.insert("cccc") && b.past.len() == 8
+    assert b.undo() && b.undo() && !b.undo() && b.text() == "aaaa" && b.redo() && b.redo() && b.text() == "aaaabbbbcccc"
+    // A step larger than all the room cannot be undone, nor can what was before it.
+    assert b.insert("123456789") && !b.undo() && b.text() == "aaaabbbbcccc123456789"
+    let (many, steps) = (TextArea.new(""), 0u64)
+    for _ in 0..200 { assert many.insert("x") }
+    while many.undo() { steps += 1 }
+    assert steps == MAX_AREA_EDITS && many.text().len() == 200 - MAX_AREA_EDITS
+    let none = TextArea.new("", 64u64, 0u64)
+    assert none.insert("x") && !none.undo() && none.text() == "x"
+}
+
+test "a text area goes through the state of a game with its history, and a broken one is put right" {
+    let a = TextArea.new("one", 64u64, 64u64)
+    assert a.insert("\ntwo") && a.insert("\nsix") && a.undo()
+    a.select(1u64, 5u64)
+    let back = std.json.decode<TextArea>(std.json.encode(a)) ?? TextArea.new("lost")
+    assert std.json.encode(back) == std.json.encode(a) && back.selected_text() == "ne\nt"
+    assert back.redo() && back.text() == "one\ntwo\nsix" && back.undo() && back.undo() && back.text() == "one"
+    let bytes = core.pack_state(a)
+    assert read_again<TextArea>(bytes) == .Some(bytes.clone())
+    // A place too far, a history that never led here, and more than there is room for.
+    let odd = std.json.decode<TextArea>("{\"text\":\"ab\",\"cursor\":99,\"anchor\":2,\"edits\":[{\"at\":7,\"put\":\"zz\"}],\"done\":1}") ?? TextArea.new("lost")
+    assert odd.text() == "ab" && odd.cursor() == 2 && !odd.undo()
+    let far = std.json.decode<TextArea>("{\"text\":\"abcdef\",\"max_bytes\":3,\"done\":9}") ?? TextArea.new("lost")
+    assert far.text() == "abc" && !far.undo() && !far.redo() && !far.insert("x")
+}
+
+// -------- in a view --------
+
+/// Notes of four lines and a button, grown by `zoom`. A line is 17 high and a letter 12 wide, from (14, 10) in the box.
+priv fn note_draw(mut v: View<StageMsg>, mut kept: Writing, mut note: TextArea, keys: platform.InputFrame, seats: [SeatNav], mut msgs: Vec<StageMsg>, opts: TextAreaOptions, zoom: f32) -> TextEdit {
+    let got = TextEdit.None
+    v.ctx.writing = kept
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.keyboard(keys)
+    v.transform("zoom", core.Transform2D.scale(zoom, zoom), core.V2.new(0.0f32, 0.0f32)) { mut v =>
+        v.col("form", Box { gap: 10.0f32 }) { mut v =>
+            got = v.text_area("note", sized(200.0f32, 90.0f32), mut note, opts)
+            v.button("ok", "OK", Box {}, .A)
+        }
+    }
+    v.finish_draws(seats, mut msgs)
+    kept = v.ctx.writing
+    got
+}
+priv fn note_frame(mut v: View<StageMsg>, mut kept: Writing, mut note: TextArea, keys: platform.InputFrame, seats: [SeatNav], mouse_down: bool = false, zoom: f32 = 1.0f32) -> TextEdit {
+    let msgs = Vec.new<StageMsg>()
+    note_draw(mut v, mut kept, mut note, keys, seats, mut msgs, TextAreaOptions { placeholder: "Notes", mouse_down }, zoom)
+}
+priv fn note_id() -> u64 { hash_key(hash_key(hash_key(1u64, "zoom"), "form"), "note") }
+/// Until seat 0 writes in it.
+priv fn note_open(mut v: View<StageMsg>, mut kept: Writing, mut note: TextArea) {
+    for nav in [SeatNav { active: true }, confirm(), SeatNav { active: true }] { let _ = note_frame(mut v, mut kept, mut note, platform.InputFrame {}, [nav]) }
+}
+/// A frame with keys, and the one in which the box has them.
+priv fn note_type(mut v: View<StageMsg>, mut kept: Writing, mut note: TextArea, words: str, keys: [platform.KeyEvent]) -> TextEdit {
+    let _ = note_frame(mut v, mut kept, mut note, keys_of(words, keys), [SeatNav { active: true }])
+    note_frame(mut v, mut kept, mut note, platform.InputFrame {}, [SeatNav { active: true }])
+}
+/// What was drawn in the color of the cursor (1) or of the selection (0.35), in the units of the box.
+priv fn note_marks(v: View<StageMsg>, alpha: f32) -> Vec<core.Rect> {
+    let c = v.ctx.look.accent.with_alpha(alpha).to_core()
+    [q.rect for q in v.ctx.draws.quads if q.fill.r == c.r && q.fill.g == c.g && q.fill.b == c.b && q.fill.a == c.a]
+}
+/// The lines of which something is in sight.
+priv fn note_lines(v: View<StageMsg>) -> str { std.text.join([n.text.clone() for n in v.dump_tree().nodes if n.kind == "text" && n.visible && n.screen.intersects(n.clip)], "|") }
+/// Whether letters were drawn between two heights.
+priv fn note_ink(v: View<StageMsg>, top: f32, bottom: f32) -> bool {
+    let c = v.ctx.look.row.style.color.to_core()
+    v.ctx.draws.quads.any({ q => q.fill == c && q.rect.y >= top && q.rect.y + q.rect.h <= bottom })
+}
+/// "0" to "29", a line each.
+priv fn note_thirty() -> TextArea { TextArea.new(std.text.join(["${i}" for i in 0u32..30u32], "\n")) }
+
+test "the lines, the selection and the cursor are drawn where they are" {
+    let (v, kept, note) = (stage_view(), Writing {}, TextArea.new(""))
+    let _ = note_frame(mut v, mut kept, mut note, platform.InputFrame {}, [SeatNav { active: true }])
+    assert note_lines(v) == "Notes" && note_marks(v, 1.0f32).is_empty() && v.editing() is .None && v.ctx.focus[0] == note_id()
+    note_open(mut v, mut kept, mut note)
+    assert v.editing() == .Some(core.Rect.new(0.0f32, 0.0f32, 200.0f32, 90.0f32))
+    assert near_rect(note_marks(v, 1.0f32)[0], core.Rect.new(14.0f32, 10.0f32, 2.0f32, 17.0f32))
+    assert note_type(mut v, mut kept, mut note, "one", [held(platform.KEY_ENTER, 0u16), held(platform.KEY_ENTER, 0u16)]) == .Changed
+    assert note_type(mut v, mut kept, mut note, "two", []) == .Changed && note.text() == "one\n\ntwo" && note_lines(v) == "one|two"
+    // Three letters of five cells and a gap, less the last gap, at two pixels a cell.
+    assert near_rect(note_marks(v, 1.0f32)[0], core.Rect.new(48.0f32, 44.0f32, 2.0f32, 17.0f32))
+    let tops = [n.y for n in v.dump_tree().nodes if n.kind == "text"]
+    assert near(tops[0], 10.0f32) && near(tops[1], 44.0f32)
+    // The empty line in between shows too, by its end.
+    let up = held(platform.KEY_UP, platform.MOD_SHIFT)
+    assert note_type(mut v, mut kept, mut note, "", [up, up]) == .None && note.selected_text() == "\n\ntwo"
+    let marks = note_marks(v, 0.35f32)
+    assert marks.len() == 3 && near_rect(marks[0], core.Rect.new(48.0f32, 10.0f32, 6.8f32, 17.0f32)) && near_rect(marks[1], core.Rect.new(14.0f32, 27.0f32, 6.8f32, 17.0f32)) && near_rect(marks[2], core.Rect.new(14.0f32, 44.0f32, 34.0f32, 17.0f32))
+    assert is_sound(v.ctx.draws) && v.ctx.faults.is_empty()
+    // What is typed takes the place of what is selected.
+    assert note_type(mut v, mut kept, mut note, "!", []) == .Changed && note.text() == "one!" && note_marks(v, 0.35f32).is_empty()
+}
+
+test "Enter ends a line or submits, as the game wants it" {
+    let (v, kept, note) = (stage_view(), Writing {}, TextArea.new("a"))
+    note_open(mut v, mut kept, mut note)
+    assert note_type(mut v, mut kept, mut note, "", [held(platform.KEY_KP_ENTER, 0u16)]) == .Changed && note.text() == "a\n" && v.editing() is .Some(_)
+    // AltGr is no Ctrl. What comes after the key that submits is not the box's.
+    let altgr = platform.MOD_CTRL | platform.MOD_ALT
+    assert note_type(mut v, mut kept, mut note, "", [held(platform.KEY_ENTER, altgr)]) == .Changed && note.text() == "a\n\n"
+    assert note_type(mut v, mut kept, mut note, "bc", [platform.KeyEvent { text_after: 1u8, ..held(platform.KEY_ENTER, platform.MOD_CTRL) }]) == .Submitted
+    assert note.text() == "a\n\nb" && v.editing() is .None && kept.is_idle()
+
+    let (msgs, idle, none, sends) = (Vec.new<StageMsg>(), SeatNav { active: true }, platform.InputFrame {}, TextAreaOptions { enter_submits: true })
+    let _ = note_draw(mut v, mut kept, mut note, none, [confirm()], mut msgs, sends, 1.0f32)
+    let _ = note_draw(mut v, mut kept, mut note, keys_of("", [held(platform.KEY_ENTER, platform.MOD_SHIFT)]), [idle], mut msgs, sends, 1.0f32)
+    assert note_draw(mut v, mut kept, mut note, keys_of("", [held(platform.KEY_ENTER, 0u16)]), [idle], mut msgs, sends, 1.0f32) == .Changed && note.text() == "a\n\nb\n"
+    assert note_draw(mut v, mut kept, mut note, none, [idle], mut msgs, sends, 1.0f32) == .Submitted && note.text() == "a\n\nb\n"
+}
+
+test "up and down keep their place across a shorter line, and the ends are the ends" {
+    let (v, kept, note) = (stage_view(), Writing {}, TextArea.new("wide line\nab\nwide line"))
+    note_open(mut v, mut kept, mut note)
+    note.select(7u64, 7u64)
+    let (up, down) = (held(platform.KEY_UP, 0u16), held(platform.KEY_DOWN, 0u16))
+    let _ = note_type(mut v, mut kept, mut note, "", [down])
+    assert note.cursor() == 12 && v.ctx.focus[0] == note_id()
+    let _ = note_type(mut v, mut kept, mut note, "", [down])
+    assert note.cursor() == 20
+    let _ = note_type(mut v, mut kept, mut note, "", [up, up])
+    assert note.cursor() == 7
+    let _ = note_type(mut v, mut kept, mut note, "", [up])
+    assert note.cursor() == 0
+    let _ = note_type(mut v, mut kept, mut note, "", [held(platform.KEY_END, 0u16)])
+    assert note.cursor() == 9
+    let _ = note_type(mut v, mut kept, mut note, "", [held(platform.KEY_END, platform.MOD_CTRL), down])
+    assert note.cursor() == 22
+    let _ = note_type(mut v, mut kept, mut note, "", [held(platform.KEY_HOME, platform.MOD_SHIFT)])
+    assert note.selected_text() == "wide line"
+    assert note_type(mut v, mut kept, mut note, "", [held(platform.KEY_BACKSPACE, 0u16), held(platform.KEY_BACKSPACE, platform.MOD_ALT)]) == .Changed && note.text() == "wide line\nab"
+}
+
+test "what the window pastes keeps its lines, also when a frame ends inside a line break, and is undone at once" {
+    let (v, kept, note) = (stage_view(), Writing {}, TextArea.new(""))
+    note_open(mut v, mut kept, mut note)
+    let idle = SeatNav { active: true }
+    let _ = note_frame(mut v, mut kept, mut note, keys_of("one\u{D}", [held(118u32, platform.MOD_CTRL)]), [idle])
+    let _ = note_frame(mut v, mut kept, mut note, keys_of("\ntwo\u{D}\n", []), [idle])
+    let _ = note_frame(mut v, mut kept, mut note, platform.InputFrame {}, [idle])
+    assert note.text() == "one\ntwo\n" && note.undo() && note.is_empty() && note.redo() && note.text() == "one\ntwo\n"
+}
+
+test "the text follows the cursor, and the wheel until something is written" {
+    let (v, kept, note) = (stage_view(), Writing {}, TextArea.new("0\n1\n2\n3\n4\n5\n6\n7\n8\n9\nx"))
+    note_open(mut v, mut kept, mut note)
+    // 11 lines of 17 in a window of 70: the last one is at its bottom.
+    let at = note_marks(v, 1.0f32)[0]
+    assert near(note.scroll.y, 117.0f32) && near(at.y + at.h, 80.0f32) && !note_lines(v).contains("0|") && note_lines(v).contains("9|x")
+    let over = SeatNav { active: true, mouse_x: 50.0f32, mouse_y: 50.0f32 }
+    let _ = note_frame(mut v, mut kept, mut note, platform.InputFrame {}, [SeatNav { scroll_y: 1.0f32, ..over }])
+    let _ = note_frame(mut v, mut kept, mut note, platform.InputFrame {}, [over])
+    assert near(note.scroll.y, 57.0f32)
+    assert note_type(mut v, mut kept, mut note, "y", []) == .Changed && near(note.scroll.y, 117.0f32)
+    let _ = note_type(mut v, mut kept, mut note, "", [held(platform.KEY_HOME, platform.MOD_CTRL)])
+    assert note.scroll.y == 0.0f32 && note_lines(v).starts_with("0|1|2")
+    // A long line goes to the side.
+    assert note_type(mut v, mut kept, mut note, "a line that is much too long", []) == .Changed && note.scroll.x > 0.0f32
+    let end = note_marks(v, 1.0f32)[0]
+    assert end.x >= 14.0f32 && end.x + end.w <= 186.01f32
+    // When most of the text goes, what is left shows at once.
+    note.select_all()
+    assert note.insert("z")
+    let _ = note_frame(mut v, mut kept, mut note, platform.InputFrame {}, [SeatNav { active: true }])
+    assert note.scroll.x == 0.0f32 && note.scroll.y == 0.0f32 && note_lines(v) == "z"
+}
+
+test "a click goes to its line and letter in a grown box, and drags a selection along" {
+    let (v, kept, note, none) = (stage_view(), Writing {}, TextArea.new("one\ntwo\nsix"), platform.InputFrame {})
+    for _ in 0..2 { let _ = note_frame(mut v, mut kept, mut note, none, [SeatNav { active: true }], false, 2.0f32) }
+    // After the second letter of the second line: (37, 32) in the box.
+    let press = SeatNav { mouse_down: true, ..mouse_at(74.0f32, 64.0f32) }
+    let _ = note_frame(mut v, mut kept, mut note, none, [press], true, 2.0f32)
+    assert v.editing() is .Some(_)
+    let drag = SeatNav { active: true, mouse_down: true, mouse_x: 300.0f32, mouse_y: 98.0f32 }
+    let _ = note_frame(mut v, mut kept, mut note, none, [drag], true, 2.0f32)
+    assert note.cursor() == 6 && note.selection() is .None
+    let _ = note_frame(mut v, mut kept, mut note, none, [drag], true, 2.0f32)
+    assert note.selected_text() == "o\nsix"
+    // Let go, it stays, wherever the mouse goes.
+    let _ = note_frame(mut v, mut kept, mut note, none, [SeatNav { mouse_down: false, mouse_x: 40.0f32, mouse_y: 30.0f32, ..drag }], false, 2.0f32)
+    let _ = note_frame(mut v, mut kept, mut note, none, [SeatNav { active: true }], false, 2.0f32)
+    assert note.selected_text() == "o\nsix"
+    // A click in a frame with keys waits for them, and is where it was then.
+    let _ = note_frame(mut v, mut kept, mut note, keys_of("w", []), [mouse_at(74.0f32, 64.0f32)], false, 2.0f32)
+    for _ in 0..2 { let _ = note_frame(mut v, mut kept, mut note, none, [SeatNav { active: true, mouse_x: 200.0f32, mouse_y: 20.0f32 }], false, 2.0f32) }
+    assert note.text() == "one\ntww" && note.cursor() == 6 && v.editing() is .Some(_)
+}
+
+test "a click elsewhere, Escape and a pad end the writing, and then nothing typed gets in" {
+    let (v, kept, note, none) = (stage_view(), Writing {}, TextArea.new("keep"), platform.InputFrame {})
+    note_open(mut v, mut kept, mut note)
+    let _ = note_frame(mut v, mut kept, mut note, none, [mouse_at(390.0f32, 290.0f32)])
+    assert v.editing() is .None && note_type(mut v, mut kept, mut note, "no", [held(platform.KEY_BACKSPACE, 0u16)]) == .None && note.text() == "keep"
+    assert note_marks(v, 1.0f32).is_empty()
+    note_open(mut v, mut kept, mut note)
+    assert note_type(mut v, mut kept, mut note, "", [held(platform.KEY_ESCAPE, 0u16)]) == .Cancelled && v.editing() is .None
+    for (nav, want) in [(confirm(), TextEdit.Submitted), (SeatNav { active: true, cancel: true }, TextEdit.Cancelled)] {
+        note_open(mut v, mut kept, mut note)
+        assert v.editing() is .Some(_)
+        let _ = note_frame(mut v, mut kept, mut note, none, [nav])
+        assert note_frame(mut v, mut kept, mut note, none, [SeatNav { active: true }]) == want && kept.is_idle()
+    }
+    // Down leads on to the button again.
+    let _ = note_frame(mut v, mut kept, mut note, none, [dir(.Down)])
+    assert focus_text(v, 0) == "button OK" && note.text() == "keep"
+}
+
+test "another seat goes its own way while one writes" {
+    let (v, kept, note, none, idle) = (stage_view(), Writing {}, TextArea.new(""), platform.InputFrame {}, SeatNav { active: true })
+    let _ = note_frame(mut v, mut kept, mut note, none, [idle, idle])
+    // Only seat 0 has the keys.
+    let _ = note_frame(mut v, mut kept, mut note, none, [idle, confirm()])
+    assert v.editing() is .None
+    let _ = note_frame(mut v, mut kept, mut note, none, [confirm(), dir(.Down)])
+    let _ = note_frame(mut v, mut kept, mut note, keys_of("hi", [held(platform.KEY_ENTER, 0u16)]), [dir(.Down), idle])
+    let _ = note_frame(mut v, mut kept, mut note, none, [idle, idle])
+    assert note.text() == "hi\n" && v.ctx.focus[0] == note_id() && focus_text(v, 1) == "button OK" && kept.box_of(1u32) == 0u64
+}
+
+// -------- What review found --------
+
+test "the same text in its own place is no step, and what was undone can still be done again" {
+    let a = TextArea.new("")
+    assert a.insert("a") && a.insert("b") && a.undo() && a.text() == "a" && a.cursor() == 1
+    assert !a.replace(0u64, 1u64, "a") && a.cursor() == 1 && a.past.len() == 2 && a.redo() && a.text() == "ab"
+    // Compared as it would be put in, and over a selection as well, which it ends.
+    let b = TextArea.new("one\n    two")
+    assert b.insert("!") && b.undo() && !b.replace(0u64, 11u64, "one\u{D}\n\u{9}two") && b.cursor() == 11
+    b.select(3u64, 0u64)
+    assert !b.insert("one") && b.selection() is .None && b.cursor() == 3 && b.redo() && b.text() == "one\n    two!"
+    // Something else of the same length is a step.
+    assert b.undo() && b.replace(0u64, 3u64, "two") && !b.redo() && b.undo() && b.text() == "one\n    two"
+    // A carriage return typed over a line break waits for its line feed all the same.
+    let c = TextArea.new("a\nb")
+    c.select(1u64, 2u64)
+    assert !area_put(mut c, [13u8], true) && !area_put(mut c, [10u8], true) && c.text() == "a\nb" && c.cursor() == 2
+    // One that was put in by a call does not.
+    assert c.insert("\u{D}") && area_put(mut c, [10u8], true) && c.text() == "a\n\n\nb"
+}
+
+test "a history with what could not have been put in is left out when it comes back, and the text stays" {
+    let odd = [
+        "\"done\":1,\"edits\":[{\"cut\":\"a\\u000D\\u000Ab\",\"put\":\"x\"}]", "\"done\":1,\"edits\":[{\"cut\":\"a\\u0009b\",\"put\":\"x\"}]",
+        "\"done\":1,\"edits\":[{\"cut\":\"\\u0007\",\"put\":\"x\"}]", "\"done\":0,\"edits\":[{\"cut\":\"x\",\"put\":\"a\\u000D\"}]",
+    ]
+    for rest in odd {
+        let a = std.json.decode<TextArea>("{\"text\":\"x\",${rest}}") ?? TextArea.new("lost")
+        assert a.text() == "x" && !a.undo() && !a.redo() && a.text() == "x" && a.dropped() == 0
+    }
+    let good = std.json.decode<TextArea>("{\"text\":\"x\",\"done\":1,\"edits\":[{\"cut\":\"a\\u000Ab\",\"put\":\"x\"}]}") ?? TextArea.new("lost")
+    assert good.undo() && good.text() == "a\nb" && good.redo() && good.text() == "x"
+    // The text itself is taken as if it was put in.
+    let raw = std.json.decode<TextArea>("{\"text\":\"a\\u000D\\u000Ab\"}") ?? TextArea.new("lost")
+    assert raw.text() == "a\nb"
+}
+
+test "a wheel that turns far in one frame shows the lines it went to in that frame, with their selection" {
+    let (v, kept, note, none) = (stage_view(), Writing {}, note_thirty(), platform.InputFrame {})
+    let end = note.text().len()
+    note.select(end, 0u64)
+    let over = SeatNav { active: true, mouse_x: 50.0f32, mouse_y: 50.0f32 }
+    for _ in 0..2 { let _ = note_frame(mut v, mut kept, mut note, none, [over]) }
+    assert note.scroll.y == 0.0f32 && note_lines(v) == "0|1|2|3|4"
+    // Three notches are 180, and 17 to a line.
+    let _ = note_frame(mut v, mut kept, mut note, none, [SeatNav { scroll_y: -3.0f32, ..over }])
+    assert note_lines(v) == "10|11|12|13|14" && note_marks(v, 0.35f32).len() == 5
+    for top in [17.0f32, 34.0f32, 51.0f32] { assert note_ink(v, top, top + 17.0f32) }
+    let _ = note_frame(mut v, mut kept, mut note, none, [over])
+    assert near(note.scroll.y, 180.0f32) && note_lines(v) == "10|11|12|13|14" && note.selection() == .Some((0u64, end))
+    // All the way down, and up again.
+    let _ = note_frame(mut v, mut kept, mut note, none, [SeatNav { scroll_y: -1000.0f32, ..over }])
+    assert note_lines(v) == "25|26|27|28|29" && note_ink(v, 46.0f32, 63.0f32)
+    let _ = note_frame(mut v, mut kept, mut note, none, [SeatNav { scroll_y: 1000.0f32, ..over }])
+    assert note_lines(v) == "0|1|2|3|4" && note_ink(v, 10.0f32, 27.0f32)
+    assert is_sound(v.ctx.draws) && v.ctx.faults.is_empty()
+}
+
+test "a click that waited goes to the line it was on, however the mouse or the text moved meanwhile" {
+    let (none, idle) = (platform.InputFrame {}, SeatNav { active: true })
+    // Straight up, to the side, both, and another click in the next frame, which counts as the last.
+    for (next, want) in [
+        (SeatNav { mouse_x: 74.0f32, mouse_y: 20.0f32, ..idle }, 6u64), (SeatNav { mouse_x: 200.0f32, mouse_y: 64.0f32, ..idle }, 6u64), (SeatNav { mouse_x: 200.0f32, mouse_y: 20.0f32, ..idle }, 6u64),
+        (mouse_at(50.0f32, 20.0f32), 1u64),
+    ] {
+        let (v, kept, note) = (stage_view(), Writing {}, TextArea.new("one\ntwo\nsix"))
+        note_open(mut v, mut kept, mut note)
+        let _ = note_frame(mut v, mut kept, mut note, keys_of("!", []), [mouse_at(74.0f32, 64.0f32)], false, 2.0f32)
+        let _ = note_frame(mut v, mut kept, mut note, none, [next], false, 2.0f32)
+        let _ = note_frame(mut v, mut kept, mut note, none, [SeatNav { mouse_clicked: false, ..next }], false, 2.0f32)
+        assert note.text() == "one\ntwo\nsix!" && note.cursor() == want && note.selection() is .None
+    }
+    // What was typed brings the end into view again, away from the line that was clicked.
+    let (v, kept, note) = (stage_view(), Writing {}, note_thirty())
+    note_open(mut v, mut kept, mut note)
+    let over = SeatNav { mouse_x: 20.0f32, mouse_y: 40.0f32, ..idle }
+    let _ = note_frame(mut v, mut kept, mut note, none, [SeatNav { scroll_y: 3.0f32, ..over }])
+    let _ = note_frame(mut v, mut kept, mut note, none, [over])
+    assert near(note.scroll.y, 260.0f32)
+    let _ = note_frame(mut v, mut kept, mut note, keys_of("!", []), [SeatNav { mouse_clicked: true, ..over }])
+    let _ = note_frame(mut v, mut kept, mut note, none, [over])
+    assert note.text().ends_with("29!") && near(note.scroll.y, 440.0f32)
+    // It waits in the state too.
+    let back = std.json.decode<TextArea>(std.json.encode(note)) ?? TextArea.new("lost")
+    let _ = note_frame(mut v, mut kept, mut back, none, [over])
+    // 30 from the top of the window: line 17, after its first letter.
+    assert back.cursor() == 42 && area_row_of(back.bytes, 42) == 17
+}
+
+/// A name of one line, notes, and a button that undoes in the notes, as a game has them. `asked` is a shortcut of the frame before.
+priv fn note_form(mut v: View<StageMsg>, mut kept: Writing, mut name: TextBuf, mut note: TextArea, mut asked: bool, keys: platform.InputFrame, nav: SeatNav) -> (TextEdit, TextEdit) {
+    let (msgs, got_name, got_note) = (Vec.new<StageMsg>(), TextEdit.None, TextEdit.None)
+    v.ctx.writing = kept
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.keyboard(keys)
+    v.col("form", Box { gap: 10.0f32 }) { mut v =>
+        got_name = v.text_input("name", Box { w: .Fixed(200.0f32) }, mut name)
+        got_note = v.text_area("note", sized(200.0f32, 90.0f32), mut note)
+        v.button("undo", "Undo", Box {}, .A)
+    }
+    if asked { let _ = note.undo() }
+    v.finish_draws([nav], mut msgs)
+    kept = v.ctx.writing
+    asked = kept.box_of(0u32) == note_form_id("note") && keys.key_pressed(122u32, platform.MOD_CTRL)
+    for m in msgs { if m == .A { let _ = note.undo() } }
+    (got_name, got_note)
+}
+priv fn note_form_id(key: str) -> u64 { hash_key(hash_key(1u64, "form"), key) }
+
+test "a line and a text area share who writes, and undo is only that of the notes, after what was typed" {
+    let (v, kept, name, note, asked, none, idle) = (stage_view(), Writing {}, TextBuf {}, TextArea.new(""), false, platform.InputFrame {}, SeatNav { active: true })
+    let undo = held(122u32, platform.MOD_CTRL)
+    assert note.insert("kept")
+    for nav in [idle, confirm()] { let _ = note_form(mut v, mut kept, mut name, mut note, mut asked, none, nav) }
+    assert kept.box_of(0u32) == note_form_id("name")
+    // Somebody writes, but not in the notes.
+    let _ = note_form(mut v, mut kept, mut name, mut note, mut asked, keys_of("a", [undo]), idle)
+    assert v.editing() is .Some(_) && !asked
+    assert note_form(mut v, mut kept, mut name, mut note, mut asked, none, idle) == (TextEdit.Changed, TextEdit.None) && name.text() == "a" && note.text() == "kept"
+
+    // What was typed before a click on the other box is the first one's.
+    let (on_name, on_note, on_undo) = (middle(screen_of(v, note_form_id("name"))), middle(screen_of(v, note_form_id("note"))), middle(screen_of(v, note_form_id("undo"))))
+    let _ = note_form(mut v, mut kept, mut name, mut note, mut asked, keys_of("b", []), mouse_at(on_note.x, on_note.y))
+    for _ in 0..2 { let _ = note_form(mut v, mut kept, mut name, mut note, mut asked, none, idle) }
+    assert name.text() == "ab" && note.text() == "kept" && note.cursor() == 4 && kept.box_of(0u32) == note_form_id("note")
+
+    // The letter of the same frame is there before the shortcut takes it back.
+    let _ = note_form(mut v, mut kept, mut name, mut note, mut asked, keys_of("!", [undo]), idle)
+    assert asked && note.text() == "kept"
+    assert note_form(mut v, mut kept, mut name, mut note, mut asked, none, idle).1 == .Changed && !asked && note.text() == "kept" && note.redo() && note.text() == "kept!"
+    // So it is with the button.
+    let _ = note_form(mut v, mut kept, mut name, mut note, mut asked, keys_of("?", []), mouse_at(on_undo.x, on_undo.y))
+    assert note.text() == "kept!"
+    assert note_form(mut v, mut kept, mut name, mut note, mut asked, none, idle).1 == .Changed && note.text() == "kept!" && kept.is_idle()
+    assert note.redo() && note.text() == "kept!?"
+
+    // And back to the line.
+    let _ = note_form(mut v, mut kept, mut name, mut note, mut asked, none, mouse_at(on_note.x, on_note.y))
+    let _ = note_form(mut v, mut kept, mut name, mut note, mut asked, keys_of("\u{D}\nc", []), mouse_at(on_name.x, on_name.y))
+    for _ in 0..2 { let _ = note_form(mut v, mut kept, mut name, mut note, mut asked, none, idle) }
+    let _ = note_form(mut v, mut kept, mut name, mut note, mut asked, keys_of("d\ne", [undo]), idle)
+    let _ = note_form(mut v, mut kept, mut name, mut note, mut asked, none, idle)
+    assert note.text() == "kept!?\nc" && name.text() == "abde" && v.ctx.faults.is_empty()
+}
+
+test "of two clicks right after each other the last counts, also straight above the first, and what was typed is all there" {
+    let (none, idle) = (platform.InputFrame {}, SeatNav { active: true })
+    // After the second letter of the second line and then of the first, the other way round, and almost at the same x.
+    for (first, second, want) in [
+        (mouse_at(74.0f32, 64.0f32), mouse_at(74.0f32, 20.0f32), 2u64), (mouse_at(74.0f32, 20.0f32), mouse_at(74.0f32, 64.0f32), 6u64), (mouse_at(74.0f32, 64.0f32), mouse_at(74.1f32, 20.0f32), 2u64),
+    ] {
+        let (v, kept, note) = (stage_view(), Writing {}, TextArea.new("one\ntwo\nsix"))
+        note_open(mut v, mut kept, mut note)
+        let _ = note_frame(mut v, mut kept, mut note, keys_of("!", []), [first], false, 2.0f32)
+        let _ = note_frame(mut v, mut kept, mut note, none, [second], false, 2.0f32)
+        // Where the mouse goes after the second click is for nobody.
+        for _ in 0..2 { let _ = note_frame(mut v, mut kept, mut note, none, [SeatNav { mouse_x: 200.0f32, mouse_y: 98.0f32, ..idle }], false, 2.0f32) }
+        assert note.text() == "one\ntwo\nsix!" && note.cursor() == want && note.selection() is .None && v.editing() is .Some(_)
+    }
+    // With letters in both frames both clicks wait: the second letter goes where the first click was. So it does through the state.
+    for saved in [false, true] {
+        let (v, kept, note) = (stage_view(), Writing {}, TextArea.new("one\ntwo\nsix"))
+        note_open(mut v, mut kept, mut note)
+        for (keys, nav) in [(keys_of("!", []), mouse_at(74.0f32, 64.0f32)), (keys_of("?", []), mouse_at(74.0f32, 20.0f32)), (none, idle), (none, idle)] {
+            let _ = note_frame(mut v, mut kept, mut note, keys, [nav], false, 2.0f32)
+            if saved {
+                kept = std.json.decode<Writing>(std.json.encode(kept)) ?? Writing {}
+                note = std.json.decode<TextArea>(std.json.encode(note)) ?? TextArea.new("lost")
+            }
+        }
+        assert note.text() == "one\ntw?o\nsix!" && note.cursor() == 2 && kept.box_of(0u32) == note_id()
+    }
+}
+
+/// A line, two text areas and a button, under a heading that comes and goes.
+priv fn note_pair(mut v: View<StageMsg>, mut kept: Writing, mut name: TextBuf, mut one: TextArea, mut two: TextArea, heading: bool, keys: platform.InputFrame, nav: SeatNav) {
+    let msgs = Vec.new<StageMsg>()
+    v.ctx.writing = kept
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.keyboard(keys)
+    v.col("form", Box { gap: 10.0f32 }) { mut v =>
+        if heading { v.text("heading", "Save", Style.plain()) }
+        let _ = v.text_input("name", Box { w: .Fixed(200.0f32) }, mut name)
+        let _ = v.text_area("one", sized(200.0f32, 90.0f32), mut one, TextAreaOptions { placeholder: "Write" })
+        let _ = v.text_area("two", sized(200.0f32, 90.0f32), mut two)
+        v.button("save", "Save", Box {}, .A)
+    }
+    v.finish_draws([nav], mut msgs)
+    kept = v.ctx.writing
+}
+/// The text nodes that name the box `id` as theirs, by an earlier node of this frame; those that name none for 0.
+priv fn note_owned(v: View<StageMsg>, id: u64) -> str {
+    let (out, nodes) = (Vec.new<str>(), v.dump_tree().nodes)
+    for i in 0..nodes.len() {
+        if nodes[i].kind != "text" { continue }
+        let at = v.ctx.nodes[i].extra.to_u64()
+        let owner = if at == 0 { 0u64 } else if at < i && v.ctx.nodes[at].kind == .TextInput { v.ctx.nodes[at].id } else { 1u64 }
+        if owner == id { out.push(nodes[i].text.clone()) }
+    }
+    std.text.join(out, "|")
+}
+
+test "every line names the box it was written in, in sight or not, beside other boxes and when the nodes move up" {
+    let (v, kept, name, one, two, none, idle) = (stage_view(), Writing {}, TextBuf.new("Save"), TextArea.new("Save\n\nlast"), note_thirty(), platform.InputFrame {}, SeatNav { active: true })
+    let (id_one, id_two, thirty) = (note_form_id("one"), note_form_id("two"), std.text.join(["${i}" for i in 0u32..30u32], "|"))
+    two.select(0u64, 0u64)
+    for heading in [false, true, false] {
+        note_pair(mut v, mut kept, mut name, mut one, mut two, heading, none, idle)
+        assert note_owned(v, id_one) == "Save|last" && note_owned(v, id_two) == thirty
+        // A heading is nobody's, and so is a button. The line of one row has its words in its own node.
+        assert note_owned(v, 0u64) == (if heading { "Save" } else { "" }) && note_owned(v, note_form_id("name")) == "" && note_owned(v, 1u64) == ""
+        assert !v.ctx.nodes.any({ n => n.kind == .Button && n.extra != 0u32 })
+    }
+    // The lines that a wheel brings into sight, in that frame and after it.
+    let (on_one, on_two) = (middle(screen_of(v, id_one)), middle(screen_of(v, id_two)))
+    let over = SeatNav { mouse_x: on_two.x, mouse_y: on_two.y, ..idle }
+    for nav in [SeatNav { scroll_y: -3.0f32, ..over }, over] {
+        note_pair(mut v, mut kept, mut name, mut one, mut two, false, none, nav)
+        assert note_lines(v).contains("10|11|12|13|14") && note_owned(v, id_two) == thirty && note_owned(v, id_one) == "Save|last"
+    }
+    // What is typed, and the words that stand where nothing is written yet.
+    for (keys, nav) in [(none, mouse_at(on_one.x, on_one.y)), (keys_of("\nSave", []), idle), (none, idle)] { note_pair(mut v, mut kept, mut name, mut one, mut two, false, keys, nav) }
+    assert one.text() == "Save\n\nlast\nSave" && note_owned(v, id_one) == "Save|last|Save" && note_owned(v, 0u64) == ""
+    one.set("")
+    note_pair(mut v, mut kept, mut name, mut one, mut two, true, none, idle)
+    assert note_owned(v, id_one) == "Write" && note_owned(v, id_two) == thirty && note_owned(v, 0u64) == "Save" && v.ctx.faults.is_empty()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn note_steady(mut v: View<StageMsg>, mut kept: Writing, mut note: TextArea, keys: platform.InputFrame, seats: [SeatNav], mut msgs: Vec<StageMsg>, opts: TextAreaOptions) -> bool {
+    let _ = note_draw(mut v, mut kept, mut note, keys, seats, mut msgs, opts, 1.0f32)
+    note.undo() && note.redo()
+}
+
+test "writing several lines allocates nothing once it runs" {
+    let (v, kept, note, msgs, opts) = (stage_view(), Writing {}, TextArea.new("one\ntwo\n", 64u64, 32u64), Vec.with_capacity<StageMsg>(4), TextAreaOptions {})
+    note_open(mut v, mut kept, mut note)
+    // Two letters, a line and all of it erased again: the text is the same each frame, and the history is full.
+    let keys = keys_of("ab", [held(platform.KEY_ENTER, 0u16), held(platform.KEY_UP, platform.MOD_SHIFT), held(platform.KEY_BACKSPACE, 0u16)])
+    for _ in 0..24 {
+        let _ = note_draw(mut v, mut kept, mut note, keys, [SeatNav { active: true }], mut msgs, opts, 1.0f32)
+        let _ = note.undo() && note.redo()
+    }
+    for _ in 0..6 { assert note_steady(mut v, mut kept, mut note, keys, [SeatNav { active: true }], mut msgs, opts) }
+    assert note.text() == "one\ntwo\n" && note.past.len() <= 32 && kept.box_of(0u32) == note_id()
+}

@@ -1,0 +1,723 @@
+/// Several lines that the player writes, with a selection, undo and a scroll that follows the cursor. The game keeps the
+/// `TextArea`; who writes in it is `Context.writing`, as for `text_input`, and its keys come a frame later in the same way.
+/// Lines end only where a line break was written: a long one goes on to the right.
+///
+///     v.ctx.writing = s.writing
+///     v.begin(w, h, safe)
+///     v.keyboard(input)
+///     if v.text_area("notes", Box { w: .Fixed(480.0) }, mut s.notes, TextAreaOptions { mouse_down: seats[0].mouse_down }) == .Submitted { ... }
+///     v.button("undo", "Undo", Box {}, .UndoNotes)
+///     v.finish_draws(seats, mut msgs)
+///     s.writing = v.ctx.writing
+///     for m in msgs { if m == .UndoNotes { let _ = s.notes.undo() } }
+///
+/// A click of the writer on that button waits for the keys of its frame, so what was typed before it is in the text by then. A
+/// shortcut has to see to both itself. `v.editing()` is any box of any seat: ask after `finish_draws` whether
+/// `v.ctx.writing.box_of(seat)` is the box's own id, which `v.id("notes")` gives where the box is declared. And the letters of a
+/// frame come with the next one, so do in that one, after the box, what the shortcut asked for.
+///
+/// Nothing here touches the clipboard of the desktop. `selected_text` and `cut` give what to put there, and `insert` takes what
+/// was there. What the window pastes during text entry comes as typed text (ADR 0067), with its line breaks.
+namespace ui
+
+/// The most steps that can be undone, whatever room there is.
+priv const MAX_AREA_EDITS: u64 = 128
+
+/// Where a cursor goes, and how much `TextArea.erase` takes. Up and down are the keys' alone: they need the font.
+@derive(Copy, Eq, std.Json)
+pub enum TextMove { Left, Right, WordLeft, WordRight, LineStart, LineEnd, Start, End }
+
+/// What the last change was, for the next one to be undone with it.
+@derive(Copy, Eq, std.Json, core.HotState)
+priv enum AreaRun { None, Typing, Erasing }
+
+/// One step of the history: at `at`, `cut` bytes gave way to `put` others. Both are in `TextArea.past`, from `log` on.
+@derive(Copy)
+priv struct AreaEdit { at: u64, cut: u64, put: u64, log: u64, cursor: u64, anchor: u64 }
+
+/// A click that waits for the keys of its frame: its place in the text as that showed then.
+@derive(Copy, Eq, std.Json, core.HotState)
+priv struct AreaClick { pub x: f32 = 0.0f32, pub y: f32 = 0.0f32 }
+
+/// So many widths to the right a click that waits is put in `Writing`, out of the box, where no click of the mouse can be: when it
+/// comes back as `Writing.pointed`, it is told by that from one that came after it.
+priv const AREA_WAITS: f32 = 2.0f32
+
+/// Text of several lines, UTF-8 at all times, with `\n` between lines. It has a cursor and a selection that never cut a
+/// character, and a history. The text and its history never get larger than they were made for. It goes in the state of a game,
+/// history and all, so that a reload, a rewind or a tape goes on with the same text and the same undo.
+pub struct TextArea {
+    priv bytes: Vec<u8> = []
+    priv cursor: u64 = 0u64
+    /// The other end of the selection; at the cursor there is none.
+    priv anchor: u64 = 0u64
+    priv max_bytes: u64 = 4096u64
+    priv undo_bytes: u64 = 8192u64
+    priv edits: Vec<AreaEdit> = []
+    priv past: Vec<u8> = []
+    /// How many of `edits` are in the text. Those after them can be done again.
+    priv done: u64 = 0u64
+    priv run: AreaRun = .None
+    /// What was typed last ended with a carriage return, whose line feed may come with the next frame.
+    priv after_cr: bool = false
+    priv dropped: u64 = 0u64
+    /// Where up and down keep to, across shorter lines.
+    priv goal: Option<f32> = .None
+    priv scroll: ScrollState = ScrollState {}
+    /// The cursor has to be brought into view.
+    priv follow: bool = false
+    priv dragging: bool = false
+    priv click: Option<AreaClick> = .None
+    priv room: core.V2 = core.V2 {}
+    /// Room to clean new text in.
+    priv clean: Vec<u8> = []
+}
+
+/// The text is at most `max_bytes` long, and what can be undone takes at most `undo_bytes`: 0 is no undo.
+pub fn TextArea.new(text: str = "", max_bytes: u64 = 4096, undo_bytes: u64 = 8192) -> TextArea {
+    let a = TextArea {
+        max_bytes, undo_bytes, bytes: Vec.with_capacity<u8>(std.num.min(max_bytes, 65536)), past: Vec.with_capacity<u8>(std.num.min(undo_bytes, 65536)),
+        edits: Vec.with_capacity<AreaEdit>(MAX_AREA_EDITS), clean: Vec.with_capacity<u8>(256),
+    }
+    a.set(text)
+    a
+}
+pub fn TextArea.text(a: TextArea) -> str { std.text.from_utf8_lossy(a.bytes.view_of()) }
+pub fn TextArea.is_empty(a: TextArea) -> bool { a.bytes.is_empty() }
+/// In bytes, from the beginning.
+pub fn TextArea.cursor(a: TextArea) -> u64 { a.cursor }
+/// From where to where, in bytes, or none.
+pub fn TextArea.selection(a: TextArea) -> Option<(u64, u64)> {
+    if a.cursor == a.anchor { .None } else { .Some((std.num.min(a.cursor, a.anchor), std.num.max(a.cursor, a.anchor))) }
+}
+/// For the clipboard. Empty when nothing is selected.
+pub fn TextArea.selected_text(a: TextArea) -> str {
+    let (from, to) = a.selection() ?? (0u64, 0u64)
+    std.text.from_utf8_lossy(a.bytes.view_of()[from..to])
+}
+/// How many bytes of what was last put in had no room.
+pub fn TextArea.dropped(a: TextArea) -> u64 { a.dropped }
+
+/// Another text, with the cursor behind it and without a history, as when a file is opened. `replace` can be undone.
+pub fn TextArea.set(mut a: TextArea, text: str) {
+    a.bytes.clear()
+    area_forget(mut a)
+    let most = a.max_bytes
+    area_clean(mut a, std.bytes.of_str(text), most, false)
+    for b in a.clean { a.bytes.push(b) }
+    a.after_cr = false
+    let end = a.bytes.len()
+    area_move(mut a, end, false)
+}
+
+/// Selects from one place to another, where the cursor then is. A place inside a character counts as the next one.
+pub fn TextArea.select(mut a: TextArea, from: u64, to: u64) {
+    area_move(mut a, from, false)
+    area_move(mut a, to, true)
+}
+pub fn TextArea.select_all(mut a: TextArea) { let end = a.bytes.len(); a.select(0u64, end) }
+
+/// Moves the cursor, and with `select` its end of the selection. Without it, left and right only leave a selection, on their side.
+pub fn TextArea.go(mut a: TextArea, step: TextMove, select: bool = false) {
+    let to = area_target(a, step)
+    if !select && a.selection() is .Some((low, high)) { if step == .Left { to = low } else if step == .Right { to = high } }
+    area_move(mut a, to, select)
+}
+
+/// Takes out the selection, or without one what is between the cursor and where `step` leads. False when that is nothing.
+pub fn TextArea.erase(mut a: TextArea, step: TextMove) -> bool {
+    let to = area_target(a, step)
+    let (low, high) = a.selection() ?? (std.num.min(a.cursor, to), std.num.max(a.cursor, to))
+    if low == high { return false }
+    let run: AreaRun = if a.selection() is .Some(_) { .None } else { .Erasing }
+    a.clean.clear()
+    area_replace(mut a, low, high, run)
+    true
+}
+
+/// Puts text in the place of the selection, or at the cursor, as one step to undo: also what was copied elsewhere. Every kind of
+/// line break becomes `\n` and a tab four spaces; other signs that cannot be seen are left out, and so is what has no room, which
+/// `dropped` counts. False when nothing changed.
+pub fn TextArea.insert(mut a: TextArea, text: str) -> bool { if text.is_empty() { false } else { area_put(mut a, std.bytes.of_str(text), false) } }
+
+/// The same for a range of the text. An empty `text` takes the range out. What is there already only moves the cursor behind it, and
+/// what was undone can still be done again.
+pub fn TextArea.replace(mut a: TextArea, from: u64, to: u64, text: str) -> bool {
+    let (one, other) = (area_snap(a.bytes, from), area_snap(a.bytes, to))
+    let (low, high) = (std.num.min(one, other), std.num.max(one, other))
+    area_put_at(mut a, low, high, std.bytes.of_str(text), false)
+}
+
+/// Takes the selection out and gives it, for the clipboard.
+pub fn TextArea.cut(mut a: TextArea) -> str {
+    let text = a.selected_text()
+    if !text.is_empty() { let _ = a.erase(.Left) }
+    text
+}
+
+/// Takes the last step back, with the cursor and the selection of before it. What is typed or erased in one go is one step, until
+/// the cursor moves or a line ends. False when there is none.
+pub fn TextArea.undo(mut a: TextArea) -> bool {
+    if a.done == 0 { return false }
+    let e = a.edits[a.done - 1]
+    area_splice(mut a.bytes, e.at, e.at + e.put, a.past.view_of()[e.log..e.log + e.cut])
+    a.done -= 1
+    a.select(e.anchor, e.cursor)
+    true
+}
+/// Does again what `undo` took back, until something else changes the text.
+pub fn TextArea.redo(mut a: TextArea) -> bool {
+    if a.done >= a.edits.len() { return false }
+    let e = a.edits[a.done]
+    area_splice(mut a.bytes, e.at, e.at + e.cut, a.past.view_of()[e.log + e.cut..e.log + e.cut + e.put])
+    a.done += 1
+    area_move(mut a, e.at + e.put, false)
+    true
+}
+
+// -------- places in the text --------
+
+priv fn area_line_start(b: [u8], at: u64) -> u64 { let i = at; while i > 0 && b[i - 1] != 10u8 { i -= 1 }; i }
+priv fn area_line_end(b: [u8], at: u64) -> u64 { let i = at; while i < b.len() && b[i] != 10u8 { i += 1 }; i }
+/// Which line a place is in, from 0.
+priv fn area_row_of(b: [u8], at: u64) -> u64 { let n = 0u64; for i in 0..at { if b[i] == 10u8 { n += 1 } }; n }
+/// Where a line begins; that of the last one, when there are fewer.
+priv fn area_row_start(b: [u8], row: u64) -> u64 {
+    let (at, left) = (0u64, row)
+    while left > 0 {
+        let end = area_line_end(b, at)
+        if end >= b.len() { break }
+        at = end + 1
+        left -= 1
+    }
+    at
+}
+/// The first place at or after `at` where a character begins. Nothing joins across the end of a line.
+priv fn area_snap(b: [u8], at: u64) -> u64 {
+    let to = std.num.min(at, b.len())
+    let (from, end) = (area_line_start(b, to), area_line_end(b, to))
+    from + snap(b[from..end], to - from)
+}
+priv fn area_target(a: TextArea, step: TextMove) -> u64 {
+    let (b, at) = (a.bytes.view_of(), a.cursor)
+    let (from, end) = (area_line_start(b, at), area_line_end(b, at))
+    match step {
+        .Start => 0u64,
+        .End => b.len(),
+        .LineStart => from,
+        .LineEnd => end,
+        .Left => if at == from { at - std.num.min(at, 1) } else { from + before(b[from..end], at - from) },
+        .Right => if at == end { std.num.min(at + 1, b.len()) } else { at + after(b[at..end], 0u64) },
+        .WordLeft => if at == from { at - std.num.min(at, 1) } else { from + word_before(b[from..end], at - from) },
+        .WordRight => if at == end { std.num.min(at + 1, b.len()) } else { at + word_after(b[at..end], 0u64) },
+    }
+}
+/// Every way to move ends what is undone in one go.
+priv fn area_move(mut a: TextArea, to: u64, select: bool) {
+    let at = area_snap(a.bytes, to)
+    a.cursor = at
+    if !select { a.anchor = at }
+    a.run = .None
+    a.after_cr = false
+    a.goal = .None
+    a.follow = true
+}
+
+// -------- changes --------
+
+priv fn area_utf8_len(ch: u32) -> u64 { if ch < 0x80u32 { 1u64 } else if ch < 0x800u32 { 2u64 } else if ch < 0x10000u32 { 3u64 } else { 4u64 } }
+
+/// Leaves in `a.clean` what of `utf8` may be in a text, up to `most` bytes. With `skip_lf`, a line feed at its beginning belongs to
+/// the carriage return before it.
+priv fn area_clean(mut a: TextArea, utf8: [u8], most: u64, skip_lf: bool) {
+    a.clean.clear()
+    a.dropped = 0u64
+    let at = if skip_lf && utf8.len() > 0 && utf8[0] == 10u8 { 1u64 } else { 0u64 }
+    a.after_cr = utf8.len() > 0 && utf8[utf8.len() - 1] == 13u8
+    while at < utf8.len() {
+        let from = at
+        let (ch, next) = char_at(utf8, at)
+        at = next
+        // Of the two signs that end a line on Windows, the second counts.
+        if ch == 13u32 && at < utf8.len() && utf8[at] == 10u8 { continue }
+        let breaks = ch == 10u32 || ch == 13u32 || ch == 0x85u32 || ch == 0x2028u32 || ch == 0x2029u32
+        let tab = ch == 9u32
+        if !breaks && !tab {
+            if ch < 32u32 || ch >= 127u32 && ch < 0xA0u32 || ch == 0xFFFDu32 { continue }
+            // Surrogates, and what was written longer than it is, are no UTF-8.
+            if ch >= 0xD800u32 && ch < 0xE000u32 || ch > 0x10FFFFu32 || next - from != area_utf8_len(ch) { continue }
+        }
+        let size = if breaks { 1u64 } else if tab { 4u64 } else { next - from }
+        if a.clean.len() + size > most { a.dropped = utf8.len() - from; return }
+        if breaks { a.clean.push(10u8) } else if tab { for _ in 0..4 { a.clean.push(32u8) } } else { for i in from..next { a.clean.push(utf8[i]) } }
+    }
+}
+
+/// Puts `utf8` in the place of the selection. What is `typed` right after something typed is undone with it.
+priv fn area_put(mut a: TextArea, utf8: [u8], typed: bool) -> bool {
+    let (low, high) = a.selection() ?? (a.cursor, a.cursor)
+    area_put_at(mut a, low, high, utf8, typed)
+}
+priv fn area_put_at(mut a: TextArea, low: u64, high: u64, utf8: [u8], typed: bool) -> bool {
+    let (most, skip_lf) = (a.max_bytes - (a.bytes.len() - (high - low)), typed && a.after_cr)
+    area_clean(mut a, utf8, most, skip_lf)
+    // Only what is typed goes on in the next frame.
+    if !typed { a.after_cr = false }
+    // What is only signs that cannot be seen, or has no room, takes nothing out either.
+    if a.clean.is_empty() && (low == high || !utf8.is_empty()) { return false }
+    let (after_cr, same) = (a.after_cr, area_has(a.bytes, low, high, a.clean))
+    // The same text again is no step, and ends nothing that could be done again.
+    if same { area_move(mut a, high, false) } else { area_replace(mut a, low, high, if typed { .Typing } else { .None }) }
+    a.after_cr = after_cr
+    !same
+}
+/// Whether `low .. high` is `put` already.
+priv fn area_has(b: [u8], low: u64, high: u64, put: [u8]) -> bool {
+    if high - low != put.len() { return false }
+    for i in 0..put.len() { if b[low + i] != put[i] { return false } }
+    true
+}
+
+/// Puts `a.clean` in the place of `low .. high`, and remembers how it was.
+priv fn area_replace(mut a: TextArea, low: u64, high: u64, run: AreaRun) {
+    let (cut, put) = (high - low, a.clean.len())
+    // What was undone is gone once something else is done.
+    a.edits.truncate(a.done)
+    let kept = if a.done > 0 { let e = a.edits[a.done - 1]; e.log + e.cut + e.put } else { 0u64 }
+    a.past.truncate(kept)
+    if cut + put > a.undo_bytes { area_forget(mut a) } else if !area_join(mut a, low, high, run) {
+        area_make_room(mut a, cut + put)
+        let e = AreaEdit { at: low, cut, put, log: a.past.len(), cursor: a.cursor, anchor: a.anchor }
+        for i in low..high { a.past.push(a.bytes[i]) }
+        for b in a.clean { a.past.push(b) }
+        a.edits.push(e)
+        a.done = a.edits.len()
+    }
+    area_splice(mut a.bytes, low, high, a.clean.view_of())
+    area_move(mut a, low + put, false)
+    a.run = run
+}
+
+/// Adds a change to the step before it, when both are of one go of typing or erasing and there is room. The bytes of that step are
+/// the last of `past`.
+priv fn area_join(mut a: TextArea, low: u64, high: u64, run: AreaRun) -> bool {
+    let (cut, put) = (high - low, a.clean.len())
+    if run == .None || a.run != run || a.done == 0 || a.past.len() + cut + put > a.undo_bytes { return false }
+    let at = a.done - 1
+    let e = a.edits[at]
+    if run == .Typing {
+        if cut > 0 || e.at + e.put != low { return false }
+        for b in a.clean { a.past.push(b) }
+        a.edits[at].put = e.put + put
+        return true
+    }
+    if put > 0 || e.put > 0 || high != e.at && low != e.at { return false }
+    for i in low..high { a.past.push(a.bytes[i]) }
+    // Backwards, what goes now stood before what went already.
+    if high == e.at {
+        let (mid, end) = (e.log + e.cut, a.past.len())
+        turn_round(mut a.past, e.log, mid)
+        turn_round(mut a.past, mid, end)
+        turn_round(mut a.past, e.log, end)
+    }
+    a.edits[at].cut = e.cut + cut
+    a.edits[at].at = low
+    true
+}
+
+priv fn area_forget(mut a: TextArea) {
+    a.edits.clear()
+    a.past.clear()
+    a.done = 0u64
+    a.run = .None
+}
+
+/// Drops the oldest steps until one more with `need` bytes fits.
+priv fn area_make_room(mut a: TextArea, need: u64) {
+    let (gone, bytes) = (0u64, 0u64)
+    while gone < a.edits.len() && (a.edits.len() - gone >= MAX_AREA_EDITS || a.past.len() - bytes + need > a.undo_bytes) {
+        bytes += a.edits[gone].cut + a.edits[gone].put
+        gone += 1
+    }
+    if gone == 0 { return }
+    for i in gone..a.edits.len() { let e = a.edits[i]; a.edits[i - gone] = AreaEdit { log: e.log - bytes, ..e } }
+    a.edits.truncate(a.edits.len() - gone)
+    for i in bytes..a.past.len() { a.past[i - bytes] = a.past[i] }
+    a.past.truncate(a.past.len() - bytes)
+    a.done = a.edits.len()
+}
+
+/// `put` in the place of `from .. to`. With room in `b` it allocates nothing.
+priv fn area_splice(mut b: Vec<u8>, from: u64, to: u64, put: [u8]) {
+    let (had, end) = (b.len(), from + put.len())
+    if end > to {
+        for _ in 0..end - to { b.push(0u8) }
+        let i = had
+        while i > to { i -= 1; b[i + (end - to)] = b[i] }
+    } else if end < to {
+        for i in to..had { b[i - (to - end)] = b[i] }
+        b.truncate(had - (to - end))
+    }
+    for i in 0..put.len() { b[from + i] = put[i] }
+}
+
+// -------- in the state of a game --------
+
+@derive(std.Json, core.HotState)
+priv struct SavedAreaEdit { pub at: u64 = 0u64, pub cut: str = "", pub put: str = "", pub cursor: u64 = 0u64, pub anchor: u64 = 0u64 }
+
+/// A `TextArea` as the state has it.
+@derive(std.Json, core.HotState)
+priv struct SavedArea {
+    pub text: str = ""
+    pub cursor: u64 = 0u64
+    pub anchor: u64 = 0u64
+    pub max_bytes: u64 = 4096u64
+    pub undo_bytes: u64 = 8192u64
+    pub edits: Vec<SavedAreaEdit> = []
+    pub done: u64 = 0u64
+    pub run: AreaRun = .None
+    pub after_cr: bool = false
+    pub goal: Option<f32> = .None
+    pub scroll: ScrollState = ScrollState {}
+    pub follow: bool = false
+    pub dragging: bool = false
+    pub click: Option<AreaClick> = .None
+}
+priv fn saved_area(a: TextArea) -> SavedArea {
+    let past = a.past.view_of()
+    SavedArea {
+        text: a.text(), cursor: a.cursor, anchor: a.anchor, max_bytes: a.max_bytes, undo_bytes: a.undo_bytes,
+        edits: [SavedAreaEdit { at: e.at, cut: std.text.from_utf8_lossy(past[e.log..e.log + e.cut]), put: std.text.from_utf8_lossy(past[e.log + e.cut..e.log + e.cut + e.put]), cursor: e.cursor, anchor: e.anchor } for e in a.edits],
+        done: a.done, run: a.run, after_cr: a.after_cr, goal: a.goal, scroll: a.scroll, follow: a.follow, dragging: a.dragging, click: a.click,
+    }
+}
+/// The text as if it was put in. A history that does not lead to it, as after a text was changed by hand, is left out, and so is one
+/// with something in it that could not have been put in.
+priv fn restored_area(s: SavedArea) -> TextArea {
+    let a = TextArea.new(s.text, s.max_bytes, s.undo_bytes)
+    a.select(s.anchor, s.cursor)
+    if area_history_fits(a, s) {
+        for e in s.edits {
+            let (cut, put) = (std.bytes.of_str(e.cut), std.bytes.of_str(e.put))
+            a.edits.push(AreaEdit { at: e.at, cut: cut.len(), put: put.len(), log: a.past.len(), cursor: e.cursor, anchor: e.anchor })
+            for b in cut { a.past.push(b) }
+            for b in put { a.past.push(b) }
+        }
+        a.done = s.done
+        a.run = s.run
+        a.after_cr = s.after_cr
+    }
+    if s.goal is .Some(x) && std.f32.is_finite(x) { a.goal = .Some(x) }
+    if s.click is .Some(c) && std.f32.is_finite(c.x + c.y) { a.click = .Some(c) }
+    a.scroll = ScrollState { x: finite_or_0(s.scroll.x), y: finite_or_0(s.scroll.y), max_x: finite_or_0(s.scroll.max_x), max_y: finite_or_0(s.scroll.max_y) }
+    a.follow = s.follow
+    a.dragging = s.dragging
+    a
+}
+/// Goes through the whole history, back and ahead, on copies of the text.
+priv fn area_history_fits(a: TextArea, s: SavedArea) -> bool {
+    if s.done > s.edits.len() || s.edits.len() > MAX_AREA_EDITS { return false }
+    let total = 0u64
+    for e in s.edits { total += e.cut.len() + e.put.len() }
+    if total > a.undo_bytes { return false }
+    for e in s.edits { if !area_is_clean(e.cut) || !area_is_clean(e.put) { return false } }
+    let (back, ahead, i) = (a.bytes.clone(), a.bytes.clone(), s.done)
+    while i > 0 { i -= 1; if !area_swap(mut back, s.edits[i].at, s.edits[i].put, s.edits[i].cut, a.max_bytes) { return false } }
+    for k in s.done..s.edits.len() { if !area_swap(mut ahead, s.edits[k].at, s.edits[k].cut, s.edits[k].put, a.max_bytes) { return false } }
+    true
+}
+/// Whether all of it would go into a text as it is: no `\r`, no tab, and nothing that cannot be seen.
+priv fn area_is_clean(text: str) -> bool { TextArea.new(text, text.len(), 0u64).text() == text }
+/// `now` for `was`, if that is what stands at `at`.
+priv fn area_swap(mut b: Vec<u8>, at: u64, was: str, now: str, most: u64) -> bool {
+    if at > b.len() || was.len() > b.len() - at || b.len() - was.len() + now.len() > most { return false }
+    if at < b.len() && b[at] & 0xC0u8 == 0x80u8 { return false }
+    for i in 0..was.len() { if b[at + i] != was.byte(i) { return false } }
+    area_splice(mut b, at, at + was.len(), std.bytes.of_str(now))
+    true
+}
+impl core.HotState for TextArea {
+    fn describe(path: str, mut out: Vec<str>) { core.HotState.describe<SavedArea>(path, mut out) }
+    fn save(x: TextArea, mut out: core.HotWriter) { core.HotState.save(saved_area(x), mut out) }
+    fn load(bytes: [u8], mut r: core.HotReader) -> TextArea fails { std.Malformed } { let s: SavedArea = core.HotState.load(bytes, mut r)?; restored_area(s) }
+}
+impl std.Json for TextArea {
+    fn to_json(x: TextArea, mut out: [u8], mut at: u64) { std.Json.to_json(saved_area(x), mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> TextArea fails { std.json.Bad } { let s: SavedArea = std.Json.from_json(bytes, mut at)?; restored_area(s) }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> TextArea fails { std.json.Bad } { let s: SavedArea = std.Json.from_json_at(bytes, mut at, depth)?; restored_area(s) }
+    fn absent() -> TextArea fails { std.json.Bad } { let s: SavedArea = std.Json.absent()?; restored_area(s) }
+}
+
+// -------- in a view --------
+
+pub struct TextAreaOptions {
+    /// Shown while there is no text.
+    pub placeholder: str = ""
+    /// How many lines a box with `h: .Hug` shows.
+    pub rows: u32 = 4u32
+    /// Enter submits, and Shift+Enter ends a line. Without it Enter ends a line. Ctrl or Command with Enter always submits.
+    pub enter_submits: bool = false
+    /// `SeatNav.mouse_down` of seat 0, for a selection that is dragged. Without it a click only sets the cursor.
+    pub mouse_down: bool = false
+}
+
+/// The height of a line, with a little air for the built-in letters.
+priv fn area_line_height(mono: Option<Mono>, fonts: Fonts, st: Style) -> f32 { std.f32.max(std.f32.ceil(measure_label(mono, fonts, [], st).1 * 1.2f32), 1.0f32) }
+
+/// The place in `line` nearest to `x`. The line is halved, for a long one would take too long letter by letter.
+priv fn area_nearest(mono: Option<Mono>, fonts: Fonts, line: [u8], st: Style, x: f32) -> u64 {
+    if !(x > 0.0f32) { return 0u64 }
+    if x >= measure_label(mono, fonts, line, st).0 { return line.len() }
+    let (low, high) = (0u64, line.len())
+    while low < high {
+        let mid = snap(line, (low + high) / 2)
+        if mid <= low || mid >= high {
+            mid = after(line, low)
+            if mid >= high { break }
+        }
+        if measure_label(mono, fonts, line[0..mid], st).0 <= x { low = mid } else { high = mid }
+    }
+    if x - measure_label(mono, fonts, line[0..low], st).0 <= measure_label(mono, fonts, line[0..high], st).0 - x { low } else { high }
+}
+/// The place nearest to a point of the text, in the units of the box.
+priv fn area_place(mono: Option<Mono>, fonts: Fonts, b: [u8], st: Style, line_h: f32, x: f32, y: f32) -> u64 {
+    let from = area_row_start(b, std.f32.max(std.f32.floor(y / line_h), 0.0f32).to_u64())
+    from + area_nearest(mono, fonts, b[from..area_line_end(b, from)], st, x)
+}
+priv fn area_cursor_x(mono: Option<Mono>, fonts: Fonts, a: TextArea, st: Style) -> f32 {
+    let b = a.bytes.view_of()
+    measure_label(mono, fonts, b[area_line_start(b, a.cursor)..a.cursor], st).0
+}
+
+/// Up or down a line, as far across as the cursor was when it began to. From the first line to the beginning, and from the last to
+/// the end.
+priv fn area_climb(mut a: TextArea, mono: Option<Mono>, fonts: Fonts, st: Style, down: bool, select: bool) {
+    let x = a.goal ?? area_cursor_x(mono, fonts, a, st)
+    let (from, end) = (area_line_start(a.bytes, a.cursor), area_line_end(a.bytes, a.cursor))
+    if down && end >= a.bytes.len() { a.go(.End, select); return }
+    if !down && from == 0 { a.go(.Start, select); return }
+    let line = if down { end + 1 } else { area_line_start(a.bytes, from - 1) }
+    let to = line + area_nearest(mono, fonts, a.bytes.view_of()[line..area_line_end(a.bytes, line)], st, x)
+    area_move(mut a, to, select)
+    a.goal = .Some(x)
+}
+
+/// What a key does, with the words and ends of `text_input`; Shift selects.
+priv fn area_key(mut a: TextArea, mono: Option<Mono>, fonts: Fonts, st: Style, k: platform.KeyEvent, enter_submits: bool) -> TextEdit {
+    let (held, select) = (k.mods & (platform.MOD_CTRL | platform.MOD_ALT), k.mods & platform.MOD_SHIFT != 0u16)
+    // Ctrl and Alt together are AltGr on many layouts: that is neither a word nor the end.
+    let word = held == platform.MOD_CTRL || held == platform.MOD_ALT
+    let far = k.mods & platform.MOD_GUI != 0u16 && held == 0u16
+    let whole = far || held == platform.MOD_CTRL
+    let changed = false
+    match k.keycode {
+        platform.KEY_BACKSPACE => { changed = a.erase(if far { .LineStart } else if word { .WordLeft } else { .Left }) },
+        platform.KEY_DELETE => { changed = a.erase(if word { .WordRight } else { .Right }) },
+        platform.KEY_LEFT => a.go(if far { .LineStart } else if word { .WordLeft } else { .Left }, select),
+        platform.KEY_RIGHT => a.go(if far { .LineEnd } else if word { .WordRight } else { .Right }, select),
+        platform.KEY_HOME => a.go(if whole { .Start } else { .LineStart }, select),
+        platform.KEY_END => a.go(if whole { .End } else { .LineEnd }, select),
+        platform.KEY_UP => if far { a.go(.Start, select) } else { area_climb(mut a, mono, fonts, st, false, select) },
+        platform.KEY_DOWN => if far { a.go(.End, select) } else { area_climb(mut a, mono, fonts, st, true, select) },
+        platform.KEY_ENTER | platform.KEY_KP_ENTER => {
+            if whole || enter_submits && !select { return .Submitted }
+            changed = area_put(mut a, [10u8], false)
+        },
+        platform.KEY_ESCAPE => { return .Cancelled },
+        _ => (),
+    }
+    if changed { .Changed } else { .None }
+}
+
+/// The keys of the frame before, each where it came among the letters. What came after one that ends the writing is not the box's.
+priv fn area_type(mut a: TextArea, mono: Option<Mono>, fonts: Fonts, st: Style, w: Writing, enter_submits: bool) -> TextEdit {
+    let (text, done, result) = (w.held_text[0..w.held_text_len], 0u64, TextEdit.None)
+    for i in 0..w.held_key_count {
+        let k = w.held_keys[i]
+        let at = std.num.max(done, text.len() - std.num.min(k.text_after.to_u64(), text.len()))
+        if at > done { if area_put(mut a, text[done..at], true) { result = .Changed }; done = at }
+        if !k.pressed { continue }
+        let did = area_key(mut a, mono, fonts, st, k, enter_submits)
+        if did == .Submitted || did == .Cancelled { return did }
+        if did == .Changed { result = .Changed }
+    }
+    if done < text.len() && area_put(mut a, text[done..], true) { result = .Changed }
+    result
+}
+
+/// The pointer in the units of the box, from its corner, as the last frame had both: `focus_at` is the middle of what has the focus.
+priv fn area_pointer<Msg: Copy>(v: View<Msg>, id: u64, size: core.V2) -> Option<core.V2> {
+    if v.ctx.focus[0] != id { return .None }
+    let middle = v.ctx.focus_at[0]?
+    let back = v.ctx.here.linear.inverse()?
+    let off = back.point(core.V2.new(v.ctx.mouse_x, v.ctx.mouse_y)).sub(back.point(middle))
+    .Some(core.V2.new(size.x * 0.5f32 + off.x, size.y * 0.5f32 + off.y))
+}
+
+/// Several lines, and what happened to them. `cfg.style` counts; without a ground it has that of `Context.look`. A box that hugs is
+/// `rows` lines high. It is opened and left as a `text_input`.
+///
+/// The arrows go through the text, Home and End to either end of a line, and Backspace and Delete erase. With Ctrl or Alt (Option)
+/// they go and erase a word, and Ctrl with Home and End goes to either end of the text. With the Windows or Command key left and
+/// right go to the ends of the line, up and down to those of the text, and Backspace erases the line before the cursor. Shift
+/// selects. What is typed takes the place of the selection. Undo, redo and the clipboard are the game's to call.
+pub fn View.text_area<Msg: Copy>(mut v: View<Msg>, key: str, cfg: Box, mut area: TextArea, opts: TextAreaOptions = TextAreaOptions {}) -> TextEdit {
+    let id = v.id(key)
+    let look = v.ctx.look
+    let st = if cfg.style == Style.plain() { Style { bg: look.field, focus_bg: look.field, border: look.faint, border_px: 1.0f32, ..look.row.style } } else { cfg.style }
+    let pad = if cfg.pad == Insets.zero() { st.pad } else { cfg.pad }
+    let line_h = area_line_height(v.ctx.mono, v.ctx.fonts, st)
+    let (frame_id, writer): (u64, Option<u64>) = (hash_key(id, "frame"), .None)
+    let (inner_id, size_id) = (hash_key(frame_id, "inner"), hash_key(frame_id, "size"))
+    for s in 0..4 { if v.ctx.writing.boxes[s] == id { writer = .Some(s) } }
+    // Its size is that of the frame before, as a canvas has it; one with a fixed size knows it from the start.
+    let frame = Box { w: if cfg.w == .Hug { .Fixed(line_h * 16.0f32 + pad.horiz()) } else { cfg.w }, h: if cfg.h == .Hug { .Fixed(line_h * std.num.max(opts.rows, 1u32).to_f32() + pad.vert()) } else { cfg.h } }
+    let size: Option<core.V2> = .None
+    if frame.w is .Fixed(w) { if frame.h is .Fixed(h) { size = .Some(core.V2.new(w, h)) } }
+    for s in v.ctx.sizes { if s.id == size_id { size = .Some(core.V2.new(s.w, s.h)) } }
+    // Where the text is now: the wheel may have moved it since this was declared.
+    let went = core.V2 {}
+    for r in v.ctx.scrolls_before { if r.id == hash_key(inner_id, "text") { went = core.V2.new(r.to_x - r.from_x, r.to_y - r.from_y) } }
+    let now = core.V2.new(area.scroll.x + went.x, area.scroll.y + went.y)
+
+    // The pointer, then the keys of the frame before, as in a `text_input`.
+    let waited = area.click
+    area.click = .None
+    // Its place in the text is found before the keys, which may scroll it away.
+    if v.ctx.writing.click is .Some(c) && c.id == id && size is .Some(s) {
+        area.click = .Some(AreaClick { x: c.u * s.x - pad.left + now.x, y: c.v * s.y - pad.top + now.y })
+        v.ctx.writing.click = .Some(HeldClick { u: c.u + AREA_WAITS, ..c })
+    }
+    if !opts.mouse_down || writer != .Some(0u64) { area.dragging = false }
+    let pointer: Option<core.V2> = .None
+    if size is .Some(s) { pointer = area_pointer(v, id, s) }
+    if v.ctx.writing.pointed is .Some(p) && p.id == id {
+        v.ctx.writing.pointed = .None
+        // A click that waited is where it was then, wherever the mouse went meanwhile. Another one may have come after it, which is
+        // where the mouse is.
+        let late = p.x >= p.w * (AREA_WAITS * 0.75f32)
+        let (x, y) = (p.x - if late { p.w * AREA_WAITS } else { 0.0f32 } - pad.left + now.x, area_row_of(area.bytes, area.cursor).to_f32() * line_h)
+        if late && waited is .Some(c) { x = c.x; y = c.y } else if pointer is .Some(q) { y = q.y - pad.top + now.y }
+        let at = area_place(v.ctx.mono, v.ctx.fonts, area.bytes, st, line_h, x, y)
+        area_move(mut area, at, false)
+        area.dragging = opts.mouse_down
+    } else if area.dragging && writer == .Some(0u64) && pointer is .Some(q) {
+        let at = area_place(v.ctx.mono, v.ctx.fonts, area.bytes, st, line_h, q.x - pad.left + now.x, q.y - pad.top + now.y)
+        if at != area.cursor { area_move(mut area, at, true) }
+    }
+    let (w, result) = (v.ctx.writing, TextEdit.None)
+    if w.held_for == id {
+        drop_held(mut v.ctx.writing)
+        result = area_type(mut area, v.ctx.mono, v.ctx.fonts, st, w, opts.enter_submits)
+    }
+    // The confirm or cancel of a pad, after the keys of its frame.
+    for s in 0..4 {
+        if w.ended_for[s] != id { continue }
+        v.ctx.writing.ended_for[s] = 0u64
+        if result != .Submitted && result != .Cancelled { result = w.ended[s] }
+    }
+    if result == .Submitted || result == .Cancelled {
+        writer = .None
+        area.dragging = false
+        for s in 0..4 { if v.ctx.writing.boxes[s] == id { v.ctx.writing.boxes[s] = 0u64 } }
+    }
+
+    // How large the text is, and how far it has to go for the cursor to show.
+    let (rows, wide, from) = (1u64, 0.0f32, 0u64)
+    loop {
+        let end = area_line_end(area.bytes, from)
+        wide = std.f32.max(wide, measure_label(v.ctx.mono, v.ctx.fonts, area.bytes.view_of()[from..end], st).0)
+        if end >= area.bytes.len() { break }
+        from = end + 1
+        rows += 1
+    }
+    // The end of a line shows in a selection too, and has a place for the cursor.
+    let all = core.V2.new(wide + std.f32.max(line_h * 0.4f32, 2.0f32), rows.to_f32() * line_h)
+    let to = core.V2.new(std.f32.max(now.x, 0.0f32), std.f32.max(now.y, 0.0f32))
+    if size is .Some(s) {
+        let room = core.V2.new(std.f32.max(s.x - pad.horiz(), 0.0f32), std.f32.max(s.y - pad.vert(), 0.0f32))
+        to = core.V2.new(std.f32.min(to.x, std.f32.max(all.x - room.x, 0.0f32)), std.f32.min(to.y, std.f32.max(all.y - room.y, 0.0f32)))
+        if area.follow || writer is .Some(_) && room != area.room {
+            let y = area_row_of(area.bytes, area.cursor).to_f32() * line_h
+            let x = area_cursor_x(v.ctx.mono, v.ctx.fonts, area, st)
+            to = core.V2.new(to.x + needed(x, 2.0f32, to.x, room.x), to.y + needed(y, line_h, to.y, room.y))
+        }
+        area.follow = false
+        area.room = room
+    }
+
+    // A box with the ground, the focus and the keys, and over it a window on the lines.
+    let _ = open_node(mut v, Node { kind: .Overlay, id: frame_id, box_cfg: frame })
+    let extra = v.ctx.boxes.len().to_u32()
+    v.ctx.boxes.push(TextBoxView {})
+    let node_idx = push_node(mut v, Node { kind: .TextInput, id, box_cfg: Box { w: .Fill, h: .Fill, pad, style: st }, text_off: v.ctx.text_buf.len().to_u32(), extra, focus_idx: v.ctx.focus_items.len().to_i32() })
+    v.ctx.focus_items.push(FocusEntry { press: .None, edits: true, ..focus_entry(v, id, node_idx) })
+    v.canvas("size", Box { w: .Fill, h: .Fill }) { mut c => c.set_paint(Paint {}) }
+    let _ = open_node(mut v, Node { kind: .Overlay, id: inner_id, box_cfg: Box { w: .Fill, h: .Fill, pad } })
+    // `scroll` adds what the wheel did since the last frame.
+    let (scroll, window) = (ScrollState { x: to.x - went.x, y: to.y - went.y, ..area.scroll }, v.ctx.nodes.len())
+    v.scroll("text", Box { w: .Fill, h: .Fill }, mut scroll) { mut _v => () }
+    area.scroll = scroll
+    // What is in it is declared right here, as with `open_node`: a view of any `Msg` cannot take what a block would borrow.
+    let outer = v.ctx.here
+    v.ctx.here = Here { clip: v.ctx.clips.len().to_u32() - 1u32, ..outer }
+    v.ctx.stack.push(window)
+    let lines_id = v.id("lines")
+    let _ = open_node(mut v, Node { kind: .Overlay, id: lines_id, box_cfg: Box { w: .Fixed(all.x), h: .Fixed(all.y) } })
+    area_lines(mut v, area, lines_id, node_idx.to_u32(), st, line_h, writer is .Some(_), opts.placeholder)
+    shut(mut v)
+    shut(mut v)
+    v.ctx.here = outer
+    shut(mut v)
+    shut(mut v)
+    result
+}
+
+/// All lines, each with its part of the selection under it, and the cursor over them. The wheel moves them after this, as far as it
+/// likes, so any of them may be in sight; those that are not are not drawn. `owner` is the node of the box.
+priv fn area_lines<Msg: Copy>(mut v: View<Msg>, a: TextArea, id: u64, owner: u32, st: Style, line_h: f32, writes: bool, placeholder: str) {
+    let (look, words) = (v.ctx.look, Style { bg: Color.transparent(), border_px: 0.0f32, shadow_color: Color.transparent(), pad: Insets.zero(), paint: Paint {}, ..st })
+    let b = a.bytes.view_of()
+    if b.is_empty() && !placeholder.is_empty() {
+        let (off, len) = push_text(mut v, placeholder)
+        area_words(mut v, hash_key(id, "hint"), owner, 0.0f32, line_h, off, len, Style { color: look.faint, ..words })
+    }
+    let (low, high) = a.selection() ?? (0u64, 0u64)
+    let (from, row) = (0u64, 0u64)
+    loop {
+        let (end, y, row_id) = (area_line_end(b, from), row.to_f32() * line_h, hash_key(id.wrapping_add(row + 1), "row"))
+        if low < high && low <= end && high > from {
+            let x = measure_label(v.ctx.mono, v.ctx.fonts, b[from..std.num.max(low, from)], st).0
+            let to = measure_label(v.ctx.mono, v.ctx.fonts, b[from..std.num.min(high, end)], st).0 + if high > end { line_h * 0.4f32 } else { 0.0f32 }
+            area_mark(mut v, hash_key(row_id, "selection"), core.Rect.new(x, y, to - x, line_h), look.accent.with_alpha(0.35f32))
+        }
+        if end > from {
+            let off = v.ctx.text_buf.len().to_u32()
+            for i in from..end { v.ctx.text_buf.push(b[i]) }
+            area_words(mut v, row_id, owner, y, line_h, off, (end - from).to_u32(), words)
+        }
+        if end >= b.len() { break }
+        from = end + 1
+        row += 1
+    }
+    // It blinks once a second, when there is a clock.
+    let time = finite_or_0(v.ctx.time)
+    if writes && (v.ctx.reduced_motion || std.f32.rem_euclid(time, 1.0f32) < 0.6f32) {
+        let x = area_cursor_x(v.ctx.mono, v.ctx.fonts, a, st)
+        area_mark(mut v, hash_key(id, "cursor"), core.Rect.new(x, area_row_of(b, a.cursor).to_f32() * line_h, 2.0f32, line_h), look.accent)
+    }
+}
+/// A line of what is in `Context.text_buf` already, in the middle of its height.
+priv fn area_words<Msg: Copy>(mut v: View<Msg>, id: u64, owner: u32, y: f32, line_h: f32, text_off: u32, text_len: u32, style: Style) {
+    let _ = open_node(mut v, Node { kind: .Overlay, id: hash_key(id, "place"), box_cfg: Box { pad: Insets { top: y, ..Insets {} } } })
+    // On a `.Text`, `extra` is the node of the `.TextInput` whose words these are, so that nobody takes them for a label; 0, the
+    // root, on every other text. The box was pushed before its lines, and nodes keep their places until `begin` clears them all.
+    let _ = push_node(mut v, Node { kind: .Text, id, box_cfg: Box { h: .Fixed(line_h), style }, text_off, text_len, extra: owner })
+    shut(mut v)
+}
+priv fn area_mark<Msg: Copy>(mut v: View<Msg>, id: u64, r: core.Rect, color: Color) {
+    let _ = open_node(mut v, Node { kind: .Overlay, id: hash_key(id, "place"), box_cfg: Box { pad: Insets { top: r.y, left: r.x, ..Insets {} } } })
+    let _ = push_node(mut v, Node { kind: .Rect, id, box_cfg: Box { w: .Fixed(r.w), h: .Fixed(r.h), style: Style { bg: color, ..Style {} } } })
+    shut(mut v)
+}

@@ -1,0 +1,334 @@
+/// Plain words in a given width: wrapped, cut at whole letters, with an ellipsis where some are left out. They are measured by
+/// the font that draws them, which is `Context.mono`, that of `Style.font`, or the built-in letters.
+///
+///     let size = v.label("about", item.about, 280.0, ui.Box { style: body }, mut s.lines, ui.LabelOptions { max_lines: 3 })
+///     if size.truncated { ... }                                   // such as a hint with all of it
+///
+/// `lines` is the caller's, one for any number of labels, and keeps its room from frame to frame. Markup, icons and the
+/// typewriter are `text.Kit` and `View.rich`.
+namespace ui
+
+/// The most lines of one label, also with a `max_lines` of 0.
+priv const MOST_LABEL_LINES: u64 = 512
+
+/// Where a line goes on in the next one. A line break in the text always begins another line.
+@derive(Copy, Eq, std.Json)
+pub enum LabelWrap {
+    /// Nowhere: what is too wide is cut, each line by itself.
+    Off
+    /// Between words, and inside a word that is wider than a line.
+    Words
+    /// After any letter.
+    Letters
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct LabelOptions {
+    pub wrap: LabelWrap = .Words
+    /// 0 is as many as it takes, up to 512.
+    pub max_lines: u32 = 0u32
+    /// Ends a line after which words are left out with "…", or "..." in a font without it. Where not even that fits there is none.
+    pub ellipsis: bool = true
+    /// Pixels between two lines.
+    pub line_gap: f32 = 0.0f32
+}
+
+/// A line as it shows: the bytes `from..to` of the text, always whole characters, and the ellipsis if it has one.
+@derive(Copy, Eq, std.Json)
+pub struct LabelLine {
+    pub from: u64 = 0u64
+    pub to: u64 = 0u64
+    /// With its ellipsis. Never more than the room.
+    pub w: f32 = 0.0f32
+    /// Words after it are left out.
+    pub cut: bool = false
+    pub ellipsis: bool = false
+}
+
+/// What became of a text: the width of its widest line, the height of all, and whether words are left out.
+@derive(Copy, Eq, std.Json)
+pub struct LabelSize {
+    pub w: f32 = 0.0f32
+    pub h: f32 = 0.0f32
+    pub lines: u32 = 0u32
+    pub truncated: bool = false
+}
+
+// -------- measuring --------
+
+/// How far a line is measured: ems and the last letter of a font, or cells of a `Mono` or the built-in letters.
+@derive(Copy)
+priv struct LabelPen {
+    ems: f32 = 0.0f32
+    last_face: u32 = 0u32
+    last_ch: u32 = 0u32
+    cells: u64 = 0u64
+}
+
+priv fn label_builtin<Msg: Copy>(c: Context<Msg>, st: Style) -> bool { c.mono is .None && (st.font.raw == 0u32 || st.font.raw.to_u64() > c.fonts.list.len()) }
+
+priv fn label_step<Msg: Copy>(c: Context<Msg>, st: Style, pen: LabelPen, more: [u8]) -> LabelPen {
+    if c.mono is .Some(m) { return LabelPen { cells: pen.cells + m.cells(more).to_u64(), ..pen } }
+    if label_builtin(c, st) { return LabelPen { cells: pen.cells + more.len(), ..pen } }
+    let (ems, last) = walk_font(c.fonts.list[st.font.raw.to_u64() - 1].metrics, more, pen.ems, (pen.last_face, pen.last_ch))
+    LabelPen { ems, last_face: last.0, last_ch: last.1, ..pen }
+}
+
+/// The same number as `measure_label` gives for all that the pen went over.
+priv fn label_width<Msg: Copy>(c: Context<Msg>, st: Style, pen: LabelPen) -> f32 {
+    if c.mono is .Some(m) { return pen.cells.to_f32() * m.cell }
+    if !label_builtin(c, st) { return pen.ems * em_of(st) }
+    if pen.cells == 0 { 0.0f32 } else { (pen.cells.to_f64() * 6.0 - 1.0).to_f32() * st.scale }
+}
+
+/// The ellipsis that the font can show. Both kinds are three bytes.
+priv fn label_mark<Msg: Copy>(c: Context<Msg>, st: Style) -> Option<[u8; 3]> {
+    let (one, dot) = (0x2026u32, 46u32)
+    let (has_one, has_dot) = (false, true)
+    if c.mono is .Some(m) {
+        has_one = m.glyphs.lookup(one) is .Some(_)
+        has_dot = m.glyphs.lookup(dot) is .Some(_)
+    } else if !label_builtin(c, st) {
+        let m = c.fonts.list[st.font.raw.to_u64() - 1].metrics
+        has_one = m.glyph(one) is .Some(_)
+        has_dot = m.glyph(dot) is .Some(_)
+    }
+    if has_one { .Some([0xE2u8, 0x80u8, 0xA6u8]) } else if has_dot { .Some([46u8, 46u8, 46u8]) } else { .None }
+}
+
+/// What sits on the character before it: as in a text box, and also what encloses it, such as a keycap, and the tags of a flag.
+priv fn label_joins(ch: u32) -> bool { joins(ch) || ch >= 0x20D0u32 && ch <= 0x20FFu32 || ch >= 0xE0020u32 && ch <= 0xE007Fu32 }
+/// One of the two letters that are a flag together.
+priv fn label_flag(ch: u32) -> bool { ch >= 0x1F1E6u32 && ch <= 0x1F1FFu32 }
+
+/// Where the character that begins at `at` ends, with what sits on it. A line break is never part of another.
+priv fn label_next(b: [u8], at: u64) -> u64 {
+    let (first, i) = char_at(b, at)
+    let (half, tied) = (label_flag(first), first == 0x200Du32)
+    while i < b.len() {
+        let (ch, next) = char_at(b, i)
+        let pair = half && label_flag(ch)
+        if ch == 10u32 || !pair && !tied && !label_joins(ch) { break }
+        half = label_flag(ch) && !pair
+        tied = ch == 0x200Du32
+        i = next
+    }
+    i
+}
+
+/// Whether what `label_next` found from `at` to `next` is a space with nothing on it.
+priv fn label_gap(b: [u8], at: u64, next: u64) -> bool {
+    let (ch, end) = char_at(b, at)
+    end == next && (ch == 32u32 || ch == 0x3000u32)
+}
+
+/// The first place from `at` on that is no space.
+priv fn label_skip(b: [u8], at: u64) -> u64 {
+    let i = at
+    while i < b.len() {
+        let next = label_next(b, i)
+        if !label_gap(b, i, next) { break }
+        i = next
+    }
+    i
+}
+
+// -------- breaking --------
+
+/// The line from `from` with as much of it as leaves room for `mark`, or none if that alone is too wide.
+priv fn label_cut<Msg: Copy>(c: Context<Msg>, st: Style, b: [u8], from: u64, room: f32, mark: [u8]) -> Option<LabelLine> {
+    let (pen, i) = (LabelPen {}, from)
+    let alone = label_width(c, st, label_step(c, st, pen, mark))
+    let best: Option<LabelLine> = if alone <= room { .Some(LabelLine { from, to: from, w: alone, cut: true, ellipsis: true }) } else { .None }
+    while i < b.len() && b[i] != 10u8 {
+        let next = label_next(b, i)
+        pen = label_step(c, st, pen, b[i..next])
+        // Not after a space, which would stand between the last word and its ellipsis.
+        if !label_gap(b, i, next) {
+            // Measured together, for the kerning between the two: it can make room for a letter that has none by itself. Not for
+            // the last of a line, after which the ellipsis would stand for nothing.
+            let over = label_width(c, st, pen) > room
+            let w = label_width(c, st, label_step(c, st, pen, mark))
+            if w <= room && !(over && label_ends(b, next)) { best = .Some(LabelLine { from, to: next, w, cut: true, ellipsis: true }) }
+            if over { break }
+        }
+        i = next
+    }
+    best
+}
+
+/// The line that begins at `at`, and where the next one does: at `at` again when not one letter fits. Spaces at its end hang
+/// over the edge and are not part of it.
+priv fn label_break<Msg: Copy>(c: Context<Msg>, st: Style, b: [u8], at: u64, room: f32, wrap: LabelWrap) -> (LabelLine, u64) {
+    let (pen, i, gap) = (LabelPen {}, at, false)
+    let line = LabelLine { from: at, to: at }
+    // As far as the last word before a space, and where the word after it begins.
+    let whole: Option<(LabelLine, u64)> = .None
+    while i < b.len() {
+        if b[i] == 10u8 { return (line, i + 1) }
+        let next = label_next(b, i)
+        pen = label_step(c, st, pen, b[i..next])
+        if label_gap(b, i, next) { gap = true; i = next; continue }
+        if gap && line.to > at { whole = .Some((line, i)) }
+        gap = false
+        let w = label_width(c, st, pen)
+        if w > room {
+            if wrap == .Off {
+                while i < b.len() && b[i] != 10u8 { i += 1 }
+                return (LabelLine { cut: true, ..line }, std.num.min(i + 1, b.len()))
+            }
+            if wrap == .Words && whole is .Some(found) { return found }
+            return (line, i)
+        }
+        line.to = next
+        line.w = w
+        i = next
+    }
+    (line, b.len())
+}
+
+/// Whether there is anything to see from `at` on.
+priv fn label_rest(b: [u8], at: u64) -> bool {
+    let i = label_skip(b, at)
+    while i < b.len() && b[i] == 10u8 { i = label_skip(b, i + 1) }
+    i < b.len()
+}
+/// Whether there is nothing more to see in the line that `at` is in.
+priv fn label_ends(b: [u8], at: u64) -> bool { let i = label_skip(b, at); i >= b.len() || b[i] == 10u8 }
+
+/// The first line alone, not wrapped.
+priv fn label_first<Msg: Copy>(c: Context<Msg>, st: Style, b: [u8], room: f32, ellipsis: bool) -> LabelLine {
+    let (line, next) = label_break(c, st, b, 0u64, room, .Off)
+    if label_rest(b, next) { line.cut = true }
+    if line.cut && ellipsis && label_mark(c, st) is .Some(m) { return label_cut(c, st, b, 0u64, room, m[0..3]) ?? line }
+    line
+}
+
+/// Fills `lines`, of which there is always at least one.`room` and `st` are sound.
+priv fn lay_label<Msg: Copy>(c: Context<Msg>, st: Style, b: [u8], room: f32, o: LabelOptions, mut lines: Vec<LabelLine>) -> LabelSize {
+    lines.clear()
+    let most = if o.max_lines == 0u32 { MOST_LABEL_LINES } else { std.num.min(o.max_lines.to_u64(), MOST_LABEL_LINES) }
+    let mark: Option<[u8; 3]> = if o.ellipsis { label_mark(c, st) } else { .None }
+    let at = 0u64
+    while true {
+        let (line, next) = label_break(c, st, b, at, room, o.wrap)
+        let stuck = next == at && at < b.len()
+        if !stuck || lines.is_empty() { lines.push(line) }
+        at = next
+        let over = stuck || at < b.len() && lines.len() >= most
+        let i = lines.len() - 1
+        if over && label_rest(b, at) { lines[i].cut = true }
+        if lines[i].cut && mark is .Some(m) {
+            if label_cut(c, st, b, lines[i].from, room, m[0..3]) is .Some(ended) { lines[i] = ended }
+        }
+        if over || at >= b.len() { break }
+    }
+    let size = LabelSize { lines: lines.len().to_u32() }
+    for l in lines {
+        size.w = std.f32.max(size.w, l.w)
+        if l.cut { size.truncated = true }
+    }
+    let (_, tall) = measure_label(c.mono, c.fonts, b[0..0], st)
+    size.h = tall * size.lines.to_f32() + px_or_0(o.line_gap) * (size.lines - 1u32).to_f32()
+    size
+}
+
+// -------- in a view --------
+
+/// A width that is no number, or below 0, is 0. One without an end is fine: nothing is too wide for it.
+priv fn label_room<Msg: Copy>(mut v: View<Msg>, key: str, room: f32) -> f32 {
+    if room >= 0.0f32 { return room }
+    tell(mut v.ctx, core.Diagnostic {
+        code: "ui.bad_label_room", path: key.clone(), field: "room", message: "words cannot have this width", expected: "0 or more pixels", actual: "${room}", fix: "check what it is computed from, such as a box less its pad; it counts as 0 until then",
+    })
+    0.0f32
+}
+
+/// Only what the style says of letters, in a size that can be measured.
+priv fn label_letters<Msg: Copy>(mut v: View<Msg>, key: str, st: Style) -> Style {
+    let out = Style { color: st.color, font: st.font, size: st.size, scale: st.scale, text_paint: st.text_paint, ..Style {} }
+    let em = if v.ctx.mono is .Some(_) { 1.0f32 } else if label_builtin(v.ctx, st) { st.scale } else { em_of(st) }
+    if em >= 0.0f32 && std.f32.is_finite(em) { return out }
+    tell(mut v.ctx, core.Diagnostic {
+        code: "ui.bad_label_size", path: key.clone(), field: "style", message: "words cannot have this size", expected: "a finite size, and a scale of 0 or more", actual: "size ${st.size}, scale ${st.scale}", fix: "check what it is computed from; it is that of Style.plain() until then",
+    })
+    Style { size: 0.0f32, scale: Style.plain().scale, ..out }
+}
+
+/// Puts the text where it is measured without a list of its own. Tabs and carriage returns are spaces, so that every byte keeps
+/// its place.
+priv fn push_label<Msg: Copy>(mut v: View<Msg>, words: str) -> u64 {
+    let off = v.ctx.text_buf.len()
+    for i in 0..words.len() {
+        let x = words.byte(i)
+        v.ctx.text_buf.push(if x == 9u8 || x == 13u8 { 32u8 } else { x })
+    }
+    off
+}
+
+/// How wide and high one line is in this view, as `View.text` shows it, without the pad of its style.
+pub fn View.measure_text<Msg: Copy>(mut v: View<Msg>, words: str, style: Style) -> (f32, f32) {
+    let st = label_letters(mut v, "measure_text", style)
+    let (off, _) = push_text(mut v, words)
+    let size = measure_label(v.ctx.mono, v.ctx.fonts, v.ctx.text_buf[off.to_u64()..], st)
+    v.ctx.text_buf.truncate(off.to_u64())
+    size
+}
+
+/// What ends a line that is cut, in the font of `style`: "…", "...", or nothing where the font has neither.
+pub fn View.ellipsis<Msg: Copy>(v: View<Msg>, style: Style) -> str {
+    match label_mark(v.ctx, style) {
+        .Some(m) => if m[0] == 46u8 { "..." } else { "…" },
+        .None => "",
+    }
+}
+
+/// As much of one line as fits into `room` pixels, for those who place their text themselves. It ends at a line break.
+pub fn View.fit_text<Msg: Copy>(mut v: View<Msg>, words: str, style: Style, room: f32, ellipsis: bool = true) -> LabelLine {
+    let (st, wide) = (label_letters(mut v, "fit_text", style), label_room(mut v, "fit_text", room))
+    let off = push_label(mut v, words)
+    let line = label_first(v.ctx, st, v.ctx.text_buf[off..], wide, ellipsis)
+    v.ctx.text_buf.truncate(off)
+    line
+}
+
+/// Where the lines of a text go in `room` pixels, before or without showing it. `lines` gets them, and allocates nothing once it
+/// has its room.
+pub fn View.layout_label<Msg: Copy>(mut v: View<Msg>, words: str, style: Style, room: f32, mut lines: Vec<LabelLine>, options: LabelOptions = LabelOptions {}) -> LabelSize {
+    let (st, wide) = (label_letters(mut v, "layout_label", style), label_room(mut v, "layout_label", room))
+    let off = push_label(mut v, words)
+    let size = lay_label(v.ctx, st, v.ctx.text_buf[off..], wide, options, mut lines)
+    v.ctx.text_buf.truncate(off)
+    size
+}
+
+/// Shows a text in `room` pixels, the pad not counted, and says what became of it. `cfg` is the box around the lines: it hugs them
+/// unless it says otherwise, and its `align` puts them left, in the middle or right. Its height cuts nothing; `max_lines` does.
+/// In `dump_tree` the label is a column with the whole text, and each line in it a text as it shows. Nobody can focus it: put it
+/// in a `pressable` for that.
+pub fn View.label<Msg: Copy>(mut v: View<Msg>, key: str, words: str, room: f32, cfg: Box, mut lines: Vec<LabelLine>, options: LabelOptions = LabelOptions {}) -> LabelSize {
+    check_text_paint(mut v, key, cfg.style)
+    let (st, wide) = (label_letters(mut v, key, cfg.style), label_room(mut v, key, room))
+    let off = push_label(mut v, words)
+    let size = lay_label(v.ctx, st, v.ctx.text_buf[off..], wide, options, mut lines)
+    let id = v.id(key)
+    let _ = open_node(mut v, Node {
+        kind: .Col, id, box_cfg: Box { pad: own_pad(cfg), gap: px_or_0(options.line_gap), ..cfg }, text_off: off.to_u32(), text_len: words.len().to_u32(),
+    })
+    let line_id = v.id("line")
+    for i in 0..lines.len() {
+        let l = lines[i]
+        let (from, len) = (off + l.from, l.to - l.from)
+        if l.ellipsis && label_mark(v.ctx, st) is .Some(m) {
+            // A copy with its ellipsis behind it. The other lines are drawn from the text itself.
+            let at = v.ctx.text_buf.len()
+            for k in from..from + len { let x = v.ctx.text_buf[k]; v.ctx.text_buf.push(x) }
+            for k in 0..3 { v.ctx.text_buf.push(m[k]) }
+            from = at
+            len += 3
+        }
+        let _ = push_node(mut v, Node { kind: .Text, id: caption_id(line_id, i), box_cfg: Box { style: st }, text_off: from.to_u32(), text_len: len.to_u32() })
+    }
+    shut(mut v)
+    size
+}

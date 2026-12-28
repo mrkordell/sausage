@@ -1,0 +1,453 @@
+namespace ui
+
+/// A slash alone, and Ctrl with F.
+priv const SLASH: u32 = 47u32
+priv const LETTER_F: u32 = 102u32
+priv const LETTER_A: u32 = 97u32
+
+/// A page as a game declares it: a button, which has the focus first, a name to write and a search, which may be one seat's.
+priv fn search_frame(mut v: View<StageMsg>, mut kept: Writing, mut name: TextBuf, mut find: SearchState, keys: platform.InputFrame, seats: [SeatNav], typist: u32 = 0u32, enabled: bool = true, owner: Option<u32> = .None) -> (TextEdit, Vec<StageMsg>) {
+    let (msgs, got) = (Vec.new<StageMsg>(), TextEdit.None)
+    v.ctx.writing = kept
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.keyboard(keys, typist)
+    v.col("form", Box { gap: 10.0f32 }) { mut v =>
+        v.button("ok", "OK", Box {}, .A)
+        let _ = v.text_input("name", Box { w: .Fixed(200.0f32) }, mut name)
+        got = v.search("find", Box { w: .Fixed(200.0f32) }, mut find, [SearchShortcut { keycode: SLASH }, SearchShortcut { keycode: LETTER_F, mods: platform.MOD_CTRL }], SearchOptions { placeholder: "Filter", enabled })
+        if owner is .Some(s) { v.own(v.search_id("find"), s) }
+    }
+    v.finish_draws(seats, mut msgs)
+    kept = v.ctx.writing
+    (got, msgs)
+}
+priv fn search_part(part: str) -> u64 { hash_key(hash_key(hash_key(1u64, "form"), "find"), part) }
+priv fn beside_search(key: str) -> u64 { hash_key(hash_key(1u64, "form"), key) }
+/// A key with so many bytes of the frame's text after it.
+priv fn key_before(code: u32, mods: u16, text_after: u8) -> platform.KeyEvent { platform.KeyEvent { text_after, ..held(code, mods) } }
+priv fn has_node(v: View<StageMsg>, id: u64) -> bool { v.dump_tree().nodes.any({ n => n.id == id }) }
+/// Writing in the search, whose text is selected.
+priv fn open_search(mut v: View<StageMsg>, mut kept: Writing, mut name: TextBuf, mut find: SearchState) {
+    let idle = SeatNav { active: true }
+    let _ = search_frame(mut v, mut kept, mut name, mut find, platform.InputFrame {}, [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("", [held(LETTER_F, platform.MOD_CTRL)]), [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, platform.InputFrame {}, [idle])
+}
+
+test "a shortcut opens the search while the pointer moves over a button, and presses nothing" {
+    let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    assert v.ctx.focus[0] == beside_search("ok") && kept.is_idle()
+    let ok = middle(screen_of(v, beside_search("ok")))
+    // The pointer comes to the button in the frame of the slash, whose key is a confirm as well. What was typed after the slash counts.
+    let over = SeatNav { active: true, mouse_x: ok.x, mouse_y: ok.y }
+    let (_, msgs) = search_frame(mut v, mut kept, mut name, mut find, keys_of("/ab", [key_before(SLASH, 0u16, 3u8)]), [SeatNav { confirm: true, down: true, ..over }])
+    assert msgs.is_empty() && v.ctx.hovered == beside_search("ok") && v.ctx.focus[0] == search_part("field") && kept.box_of(0u32) == search_part("field") && v.editing() is .Some(_)
+    // It goes on moving, and the search keeps the focus.
+    for i in 0u32..3u32 {
+        let (got, more) = search_frame(mut v, mut kept, mut name, mut find, none, [SeatNav { mouse_x: ok.x + i.to_f32() + 1.0f32, ..over }])
+        assert more.is_empty() && (got == .Changed) == (i == 0u32) && find.text.text() == "ab" && kept.box_of(0u32) == search_part("field") && v.ctx.focus[0] == search_part("field")
+    }
+    assert v.ctx.faults.is_empty()
+}
+
+test "the key that opened the search writes nothing while it repeats, and writes when it is pressed again" {
+    let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("/", [key_before(SLASH, 0u16, 1u8)]), [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("/", [platform.KeyEvent { repeat: true, ..key_before(SLASH, 0u16, 1u8) }]), [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("a/", [platform.KeyEvent { pressed: false, ..key_before(SLASH, 0u16, 2u8) }, key_before(LETTER_A, 0u16, 2u8), key_before(SLASH, 0u16, 1u8)]), [idle])
+    assert find.text.is_empty()
+    assert search_frame(mut v, mut kept, mut name, mut find, none, [idle]).0 == .Changed && find.text.text() == "a/"
+}
+
+test "a selected text gives way to what is typed or pasted" {
+    let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+    find.text.set("old words")
+    open_search(mut v, mut kept, mut name, mut find)
+    assert find.is_all_selected() && find.text.text() == "old words"
+    // A line break alone is nothing to put in its place.
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("\n", []), [idle])
+    assert search_frame(mut v, mut kept, mut name, mut find, none, [idle]).0 == .None && find.is_all_selected()
+    // Pasted text is typed text, and stays one line.
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("new\nline", []), [idle])
+    assert search_frame(mut v, mut kept, mut name, mut find, none, [idle]).0 == .Changed && find.text.text() == "newline" && !find.is_all_selected()
+    // Each key acts where it came: "x", Ctrl and A, "yz".
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("xyz", [key_before(LETTER_A, platform.MOD_CTRL, 2u8)]), [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    assert find.text.text() == "yz" && find.text.cursor() == 2
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("", [held(LETTER_A, platform.MOD_GUI), held(platform.KEY_BACKSPACE, 0u16)]), [idle])
+    assert search_frame(mut v, mut kept, mut name, mut find, none, [idle]).0 == .Changed && find.text.is_empty() && kept.box_of(0u32) == search_part("field")
+}
+
+test "left lets go of a selection at the beginning, and so does a click" {
+    let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+    find.text.set("bc")
+    open_search(mut v, mut kept, mut name, mut find)
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("a", [key_before(platform.KEY_LEFT, 0u16, 1u8)]), [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    assert find.text.text() == "abc" && find.text.cursor() == 1 && !find.is_all_selected()
+    // The shortcut selects it again from inside.
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("", [held(LETTER_F, platform.MOD_CTRL)]), [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    assert find.is_all_selected()
+    let r = screen_of(v, search_part("field"))
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [mouse_at(r.x + 1.0f32, r.y + r.h * 0.5f32)])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    assert !find.is_all_selected() && find.text.text() == "abc" && find.text.cursor() == 0 && kept.box_of(0u32) == search_part("field")
+}
+
+test "the button at its end empties the search, which the mouse then writes in" {
+    let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    assert !has_node(v, search_part("clear"))
+    find.text.set("abc")
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    let sign = middle(screen_of(v, search_part("clear")))
+    let click = mouse_at(sign.x, sign.y)
+    assert search_frame(mut v, mut kept, mut name, mut find, none, [click]).1.is_empty() && kept.box_of(0u32) == search_part("field") && v.ctx.focus[0] == search_part("field")
+    assert search_frame(mut v, mut kept, mut name, mut find, none, [idle]).0 == .Changed && find.text.is_empty() && !has_node(v, search_part("clear"))
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("z", []), [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    assert find.text.text() == "z"
+    // Letters and a click in one frame: the letters come first. What is typed after the click stays.
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("d", []), [click])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("e", []), [idle])
+    assert find.text.text() == "zd"
+    assert search_frame(mut v, mut kept, mut name, mut find, none, [idle]).0 == .Changed && find.text.text() == "e" && kept.box_of(0u32) == search_part("field")
+}
+
+test "a pad empties the search and stays on it, without writing" {
+    let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+    find.text.set("abc")
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    v.ctx.focus[0] = search_part("field")
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [SeatNav { active: true, right: true }])
+    assert v.ctx.focus[0] == search_part("clear")
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [SeatNav { active: true, confirm: true }])
+    assert search_frame(mut v, mut kept, mut name, mut find, none, [idle]).0 == .Changed && find.text.is_empty()
+    assert v.ctx.focus[0] == search_part("field") && kept.is_idle()
+}
+
+test "Escape and Enter end the search, keep its text, and it opens again" {
+    for (code, want) in [(platform.KEY_ESCAPE, TextEdit.Cancelled), (platform.KEY_ENTER, TextEdit.Submitted)] {
+        let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+        open_search(mut v, mut kept, mut name, mut find)
+        // Their confirm and cancel are nobody's.
+        let (_, msgs) = search_frame(mut v, mut kept, mut name, mut find, keys_of("ab", [held(code, 0u16)]), [idle])
+        assert msgs.is_empty() && search_frame(mut v, mut kept, mut name, mut find, none, [idle]).0 == want
+        assert find.text.text() == "ab" && kept.is_idle() && v.editing() is .None && v.ctx.focus[0] == search_part("field")
+        // Now that nobody writes the slash is a shortcut, and what it finds is selected.
+        let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("/c", [key_before(SLASH, 0u16, 2u8)]), [idle])
+        let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+        assert find.text.text() == "c" && kept.box_of(0u32) == search_part("field")
+    }
+}
+
+test "in another text box a slash is a letter, and Ctrl with F goes to the search" {
+    let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    v.ctx.focus[0] = beside_search("name")
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [SeatNav { active: true, confirm: true }])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("a/", [key_before(LETTER_A, 0u16, 2u8), key_before(SLASH, 0u16, 1u8)]), [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    assert name.text() == "a/" && find.text.is_empty() && kept.box_of(0u32) == beside_search("name")
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("q", [key_before(LETTER_F, platform.MOD_CTRL, 1u8)]), [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    assert name.text() == "a/" && find.text.text() == "q" && kept.box_of(0u32) == search_part("field")
+}
+
+test "a search that is off cannot be opened, written in or emptied" {
+    let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+    find.text.set("abc")
+    let slash = keys_of("/x", [key_before(SLASH, 0u16, 2u8)])
+    for _ in 0..2 { let _ = search_frame(mut v, mut kept, mut name, mut find, slash, [idle], 0u32, false) }
+    assert find.text.text() == "abc" && kept.is_idle() && v.ctx.focus[0] == beside_search("ok") && !has_node(v, search_part("clear"))
+    let r = screen_of(v, search_part("field"))
+    let p = middle(r)
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [mouse_at(p.x, p.y)], 0u32, false)
+    assert kept.is_idle() && v.ctx.focus[0] == beside_search("ok")
+    // It goes off while somebody writes: what waits for it is forgotten.
+    open_search(mut v, mut kept, mut name, mut find)
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("zz", []), [idle])
+    assert search_frame(mut v, mut kept, mut name, mut find, none, [idle], 0u32, false).0 == .None
+    assert find.text.text() == "abc" && !find.is_all_selected() && kept.is_idle() && v.ctx.focus[0] != search_part("field")
+}
+
+/// A search on a page, with a dialog over it that has two buttons and, with `inside`, a search of its own with the same shortcut.
+priv fn covered_search(mut v: View<StageMsg>, mut st: DialogState, mut under: SearchState, mut over: SearchState, inside: bool, keys: platform.InputFrame) -> Vec<StageMsg> {
+    let msgs = Vec.new<StageMsg>()
+    let slash = [SearchShortcut { keycode: SLASH }]
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.keyboard(keys)
+    // The dialog is declared first here: which one is on top does not go by that.
+    v.dialog("ask", true, mut st, .None) { mut v =>
+        v.col("c", Box {}) { mut v =>
+            v.button("yes", "YES", Box {}, .A)
+            v.button("no", "NO", Box {}, .B)
+            if inside { let _ = v.search("find", Box { w: .Fixed(200.0f32) }, mut over, slash) }
+        }
+    }
+    v.col("page", Box {}) { mut v => let _ = v.search("find", Box { w: .Fixed(200.0f32) }, mut under, slash) }
+    v.finish_draws([SeatNav { active: true }], mut msgs)
+    msgs
+}
+
+test "a shortcut does not reach under a dialog, and leaves the focus in it" {
+    let (v, st, under, over, none) = (stage_view(), DialogState {}, SearchState.new(), SearchState.new(), platform.InputFrame {})
+    let slash = keys_of("/a", [key_before(SLASH, 0u16, 2u8)])
+    let no = hash_key(hash_key(hash_key(1u64, "ask"), "c"), "no")
+    let _ = covered_search(mut v, mut st, mut under, mut over, false, none)
+    v.ctx.focus[0] = no
+    assert covered_search(mut v, mut st, mut under, mut over, false, slash).is_empty() && v.ctx.focus[0] == no && v.ctx.writing.is_idle()
+    let _ = covered_search(mut v, mut st, mut under, mut over, false, none)
+    assert under.text.is_empty() && v.ctx.focus[0] == no && v.ctx.faults.is_empty()
+    // One in the dialog has it, also when the page's is declared after it.
+    let _ = covered_search(mut v, mut st, mut under, mut over, true, slash)
+    let _ = covered_search(mut v, mut st, mut under, mut over, true, none)
+    assert over.text.text() == "a" && under.text.is_empty()
+}
+
+test "the seat with the keys opens the search, and another goes on with its own" {
+    let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+    let ok = SeatNav { active: true, confirm: true }
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle, idle], 1u32)
+    let (_, msgs) = search_frame(mut v, mut kept, mut name, mut find, keys_of("/k", [key_before(SLASH, 0u16, 2u8)]), [ok, ok], 1u32)
+    // Only seat 0's confirm is one.
+    assert msgs == [StageMsg.A].to_vec() && v.ctx.sent[0].seat == 0u32 && v.ctx.focus[0] == beside_search("ok") && v.ctx.focus[1] == search_part("field")
+    assert kept.box_of(1u32) == search_part("field") && kept.box_of(0u32) == 0u64
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle, idle], 1u32)
+    assert find.text.text() == "k"
+    // A seat that is not there opens nothing, and one that leaves stops.
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle], 1u32)
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("", [held(SLASH, 0u16)]), [idle], 1u32)
+    assert kept.is_idle() && v.ctx.focus[1] == 0u64
+}
+
+test "an opened search goes through the state of a game, with the letters that wait and its selection" {
+    let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+    find.text.set("old")
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("/n", [key_before(SLASH, 0u16, 2u8)]), [idle])
+    // Reloaded right after the frame of the shortcut: the view is new.
+    let writing = std.json.decode<Writing>(std.json.encode(kept)) ?? Writing {}
+    let back = core.unpack_state<SearchState>(core.pack_state(find)) ?? SearchState.new()
+    let fresh = stage_view()
+    fresh.ctx.focus = v.ctx.focus
+    assert back == find && search_frame(mut fresh, mut writing, mut name, mut back, none, [idle]).0 == .Changed && back.text.text() == "n"
+    // And a selection as text.
+    let _ = search_frame(mut fresh, mut writing, mut name, mut back, keys_of("", [held(LETTER_A, platform.MOD_CTRL)]), [idle])
+    let _ = search_frame(mut fresh, mut writing, mut name, mut back, none, [idle])
+    assert (std.json.decode<SearchState>(std.json.encode(back)) ?? SearchState.new()).is_all_selected()
+}
+
+/// A plain text box that the game opens for `seat`, by `id` or by its own. `other` is what seat 1 does.
+priv fn begun_frame(mut v: View<StageMsg>, mut name: TextBuf, keys: platform.InputFrame, nav: SeatNav, begin: Option<(u64, u32)>, other: SeatNav = SeatNav { active: true }) -> (bool, TextEdit, Vec<StageMsg>) {
+    let (msgs, began, got) = (Vec.new<StageMsg>(), false, TextEdit.None)
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.keyboard(keys)
+    v.col("form", Box { gap: 10.0f32 }) { mut v =>
+        v.button("ok", "OK", Box {}, .A)
+        got = v.text_input("name", Box { w: .Fixed(200.0f32) }, mut name)
+        if begin is .Some((id, seat)) { began = v.begin_writing(if id == 0u64 { v.id("name") } else { id }, seat) }
+    }
+    v.finish_draws([nav, other], mut msgs)
+    (began, got, msgs)
+}
+
+test "a game opens any text box by its id, and is told when it cannot" {
+    let (v, name, none, idle) = (stage_view(), TextBuf {}, platform.InputFrame {}, SeatNav { active: true })
+    let _ = begun_frame(mut v, mut name, none, idle, .None)
+    // What was typed before is not the box's, and the confirm is not the button's.
+    let (began, _, msgs) = begun_frame(mut v, mut name, keys_of("zz", []), SeatNav { active: true, confirm: true }, .Some((0u64, 0u32)))
+    assert began && msgs.is_empty() && v.ctx.writing.box_of(0u32) == beside_search("name") && v.ctx.focus[0] == beside_search("name")
+    let _ = begun_frame(mut v, mut name, keys_of("ab", [held(LETTER_A, platform.MOD_CTRL), held(platform.KEY_BACKSPACE, 0u16)]), idle, .None)
+    // An ordinary box selects nothing.
+    assert begun_frame(mut v, mut name, none, idle, .None).1 == .Changed && name.text() == "a" && v.ctx.faults.is_empty()
+    let _ = begun_frame(mut v, mut name, keys_of("", [held(platform.KEY_ESCAPE, 0u16)]), idle, .None)
+    let _ = begun_frame(mut v, mut name, none, idle, .None)
+    // A button, nothing at all, a seat that is none, and one without the keys.
+    for (id, seat, code, found) in [(beside_search("ok"), 0u32, "ui.no_text_box", false), (77u64, 0u32, "ui.no_text_box", false), (0u64, 9u32, "ui.bad_seat", false), (0u64, 1u32, "ui.no_keyboard", true)] {
+        let focus = v.ctx.focus
+        assert begun_frame(mut v, mut name, none, idle, .Some((id, seat))).0 == found && has_fault(v, code)
+        assert v.ctx.writing.is_idle() && v.ctx.focus == focus
+    }
+}
+
+test "a shortcut without a key is told, and a capital letter is the small one" {
+    let (v, find, msgs, idle) = (stage_view(), SearchState.new(), Vec.new<StageMsg>(), SeatNav { active: true })
+    for (code, told) in [(0u32, true), (70u32, false)] {
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        v.keyboard(keys_of("", [held(0u32, platform.MOD_CTRL), held(LETTER_F, platform.MOD_CTRL)]))
+        let _ = v.search("find", Box { w: .Fixed(200.0f32) }, mut find, [SearchShortcut { keycode: code, mods: platform.MOD_CTRL }])
+        let id = v.search_id("find")
+        v.finish_draws([idle], mut msgs)
+        assert has_fault(v, "ui.bad_shortcut") == told && (v.ctx.writing.box_of(0u32) == id) != told
+    }
+}
+
+// -------- What review found --------
+
+test "a shortcut denied to one seat leaves the cursor and selection of the seat that writes" {
+    let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+    let (mine, ctrl_f) = (Option.Some(0u32), keys_of("", [held(LETTER_F, platform.MOD_CTRL)]))
+    find.text.set("old words")
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle, idle], 0u32, true, mine)
+    let r = screen_of(v, search_part("field"))
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [mouse_at(r.x + 1.0f32, r.y + r.h * 0.5f32), idle], 0u32, true, mine)
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle, idle], 0u32, true, mine)
+    assert kept.box_of(0u32) == search_part("field") && find.text.cursor() == 0 && !find.is_all_selected()
+    // The keys are seat 1's for a frame, which may not go there.
+    let _ = search_frame(mut v, mut kept, mut name, mut find, ctrl_f, [idle, idle], 1u32, true, mine)
+    assert kept.box_of(1u32) == 0u64 && kept.box_of(0u32) == search_part("field") && v.ctx.focus[1] == beside_search("ok")
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("x", []), [idle, idle], 0u32, true, mine)
+    assert find.text.cursor() == 0 && !find.is_all_selected()
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle, idle], 0u32, true, mine)
+    assert find.text.text() == "xold words" && find.text.cursor() == 1
+    // What seat 0 selected itself stays selected.
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("", [held(LETTER_A, platform.MOD_CTRL)]), [idle, idle], 0u32, true, mine)
+    let _ = search_frame(mut v, mut kept, mut name, mut find, ctrl_f, [idle, idle], 1u32, true, mine)
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("z", []), [idle, idle], 0u32, true, mine)
+    assert find.is_all_selected() && find.text.text() == "xold words"
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle, idle], 0u32, true, mine)
+    assert find.text.text() == "z"
+}
+
+/// Two searches with one shortcut. With `begin_a` the game opens the first.
+priv fn twin_search(mut v: View<StageMsg>, mut a: SearchState, mut b: SearchState, keys: platform.InputFrame, nav: SeatNav = SeatNav { active: true }, begin_a: bool = false) {
+    let (msgs, ctrl_f) = (Vec.new<StageMsg>(), [SearchShortcut { keycode: LETTER_F, mods: platform.MOD_CTRL }])
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.keyboard(keys)
+    let _ = v.search("a", Box { w: .Fixed(200.0f32), h: .Fixed(30.0f32) }, mut a, ctrl_f)
+    let _ = v.search("b", Box { w: .Fixed(200.0f32), h: .Fixed(30.0f32) }, mut b, ctrl_f)
+    if begin_a { let _ = v.begin_writing(v.search_id("a"), 0u32) }
+    v.finish_draws([nav], mut msgs)
+}
+priv fn twin_part(key: str) -> u64 { hash_key(hash_key(1u64, key), "field") }
+
+test "of two searches with one shortcut the last has it, also while a seat writes in either" {
+    let (v, a, b, none, ctrl_f) = (stage_view(), SearchState.new(), SearchState.new(), platform.InputFrame {}, keys_of("", [held(LETTER_F, platform.MOD_CTRL)]))
+    a.text.set("alpha")
+    b.text.set("beta")
+    twin_search(mut v, mut a, mut b, none)
+    twin_search(mut v, mut a, mut b, ctrl_f)
+    twin_search(mut v, mut a, mut b, keys_of("x", [platform.KeyEvent { pressed: false, ..key_before(LETTER_F, platform.MOD_CTRL, 1u8) }]))
+    assert v.ctx.writing.box_of(0u32) == twin_part("b") && b.is_all_selected()
+    // Pressed anew it stays there, after the "y" before it, and selects for the "q" after it.
+    twin_search(mut v, mut a, mut b, keys_of("yq", [key_before(LETTER_F, platform.MOD_CTRL, 1u8)]))
+    assert v.ctx.writing.box_of(0u32) == twin_part("b") && v.ctx.focus[0] == twin_part("b") && b.text.text() == "x"
+    twin_search(mut v, mut a, mut b, none)
+    assert b.text.text() == "q" && a.text.text() == "alpha" && !a.is_all_selected()
+    // The game's own word counts for more than the key.
+    twin_search(mut v, mut a, mut b, ctrl_f, SeatNav { active: true }, true)
+    assert v.ctx.writing.box_of(0u32) == twin_part("a")
+    // From the first the key goes to the last.
+    twin_search(mut v, mut a, mut b, ctrl_f)
+    twin_search(mut v, mut a, mut b, none)
+    assert v.ctx.writing.box_of(0u32) == twin_part("b") && b.is_all_selected() && !a.is_all_selected()
+}
+
+test "a click in the frame in which a game opens a text box presses nothing, and other seats go on" {
+    let (v, name, none, idle, ok) = (stage_view(), TextBuf {}, platform.InputFrame {}, SeatNav { active: true }, SeatNav { active: true, confirm: true })
+    let _ = begun_frame(mut v, mut name, none, idle, .None)
+    let p = middle(screen_of(v, beside_search("ok")))
+    let click = mouse_at(p.x, p.y)
+    for keys in [none, keys_of("zz", [])] {
+        let (began, _, msgs) = begun_frame(mut v, mut name, keys, click, .Some((0u64, 0u32)), ok)
+        // The confirm is seat 1's.
+        assert began && msgs == [StageMsg.A].to_vec() && v.ctx.sent[0].seat == 1u32
+        assert v.ctx.hovered == beside_search("ok") && v.ctx.focus[0] == beside_search("name") && v.ctx.writing.box_of(0u32) == beside_search("name")
+        // Nor does it come later.
+        assert begun_frame(mut v, mut name, none, idle, .None).2.is_empty() && v.ctx.writing.box_of(0u32) == beside_search("name")
+        // Asked for again while the seat writes there.
+        assert begun_frame(mut v, mut name, none, click, .Some((0u64, 0u32))).2.is_empty() && v.ctx.writing.box_of(0u32) == beside_search("name")
+        // Any other click is one.
+        assert begun_frame(mut v, mut name, none, click, .None).2 == [StageMsg.A].to_vec() && v.ctx.writing.box_of(0u32) == 0u64
+    }
+}
+
+test "a click is lost to a shortcut of its own seat only" {
+    for typist in [0u32, 1u32] {
+        let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+        let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle, idle], typist)
+        let p = middle(screen_of(v, beside_search("ok")))
+        let (_, msgs) = search_frame(mut v, mut kept, mut name, mut find, keys_of("", [held(LETTER_F, platform.MOD_CTRL)]), [mouse_at(p.x, p.y), idle], typist)
+        assert msgs.len() == typist.to_u64() && v.ctx.hovered == beside_search("ok") && kept.box_of(typist) == search_part("field")
+    }
+}
+
+test "what was written in another box before a shortcut stays there, and the shortcut waits to be pressed again" {
+    let (v, kept, name, find, none, idle) = (stage_view(), Writing {}, TextBuf {}, SearchState.new(), platform.InputFrame {}, SeatNav { active: true })
+    let ctrl_f = held(LETTER_F, platform.MOD_CTRL)
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    v.ctx.focus[0] = beside_search("name")
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [SeatNav { active: true, confirm: true }])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("xy", [key_before(LETTER_F, platform.MOD_CTRL, 1u8)]), [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    assert name.text() == "xy" && find.text.is_empty() && kept.box_of(0u32) == beside_search("name")
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("", [held(platform.KEY_BACKSPACE, 0u16), ctrl_f]), [idle])
+    let _ = search_frame(mut v, mut kept, mut name, mut find, none, [idle])
+    assert name.text() == "x" && kept.box_of(0u32) == beside_search("name")
+    // Ctrl itself, as SDL has its left one, does nothing in a box.
+    let _ = search_frame(mut v, mut kept, mut name, mut find, keys_of("", [held(0x400000E0u32, platform.MOD_CTRL), ctrl_f]), [idle])
+    assert name.text() == "x" && kept.box_of(0u32) == search_part("field")
+}
+
+/// Where the node with this id lies in the frame, 0 for none.
+priv fn search_node_at(v: View<StageMsg>, id: u64) -> u64 {
+    for i in 0..v.ctx.nodes.len() { if v.ctx.nodes[i].id == id { return i } }
+    0u64
+}
+/// Whether the clear button `clear` names the node of the text box `field`, which seat 0 may write in and which a press empties.
+priv fn clears_field(v: View<StageMsg>, clear: u64, field: u64) -> bool {
+    let (from, to) = (search_node_at(v, clear), search_node_at(v, field))
+    if to == 0u64 || to >= from || v.ctx.nodes[from].kind != .Button || v.ctx.nodes[to].kind != .TextInput { return false }
+    let .Some(i) = find_open(v.ctx, field, 0) else { return false }
+    v.ctx.nodes[from].extra.to_u64() == to && v.ctx.focus_items[i].edits && v.ctx.focus_items[i].node_idx == to && v.ctx.focus_items[v.ctx.nodes[from].focus_idx.to_u64()].erases == field
+}
+
+test "the clear button names the node of its own text box, also when that moves up in the next frame" {
+    // Beside another text box and an ordinary button, which names nothing.
+    let (page, kept, name, find) = (stage_view(), Writing {}, TextBuf {}, SearchState.new())
+    name.set("name")
+    find.text.set("abc")
+    let _ = search_frame(mut page, mut kept, mut name, mut find, platform.InputFrame {}, [SeatNav { active: true }])
+    assert clears_field(page, search_part("clear"), search_part("field")) && page.ctx.nodes[search_node_at(page, beside_search("ok"))].extra == 0u32
+    // Two searches: each has its own.
+    let (v, a, b, none) = (stage_view(), SearchState.new(), SearchState.new(), platform.InputFrame {})
+    let (clear_a, clear_b) = (hash_key(hash_key(1u64, "a"), "clear"), hash_key(hash_key(1u64, "b"), "clear"))
+    a.text.set("alpha")
+    b.text.set("beta")
+    twin_search(mut v, mut a, mut b, none)
+    assert clears_field(v, clear_a, twin_part("a")) && clears_field(v, clear_b, twin_part("b"))
+    // A press empties the first, whose button goes: the nodes behind it move up. The two lie on each other, so it is by confirm.
+    let before = search_node_at(v, twin_part("b"))
+    v.ctx.focus[0] = clear_a
+    twin_search(mut v, mut a, mut b, none, SeatNav { active: true, confirm: true })
+    twin_search(mut v, mut a, mut b, none)
+    assert a.text.is_empty() && b.text.text() == "beta" && !has_node(v, clear_a)
+    assert search_node_at(v, twin_part("b")) < before && clears_field(v, clear_b, twin_part("b"))
+}
+
+priv fn steady_search(mut v: View<StageMsg>, mut kept: Writing, mut find: SearchState, keys: platform.InputFrame, seats: [SeatNav], mut msgs: Vec<StageMsg>) -> TextEdit {
+    v.ctx.writing = kept
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.keyboard(keys)
+    let got = v.search("find", Box { w: .Fixed(200.0f32) }, mut find, [SearchShortcut { keycode: SLASH }], SearchOptions { placeholder: "Filter" })
+    v.finish_draws(seats, mut msgs)
+    kept = v.ctx.writing
+    got
+}
+@budget(max_heap_allocs: 0)
+priv fn budgeted_search(mut v: View<StageMsg>, mut kept: Writing, mut find: SearchState, keys: platform.InputFrame, seats: [SeatNav], mut msgs: Vec<StageMsg>) -> TextEdit { steady_search(mut v, mut kept, mut find, keys, seats, mut msgs) }
+
+test "a search allocates nothing once it runs, also while its text is selected and replaced" {
+    let (v, kept, find, msgs, idle) = (stage_view(), Writing {}, SearchState.with_capacity(64), Vec.with_capacity<StageMsg>(4), SeatNav { active: true })
+    let (slash, again) = (keys_of("", [held(SLASH, 0u16)]), keys_of("abc", [key_before(LETTER_A, platform.MOD_CTRL, 2u8)]))
+    let _ = steady_search(mut v, mut kept, mut find, slash, [idle], mut msgs)
+    for _ in 0..4 { let _ = steady_search(mut v, mut kept, mut find, again, [idle], mut msgs) }
+    for _ in 0..4 { assert budgeted_search(mut v, mut kept, mut find, again, [idle], mut msgs) == .Changed }
+    // "a" goes to the end of what was there, then all of it is selected and "bc" takes its place.
+    assert find.text.text() == "bc" && kept.box_of(0u32) == search_part_alone() && v.ctx.faults.is_empty()
+}
+priv fn search_part_alone() -> u64 { hash_key(hash_key(1u64, "find"), "field") }
