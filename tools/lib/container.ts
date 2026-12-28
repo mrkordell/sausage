@@ -17,11 +17,13 @@ function image(root: string, stage: string): string {
  * The commit that is checked out, and nothing else of this machine: a copy of it is what the containers see. The first one builds the
  * native libraries and the archive, and the second, which has no tool that built them, installs it and makes games. `out` gets
  * the archive. What was compiled stays in build/release-cache, for as long as the image is the same.
+ *
+ * `only` does one of the two: "make" leaves the archive in `out` untried, and "try" takes the one that is there.
  */
-export function inContainer(root: string, out: string): void {
+export function inContainer(root: string, out: string, only?: "make" | "try"): void {
   if (TARGET !== "linux-x86_64") throw new Error(`the container is for linux-x86_64, and this is ${TARGET}`);
   if (capture(["git", "status", "--porcelain"], root) !== "") throw new Error("the checkout has changes that are in no commit, and the container gets only the commit");
-  const [maker, player] = [image(root, "maker"), image(root, "player")];
+  const maker = image(root, "maker");
   const cacheRoot = join(root, "build/release-cache");
   const cache = join(cacheRoot, maker.replace("sha256:", "").slice(0, 12));
   const home = join(cache, "home");
@@ -50,11 +52,12 @@ export function inContainer(root: string, out: string): void {
       "--env", "HOME=/home/maker", "--env", "BLOOD_CACHE_MAX_GB=40", id, ...cmd,
     ], { echo: true });
     inside(maker, home, "bun", "tools/build_deps.ts", "--with", "voice");
-    inside(maker, home, "bun", "tools/release.ts", "package", "--out", "/out");
+    if (only !== "try") inside(maker, home, "bun", "tools/release.ts", "package", "--out", "/out");
+    if (only === "make") return;
     mkdirSync(fresh, { recursive: true, mode: 0o700 });
     const file = archiveName(readFileSync(join(work, "VERSION"), "utf8").trim(), TARGET);
     // Its software driver for Vulkan is too old to draw without a window: run `verify` once more outside.
-    inside(player, fresh, "bun", "tools/release.ts", "verify", `/out/${file}`, "--no-gpu");
+    inside(image(root, "player"), fresh, "bun", "tools/release.ts", "verify", `/out/${file}`, "--no-gpu");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

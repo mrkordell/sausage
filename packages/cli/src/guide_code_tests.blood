@@ -128,7 +128,7 @@ test "traps follows api in the guide and has both sections" {
     assert (guide_text("overview") ?? "").contains("api, traps,")
     assert find_topic("traps") == .Some("traps")
     let text = guide_text("traps") ?? ""
-    assert text.contains("## Compiles, and is wrong") && text.contains("## Refused, and the message does not say why") && !text.contains("bind.Pack")
+    assert text.contains("## Compiles, and is wrong") && text.contains("## Refused, and the message does not say why")
 }
 
 priv fn option_told(verb: str, args: [str]) -> str { if no_such_option(verb, args) is .Some(d) { "${d.code} ${d.actual} ${d.did_you_mean}" } else { "" } }

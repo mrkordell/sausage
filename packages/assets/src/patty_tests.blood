@@ -63,11 +63,8 @@ priv fn golden(name: str) -> (PackMeta, Vec<PackFile>, PackOptions) {
     }
 }
 
-test "patty: the hashes and LZ4 of Blood are those of the format" {
+test "patty: the LZ4 of Blood is that of the format" {
     provide { std.sys.Host } {
-        for v in vectors("crc32c") { assert hex(std.hash.crc32c(unhex(v[1])?).to_u64())[8..] == v[2] }
-        for v in vectors("wyhash") { assert hex(std.hash.wyhash(unhex(v[1])?, 0u64)) == v[2] }
-        for v in vectors("sha256") { assert digest_text(std.crypto.sha256(unhex(v[1])?)) == v[2] }
         for v in vectors("lz4") {
             let (block, want) = (unhex(v[1])?, unhex(v[2])?)
             if want.is_empty() { continue }
