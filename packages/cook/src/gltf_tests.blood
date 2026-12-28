@@ -69,12 +69,12 @@ test "a grid of more than 65535 vertices keeps all its triangles" {
 }
 
 test "strips and fans are the triangles they show, and points are left out" {
-    for (mode, last) in [(5u32, 3u64), (6u32, 0u64)] {
+    for mode in [5u32, 6u32] {
         let m = GltfMaker {}
         let at = m.reals("VEC3", if mode == 5u32 { [0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32] } else { [0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32] })
         let c = cook_glb(m.glb("\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"mode\":${mode},\"attributes\":{\"POSITION\":${at}}},{\"mode\":0,\"attributes\":{\"POSITION\":${at}}}]}]"))?
         let b = part(c, "")
-        assert last < 4 && word_at(b, 2) == 6u32 && is_at(front(b, 0), core.V3 { z: 1.0f32 }) && is_at(front(b, 1), core.V3 { z: 1.0f32 }) && told(c) == ["gltf.no_normals", "gltf.no_surface"].to_vec()
+        assert word_at(b, 2) == 6u32 && is_at(front(b, 0), core.V3 { z: 1.0f32 }) && is_at(front(b, 1), core.V3 { z: 1.0f32 }) && told(c) == ["gltf.no_normals", "gltf.no_surface"].to_vec()
     }
 }
 

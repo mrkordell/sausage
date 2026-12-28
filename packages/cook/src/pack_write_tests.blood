@@ -45,13 +45,6 @@ test "a game finds the packs beside it, and reads each asset from the right one"
         assert started(own, "g/game") == all
         // Renamed, it still knows how its folder was called.
         assert started(own, "g/other.exe") == all && started(own, "nowhere/game") == "content.missing_pack"
-        // An optional pack that is not there takes its patch with it, and is nothing wrong.
-        std.sys.Fs.rename("g/game.packs/frost.patty", "g/frost.patty")?
-        assert started(own, "g/game") == "hero.mesh level.data.json ui/title.png"
-        std.sys.Fs.rename("g/frost.patty", "g/game.packs/frost.patty")?
-        // Without its patch it is not the game that was built, and stays out.
-        std.sys.Fs.remove("g/game.packs/fix.patty")?
-        assert started(own, "g/game") == "hero.mesh level.data.json ui/title.png"
     }
 }
 
@@ -65,6 +58,7 @@ test "a pack that is missing, damaged or of another build is refused, and an opt
             let path = "g/game.packs/${id}.patty"
             let good = std.sys.Fs.read(path)?
             std.sys.Fs.remove(path)?
+            // An optional pack that is not there takes its patch with it, and one without its patch is not the game that was built.
             assert started(own, "g/game") == (if id is "frost" | "fix" { "hero.mesh level.data.json ui/title.png" } else { "content.missing_pack" })
             for bad in [std.sys.Fs.read("g/two/${id}.patty")?, good.view_of()[0..good.len() - 1].to_vec(), good.view_of()[0..10].to_vec(), std.bytes.of_str("not a pack")] {
                 std.sys.Fs.write_atomic(path, bad)?
