@@ -1,6 +1,6 @@
 # Sausage — Architecture & Principles Specification
 
-- **Project:** `precogg/sausage` (Blood Sausage)
+- **Project:** `precogg/sausage`
 - **Status:** Living Architecture Specification (pre-alpha `0.0.1`)
 - **Updated:** 2026-12-27
 - **Reference Games:** [`games/ragball`](../games/ragball/README.md) (active-ragdoll multiplayer) and [`examples/fireflies`](../examples/fireflies/README.md) (starter spine)
