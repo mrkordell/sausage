@@ -153,50 +153,78 @@ jobs:
           path: dist
           if-no-files-found: error
 
-  # What AGENTS.md asks for before a release, but for dev_proof, which runs elsewhere.
-  suite:
-    name: Suite (${{ matrix.shard }})
+  # What AGENTS.md asks for before a release, but for dev_proof, which runs elsewhere. The tests are in `suite`, all else is here.
+  checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
+    timeout-minutes: 60
     steps:
       - *checkout
       - *bun
       - *tools
-      - run: sudo apt-get install -y ninja-build ffmpeg libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxtst-dev libxkbcommon-dev libwayland-dev libegl-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+      - &headers
+        run: sudo apt-get install -y ninja-build ffmpeg libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxtst-dev libxkbcommon-dev libwayland-dev libegl-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
       - *native-key
       - *native-restore
       - run: bun tools/build_deps.ts --with voice
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        if: matrix.shard == 0 && steps.native-cache.outputs.cache-hit != 'true'
+        if: steps.native-cache.outputs.cache-hit != 'true'
         with: *native-save
       - run: blood pkg fetch
       - run: blood check
-        if: matrix.shard == 0
       - run: blood lint
-        if: matrix.shard == 0
-      - run: bun tools/test_shard.ts "$TEST_SHARD" 4
+      - run: bun tools/check_adrs.ts
+      - run: blood build packages/cli -o build/sausage
+      - run: bun test ./tools/
+      - run: bun site/build.ts
+      - run: cd games/ragball && ../../build/sausage test
+
+  suite:
+    name: Suite (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    env:
+      SHARDS: 6
+    steps:
+      - *checkout
+      - *bun
+      - *tools
+      - *headers
+      - *native-key
+      - *native-restore
+      - run: bun tools/build_deps.ts --with voice
+      # What Blood compiled for this part, from the last run. Every test still runs: BLOOD_NO_VERDICT_CACHE reads no old verdict,
+      # and none is kept.
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        id: compiled
+        with:
+          path: build/test-db
+          key: release-tests-${{ env.BLOOD }}-${{ matrix.shard }}of${{ env.SHARDS }}-${{ hashFiles('workspace.blood', 'package.lock', 'packages/**', 'examples/**', 'shaders/**', 'tools/test_shard.ts') }}
+          restore-keys: release-tests-${{ env.BLOOD }}-${{ matrix.shard }}of${{ env.SHARDS }}-
+      - run: blood pkg fetch
+      - run: bun tools/test_shard.ts "$TEST_SHARD" "$SHARDS"
         env:
           TEST_SHARD: ${{ matrix.shard }}
+          TEST_DB: build/test-db
           BLOOD_NO_VERDICT_CACHE: '1'
           # The renderer suites use software Vulkan on these runners.
-          BLOOD_TEST_TIMEOUT_MS: '60000'
-      - run: bun tools/check_adrs.ts
-        if: matrix.shard == 0
-      - run: blood build packages/cli -o build/sausage
-        if: matrix.shard == 0
-      - run: bun test ./tools/
-        if: matrix.shard == 0
-      - run: bun site/build.ts
-        if: matrix.shard == 0
-      - run: cd games/ragball && ../../build/sausage test
-        if: matrix.shard == 0
+          BLOOD_TEST_TIMEOUT_MS: '120000'
+      # It grows with each change, and begins anew when it is larger than what it saves.
+      - if: ${{ !cancelled() && steps.compiled.outputs.cache-hit != 'true' }}
+        run: |
+          rm -rf build/test-db/k2-verdicts
+          if [ "$(du -sm build/test-db | cut -f1)" -gt 1500 ]; then rm -rf build/test-db/*; fi
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        if: ${{ !cancelled() && steps.compiled.outputs.cache-hit != 'true' }}
+        with:
+          path: build/test-db
+          key: ${{ steps.compiled.outputs.cache-primary-key }}
 
   publish:
-    needs: [linux, play, windows, suite]
+    needs: [linux, play, windows, checks, suite]
     if: github.event_name == 'push' && vars.SAUSAGE_PUBLIC == 'yes'
     runs-on: ubuntu-24.04
     environment: release
