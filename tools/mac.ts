@@ -41,6 +41,9 @@ function onMac(): void {
   process.env.PATH = [...PATHS, process.env.PATH].join(delimiter);
 }
 
+/** Where a program is. Bun itself looks only in the PATH that it was started with, and ends the script when nothing is there. */
+const find = (name: string) => Bun.which(name, { PATH: process.env.PATH });
+
 async function fetchChecked(url: string, sha256: string, to: string): Promise<void> {
   console.log(`fetching ${url}`);
   const answer = await fetch(url);
@@ -58,13 +61,13 @@ async function setup(): Promise<void> {
   if (!capture(["xcrun", "--find", "clang"])) fail("Apple's command line tools are missing: run `xcode-select --install` at the Mac's desktop");
   mkdirSync(TOOLS, { recursive: true });
 
-  if (!capture(["cmake", "--version"])) {
+  if (!find("cmake")) {
     const archive = join(TOOLS, "cmake.tar.gz");
     await fetchChecked(`https://github.com/Kitware/CMake/releases/download/v${CMAKE}/cmake-${CMAKE}-macos-universal.tar.gz`, CMAKE_SHA256, archive);
     run(["tar", "-xzf", archive, "-C", TOOLS]);
     rmSync(archive);
   }
-  if (!capture(["ninja", "--version"])) {
+  if (!find("ninja")) {
     const archive = join(TOOLS, "ninja.zip");
     await fetchChecked(`https://github.com/ninja-build/ninja/releases/download/v${NINJA}/ninja-mac.zip`, NINJA_SHA256, archive);
     run(["unzip", "-qo", archive, "-d", TOOLS]);
@@ -78,7 +81,10 @@ async function setup(): Promise<void> {
     run(["tar", "-xzf", archive, "-C", BLOOD_HOME]);
     rmSync(archive);
   }
-  for (const tool of ["clang", "cmake", "ninja", "blood"]) console.log(`${tool}: ${capture([tool, "--version"], ROOT)?.split("\n")[0] ?? fail(`${tool} does not start`)}`);
+  for (const tool of ["clang", "cmake", "ninja", "blood"]) {
+    const version = capture([find(tool) ?? fail(`${tool} is not in ${process.env.PATH}`), "--version"], ROOT);
+    console.log(`${tool}: ${version?.split("\n")[0] ?? fail(`${tool} does not start`)}`);
+  }
   if (process.env.GITHUB_PATH) appendFileSync(process.env.GITHUB_PATH, `${PATHS.join("\n")}\n`);
   else console.log(`\nFor a shell of your own:\nexport PATH="${PATHS.join(":")}:$PATH"`);
 }
@@ -116,7 +122,7 @@ function execute(step: Step, log: string, deadline: number): Promise<string | un
   appendFileSync(log, `+ ${shown}\n`);
   const out = openSync(log, "a");
   return new Promise((done) => {
-    const child = spawn(step.cmd[0], step.cmd.slice(1), {
+    const child = spawn(find(step.cmd[0]) ?? step.cmd[0], step.cmd.slice(1), {
       cwd: join(ROOT, step.cwd ?? "."), stdio: ["ignore", out, out], detached: true, // a group of its own, to end all of it
       env: { ...process.env, SDL_AUDIO_DRIVER: "dummy", SAUSAGE_HOME: ROOT, ...step.env },
     });
