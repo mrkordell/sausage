@@ -19,7 +19,7 @@
  * DLC and the Workshop (ADR 0089, slice 5) come from [D] alone: partner.steamgames.com/doc/api/{ISteamApps,ISteamUGC},
  * doc/store/application/dlc and doc/features/workshop/implementation. What [D] does not say, the check with the real SDK 1.65
  * confirmed: the callback ids, how their structs are packed, and the interface versions (ISteamApps 9, ISteamUGC 21).
- * A library that lacks one of their functions still opens; it only has no DLC, or no Workshop.
+ * A library that lacks one of their functions still opens; it only has no DLC, or no Workshop. GetCurrentGameLanguage is the same.
  *
  * Valve packs callback structs to 4 bytes on Linux and macOS and to 8 on Windows (VALVE_CALLBACK_PACK_SMALL / _LARGE,
  * [G] steamnetworkingtypes.h). The asserts hold each struct to the sizes [R] gives for each platform. Only 64-bit
@@ -476,6 +476,10 @@ typedef struct SgISteamUGC SgISteamUGC;
     X(bool, SteamAPI_ISteamApps_BIsDlcInstalled, (SgISteamApps *self, uint32_t app)) \
     X(void, SteamAPI_ISteamApps_InstallDLC, (SgISteamApps *self, uint32_t app)) \
     X(bool, SteamAPI_ISteamApps_GetDlcDownloadProgress, (SgISteamApps *self, uint32_t app, uint64_t *downloaded, uint64_t *total))
+
+/* Of ISteamApps too, and apart: a library that lacks it still has DLC, and one that lacks DLC still has this. */
+#define SG_STEAM_LANGUAGE_FUNCTIONS(X) \
+    X(const char *, SteamAPI_ISteamApps_GetCurrentGameLanguage, (SgISteamApps *self))
 
 #define SG_STEAM_UGC_FUNCTIONS(X) \
     X(uint32_t, SteamAPI_ISteamUGC_GetNumSubscribedItems, (SgISteamUGC *self, bool include_disabled)) \

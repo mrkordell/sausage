@@ -4,7 +4,7 @@
 ///     for m in msgs { let done = options_ui.update(mut session, m) }
 ///
 /// `v` is a `ui.View<options_ui.Msg>`: a game with messages of its own keeps a second view for this, as the menu is alone
-/// on the screen. Every seat can use it. Draw it inside `View.anchor` to place it, and inside `View.pane` to
+/// on the screen. Its own words are English until `PanelOptions.words` has others, which `Words.from_kit` makes. Every seat can use it. Draw it inside `View.anchor` to place it, and inside `View.pane` to
 /// give it to one seat.
 namespace options_ui
 
@@ -78,6 +78,80 @@ pub fn update_now<G: options.Schema>(mut s: options.Session<G>, m: Msg) -> Done 
     if done == .Nothing && !s.rebinding() { update(mut s, .Apply) } else { done }
 }
 
+/// What the panel itself says, beside the labels of the options. The defaults are English.
+@derive(Eq)
+pub struct Words {
+    pub rebind_prompt: str = "Press a key or a button"
+    pub rebind_cancel: str = "Escape: leave it as it is"
+    /// The seconds that are left come after it.
+    pub confirm_question: str = "Keep these changes? Undone in"
+    pub keep: str = "Keep"
+    pub undo: str = "Undo"
+    pub apply: str = "Apply"
+    pub revert: str = "Revert"
+    pub defaults: str = "Defaults"
+    /// Under an option that only counts then.
+    pub restart_required: str = "After a restart"
+    /// On the small buttons of a row, as are the next two.
+    pub bind_set: str = "Set"
+    pub bind_clear: str = "X"
+    pub action_go: str = "Go"
+}
+pub fn Words.english() -> Words { Words {} }
+
+/// Each with its key in a game's languages, as `options.apply`.
+pub fn Words.keyed(w: Words) -> Vec<(str, str)> {
+    [
+        ("options.rebind_prompt", w.rebind_prompt.clone()),
+        ("options.rebind_cancel", w.rebind_cancel.clone()),
+        ("options.confirm_question", w.confirm_question.clone()),
+        ("options.keep", w.keep.clone()),
+        ("options.undo", w.undo.clone()),
+        ("options.apply", w.apply.clone()),
+        ("options.revert", w.revert.clone()),
+        ("options.defaults", w.defaults.clone()),
+        ("options.restart_required", w.restart_required.clone()),
+        ("options.bind_set", w.bind_set.clone()),
+        ("options.bind_clear", w.bind_clear.clone()),
+        ("options.action_go", w.action_go.clone()),
+    ]
+}
+
+/// Gives the kit the words that its base language lacks, in English. A game's own text for a key comes before these, and its other
+/// languages need only the keys. Again after the game loads its languages anew.
+pub fn install(mut kit: text.Kit) {
+    let base: text.Locale = if kit.catalog.locale(kit.catalog.base) is .Some(l) { l.to_owned() } else { text.Locale.new(kit.catalog.base) }
+    let added = false
+    for (key, source) in Words.english().keyed() {
+        if base.get_view(key) is .Some(_) { continue }
+        base.set(key, source)
+        added = true
+    }
+    // Added as a whole, for the made-up language to have them too.
+    if added { kit.catalog.add(move base) }
+}
+
+/// The words in the kit's language. English for a key that the kit has in none, as before `install`. Make them once, and again when
+/// the language changes: to keep them in a `PanelOptions` costs a frame nothing.
+pub fn Words.from_kit(kit: text.Kit) -> Words {
+    let e = Words.english()
+    Words {
+        rebind_prompt: say(kit, "options.rebind_prompt", e.rebind_prompt),
+        rebind_cancel: say(kit, "options.rebind_cancel", e.rebind_cancel),
+        confirm_question: say(kit, "options.confirm_question", e.confirm_question),
+        keep: say(kit, "options.keep", e.keep),
+        undo: say(kit, "options.undo", e.undo),
+        apply: say(kit, "options.apply", e.apply),
+        revert: say(kit, "options.revert", e.revert),
+        defaults: say(kit, "options.defaults", e.defaults),
+        restart_required: say(kit, "options.restart_required", e.restart_required),
+        bind_set: say(kit, "options.bind_set", e.bind_set),
+        bind_clear: say(kit, "options.bind_clear", e.bind_clear),
+        action_go: say(kit, "options.action_go", e.action_go),
+    }
+}
+priv fn say(kit: text.Kit, key: str, english: str) -> str { if kit.catalog.find(kit.locale, key) is .None { english.clone() } else { kit.format(key).plain_text() } }
+
 pub struct PanelOptions {
     /// The panel has its background, border and padding; buttons its focus colors; text its color and scale.
     pub style: ui.Style = ui.Style {}
@@ -93,6 +167,8 @@ pub struct PanelOptions {
     pub docs: bool = true
     /// Each change counts at once, so there is no "Apply" and no "Revert": do with the messages what `update_now` does.
     pub instant: bool = false
+    /// What the panel says itself.
+    pub words: Words = Words.english()
 }
 
 pub fn PanelOptions.of(style: ui.Style) -> PanelOptions {
@@ -117,18 +193,18 @@ pub fn panel_with<G: options.Schema>(
     v.col("options", ui.Box { w: .Fixed(o.width), gap: 8.0f32, align: .Stretch, pad: if o.style.pad == ui.Insets.zero() { ui.Insets.all(16.0f32) } else { o.style.pad }, style: o.style }) { mut v =>
         // One question at a time: what is under it cannot be pressed.
         if s.rebinding() {
-            v.text("rebind", "Press a key or a button", o.strong())
-            v.text("rebind_cancel", "Escape: leave it as it is", o.text())
+            v.text("rebind", o.words.rebind_prompt, o.strong())
+            v.text("rebind_cancel", o.words.rebind_cancel, o.text())
             return
         }
         if s.awaiting_confirm() {
             v.row("confirm", ui.Box { gap: 8.0f32 }) { mut v =>
-                v.text("question", "Keep these changes? Undone in", o.text())
+                v.text("question", o.words.confirm_question, o.text())
                 v.text("seconds", number(s.confirm_seconds().to_u64()), o.strong())
             }
             v.row("answers", ui.Box { gap: 8.0f32 }) { mut v =>
-                v.button("keep", "Keep", ui.Box { style: o.button }, .Keep)
-                v.button("undo", "Undo", ui.Box { style: o.button }, .Undo)
+                v.button("keep", o.words.keep, ui.Box { style: o.button }, .Keep)
+                v.button("undo", o.words.undo, ui.Box { style: o.button }, .Undo)
             }
             return
         }
@@ -150,10 +226,10 @@ pub fn panel_with<G: options.Schema>(
                 if s.items_at(s.category).len() > o.page() { pages(mut v, s, o) }
                 v.row("foot", ui.Box { gap: 8.0f32, justify: .End }) { mut v =>
                     if !o.instant {
-                        v.button("apply", "Apply", ui.Box { style: o.button }, .Apply)
-                        v.button("revert", "Revert", ui.Box { style: o.button }, .Revert)
+                        v.button("apply", o.words.apply, ui.Box { style: o.button }, .Apply)
+                        v.button("revert", o.words.revert, ui.Box { style: o.button }, .Revert)
                     }
-                    v.button("defaults", "Defaults", ui.Box { style: o.button }, .Defaults)
+                    v.button("defaults", o.words.defaults, ui.Box { style: o.button }, .Defaults)
                 }
             }
         }
@@ -163,9 +239,14 @@ pub fn panel_with<G: options.Schema>(
 priv fn PanelOptions.text(o: PanelOptions) -> ui.Style { ui.Style { bg: ui.Color.transparent(), border_px: 0.0f32, pad: ui.Insets.zero(), ..o.style } }
 priv fn PanelOptions.strong(o: PanelOptions) -> ui.Style { o.text().with_color(o.accent) }
 priv fn PanelOptions.small(o: PanelOptions) -> ui.Style { o.text().with_scale(std.num.max(1.0f32, o.style.scale * 0.5f32)) }
-priv fn PanelOptions.cell(o: PanelOptions) -> ui.Box { ui.Box { w: .Fixed(o.width * 0.36f32), gap: 8.0f32, align: .Center } }
-/// One of the two buttons of a row: all as wide, for "Set" to fit.
-priv fn PanelOptions.side(o: PanelOptions) -> ui.Box { ui.Box { w: .Fixed(o.style.scale * 18.0f32 + o.button.pad.horiz()), style: o.button } }
+priv fn PanelOptions.cell(o: PanelOptions) -> ui.Box { ui.Box { w: .Fixed(o.width * 0.36f32 + 2.0f32 * o.longer()), gap: 8.0f32, align: .Center } }
+/// How much wider than for "Set" the two buttons of a row are, for longer words to fit. Not without end, as the label needs room too.
+priv fn PanelOptions.longer(o: PanelOptions) -> f32 {
+    let most = std.num.max(3u64, std.num.max(o.words.bind_set.len(), std.num.max(o.words.bind_clear.len(), o.words.action_go.len())))
+    std.num.min((most - 3u64).to_f32() * 6.0f32 * o.style.scale, o.width * 0.08f32)
+}
+/// One of the two buttons of a row: all as wide.
+priv fn PanelOptions.side(o: PanelOptions) -> ui.Box { ui.Box { w: .Fixed(o.style.scale * 18.0f32 + o.longer() + o.button.pad.horiz()), style: o.button } }
 priv fn PanelOptions.page(o: PanelOptions) -> u64 { std.num.max(1u64, o.rows) }
 
 /// The first item of the last page.
@@ -200,7 +281,7 @@ priv fn option_row(mut v: ui.View<Msg>, it: options.Item, o: PanelOptions) {
             control(mut v, it, o)
         }
         if o.docs && it.doc.len() > 0 { v.text("doc", it.doc, o.small()) }
-        if it.dirty && it.restart_required { v.text("restart", "After a restart", o.small().with_color(o.accent)) }
+        if it.dirty && it.restart_required { v.text("restart", o.words.restart_required, o.small().with_color(o.accent)) }
     }
 }
 
@@ -217,8 +298,8 @@ priv fn control(mut v: ui.View<Msg>, it: options.Item, o: PanelOptions) {
             // On to off and back, whichever side is pressed.
             .Toggle => v.button("less", "<", o.side(), .Toggle { at: it.at }),
             .Slider | .Choice => v.button("less", "<", o.side(), .Step { at: it.at, dir: -1i32 }),
-            .KeyBind => v.button("bind", "Set", o.side(), .Rebind { at: it.at }),
-            .Action => v.button("press", "Go", o.side(), .Press { at: it.at }),
+            .KeyBind => v.button("bind", o.words.bind_set, o.side(), .Rebind { at: it.at }),
+            .Action => v.button("press", o.words.action_go, o.side(), .Press { at: it.at }),
         }
         v.row("middle", ui.Box { w: .Fill, gap: 8.0f32, align: .Center, justify: .Center }) { mut v =>
             if it.widget == .Slider { v.bar("bar", it.position, ui.Box { w: .Fill, h: .Fixed(8.0f32), style: ui.Style { bg: o.button.bg, radius: 4.0f32, ..o.text() } }, o.accent) }
@@ -227,7 +308,7 @@ priv fn control(mut v: ui.View<Msg>, it: options.Item, o: PanelOptions) {
         match it.widget {
             .Toggle => v.button("more", ">", o.side(), .Toggle { at: it.at }),
             .Slider | .Choice => v.button("more", ">", o.side(), .Step { at: it.at, dir: 1i32 }),
-            .KeyBind => v.button("clear", "X", o.side(), .Clear { at: it.at }),
+            .KeyBind => v.button("clear", o.words.bind_clear, o.side(), .Clear { at: it.at }),
             .Action => (),
         }
     }

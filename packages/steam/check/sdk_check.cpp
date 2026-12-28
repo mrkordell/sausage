@@ -61,6 +61,7 @@ namespace sg {
 SG_STEAM_FUNCTIONS(SG_CHECK_FN)
 // Valve's pages alone say how these look (ADR 0089, slice 5), so this is the first time that anything checks them.
 SG_STEAM_APPS_FUNCTIONS(SG_CHECK_FN)
+SG_STEAM_LANGUAGE_FUNCTIONS(SG_CHECK_FN)
 SG_STEAM_UGC_FUNCTIONS(SG_CHECK_FN)
 #undef SG_CHECK_FN
 }

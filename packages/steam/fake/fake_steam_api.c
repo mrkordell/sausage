@@ -13,6 +13,7 @@
  *   connect_hex=...             at start, every other player is told this player's connect string was clicked
  *   lobby_data=key=hex          raw data put in each lobby this player makes
  *   mangle_every=2  lose_reliable=1   what only a changed game does: every second message is cut short, no reliable one arrives
+ *   language=french             what the player chose for the game; none without it
  *   awards=a,b                  achievements published for the app; stats=wins:int,distance:float the same for stats
  *   stats_late=N                the client knows none of them before its Nth RunFrame
  *   store=ok|fail|refuse|silent|declined   how StoreStats ends; refuse puts the stats back to what the server has
@@ -257,6 +258,9 @@ static size_t from_hex(const char *hex, uint8_t *out, size_t cap) {
     return n;
 }
 
+/* Of this copy's player. */
+static char g_language[128];
+
 typedef struct FkSetup {
     uint64_t account;
     char name[SG_PERSONA_NAME_MAX + 1];
@@ -269,6 +273,7 @@ typedef struct FkSetup {
     size_t connect_len;
     int32_t hardware;
     bool big_picture;
+    char language[128];
     char awards[512], stats[512], store[16];
     uint32_t stats_late, cloud_late;
     uint64_t quota;
@@ -306,6 +311,7 @@ static void read_setup(const char *dir, FkSetup *s) {
         else if (!strcmp(k, "overlay")) s->overlay = v[0] == '1';
         else if (!strcmp(k, "hardware")) s->hardware = (int32_t)strtol(v, NULL, 10);
         else if (!strcmp(k, "big_picture")) s->big_picture = v[0] == '1';
+        else if (!strcmp(k, "language")) snprintf(s->language, sizeof s->language, "%s", v);
         else if (!strcmp(k, "mangle_every")) s->mangle_every = (uint32_t)strtoul(v, NULL, 10);
         else if (!strcmp(k, "lose_reliable")) s->lose_reliable = (uint32_t)strtoul(v, NULL, 10);
         else if (!strcmp(k, "shuffle")) s->shuffle = v[0] == '1';
@@ -800,6 +806,10 @@ FK_API void SteamAPI_ISteamApps_InstallDLC(SgISteamApps *self, uint32_t app) {
     d->left = d->frames;
 }
 
+#ifndef FAKE_NO_LANGUAGE
+FK_API const char *SteamAPI_ISteamApps_GetCurrentGameLanguage(SgISteamApps *self) { (void)self; return g_language; }
+#endif
+
 #ifndef FAKE_NO_DLC // built with it, the library lacks one of the functions for DLC
 FK_API bool SteamAPI_ISteamApps_GetDlcDownloadProgress(SgISteamApps *self, uint32_t app, uint64_t *downloaded, uint64_t *total) {
     (void)self;
@@ -903,6 +913,7 @@ FK_API int32_t SteamAPI_InitFlat(char *err_msg) {
     u->shuffle = s.shuffle;
     u->hardware = s.hardware;
     u->big_picture = s.big_picture;
+    snprintf(g_language, sizeof g_language, "%s", s.language);
     u->listen_port = -1;
     u->server = account_of(u->account);
     u->stats_late = s.stats_late;

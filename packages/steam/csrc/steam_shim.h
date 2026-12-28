@@ -189,6 +189,10 @@ uint32_t sausage_steam_kick(uint64_t s, uint64_t account);
 uint32_t sausage_steam_refused(uint64_t s, uint64_t account);
 uint64_t sausage_steam_account_of(uint64_t s, uint32_t peer_id);
 
+// The language that the player chose for this game in Steam, by Steam's name for it, as "french". Returns the whole length; 0 when
+// the library or Steam does not say.
+uint64_t sausage_steam_game_language(uint64_t s, uint8_t *out, size_t out_len);
+
 // Queues a join request as if Steam had sent one: for `+connect_lobby` among the program's arguments.
 void sausage_steam_ask_join(uint64_t s, uint64_t lobby);
 

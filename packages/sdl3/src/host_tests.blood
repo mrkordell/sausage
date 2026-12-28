@@ -43,3 +43,30 @@ test "asking the machine every frame takes no memory" {
         provide { Host(s.handle) } { assert ask_host(50u64) == 50u64 }
     }
 }
+
+test "the system says which languages its user reads, or nothing, without a session" {
+    provide { Raw } {
+        let tags = preferred_locales()
+        assert tags == read_locales(std.text.join(tags, "\n")) && tags == preferred_locales()
+        // The whole length comes back whatever fits, and only whole lines are written.
+        let all = Vec.filled<u8>(4096u64, 0u8)
+        let n = Raw.preferred_locales(mut all.slice_mut(0u64, 4096u64)).to_u64()
+        assert Raw.preferred_locales(mut all.slice_mut(0u64, 0u64)).to_u64() == n && n < 4096u64
+        let lines = std.text.from_utf8_lossy(all.slice(0u64, n).view_of())
+        assert read_locales(lines) == tags
+        for room in 1u64..std.num.min(n + 1u64, 64u64) {
+            let some = Vec.filled<u8>(64u64, 7u8)
+            assert Raw.preferred_locales(mut some.slice_mut(0u64, room)).to_u64() == n
+            let wrote = some.find_index({ b => b == 7u8 }) ?? 64u64
+            assert wrote <= room && lines.starts_with(std.text.from_utf8_lossy(some.slice(0u64, wrote).view_of()))
+            assert wrote == 0u64 || wrote == n || lines.byte(wrote) == 10u8
+        }
+    }
+}
+
+test "what the system says of languages is read as BCP 47, once each" {
+    assert read_locales("fr-CA\nfr\nen-US") == ["fr-CA", "fr", "en-US"].to_vec()
+    assert read_locales("FR_ca\n es-419 \nFR-CA\r\nfil") == ["fr-CA", "es-419", "fil"].to_vec()
+    assert read_locales("").is_empty() && read_locales("C\nPOSIX\n-US\n\n12\nd?").is_empty()
+    assert read_locales("de-\nen-Latin\nit-1T") == ["de", "en", "it"].to_vec()
+}

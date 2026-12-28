@@ -237,6 +237,7 @@ pub extern service Raw {
     fn loader_stats(loader: u64, mut out: [LoaderStats]) = "sausage_sdl_loader_stats"
     fn loader_hold(loader: u64, on: u32) = "sausage_sdl_loader_hold"
     fn loader_starve(packs: u32, requests: u32, reads: u32) = "sausage_sdl_loader_starve"
+    fn preferred_locales(mut out: [u8]) -> u32 = "sausage_sdl_preferred_locales"
     fn delay_ms(ms: u32) = "sausage_sdl_delay_ms"
     fn ticks_ns() -> u64 = "sausage_sdl_ticks_ns"
 }

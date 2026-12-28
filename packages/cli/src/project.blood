@@ -35,6 +35,9 @@ pub struct Project {
     /// The packages with the game's rules, by name or folder, beside `sim/`: what `sausage check` keeps the clock out of (ADR 0100). None: the
     /// file says nothing of them. An empty list says that there are none.
     pub rules: Option<Vec<str>> = .None
+    /// `[text] base`: the language the game is written in, which the others in assets/locales/ are checked against. Empty: English, or the
+    /// first one there is without it.
+    pub base_locale: str = ""
     pub dev: DevSetup = DevSetup {}
     /// `[content]`, and `[assets] leave_out`, which is a pack that never ships (ADR 0089). In its one form.
     pub content: cook.Content = cook.Content {}
@@ -102,6 +105,7 @@ pub fn parse_project(text: str, dir: str) -> Project fails { core.Diagnostic } {
         seat: function_of(manifest_text(doc, path, "targets", "seat")? ?? "", game, path, "seat", "seat")?,
         schema: function_of(manifest_text(doc, path, "targets", "schema")? ?? "", game, path, "schema", "schema")?,
         rules: read_rules(doc, path)?,
+        base_locale: read_base_locale(doc, path)?,
         dev: read_dev_setup(doc, path, ship, game)?,
         shaders: read_shader_formats(doc, path)?,
         ship, game, editor,
@@ -117,10 +121,11 @@ priv fn check_tables(doc: toml.Value, path: str) fails { core.Diagnostic } {
             "project" => (["name", "version", "id"], "name = \"game\""),
             "engine" => (["version", "path"], "version = \"${ENGINE_VERSION}\""),
             "targets" => (["ship", "game", "state", "show", "request", "seat", "frame", "schema", "editor", "rules"], "game = \"game\""),
+            "text" => (["base"], "base = \"en\""),
             "dev" => (["perf", "dvr", "panels", "deck", "render", "commands"], "lines such as dvr = { seconds = 30 }"),
             // `read_content` and `read_shader_formats` look at these themselves.
             "content" | "assets" | "shaders" | "steam" => continue,
-            _ => fail core.unknown_field(path, e.key, ["project", "engine", "targets", "dev", "content", "assets", "shaders", "steam"]),
+            _ => fail core.unknown_field(path, e.key, ["project", "engine", "targets", "text", "dev", "content", "assets", "shaders", "steam"]),
         }
         let .Table { entries: lines } = e.value else { fail bad_setup(path, e.key, "a table", "[${e.key}] with ${example}") }
         for l in lines {
@@ -145,6 +150,8 @@ priv fn function_of(given: str, game: str, path: str, key: str, example: str) ->
     if !fine { fail bad_setup(path, "targets.${key}", "a function of the game, as package.function", "${key} = \"${game}.${example}\"") }
     whole
 }
+
+priv fn read_base_locale(doc: toml.Value, path: str) -> str fails { core.Diagnostic } { text.normalize_tag(manifest_text(doc, path, "text", "base")? ?? "") }
 
 /// `[targets] rules = ["cards", "code/dice"]`, or one string with commas. A folder as `folders_of` writes it.
 priv fn read_rules(doc: toml.Value, path: str) -> Option<Vec<str>> fails { core.Diagnostic } {

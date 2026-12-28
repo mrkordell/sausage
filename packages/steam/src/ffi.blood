@@ -220,6 +220,7 @@ pub extern service Raw {
     fn set_presence(s: u64, key: [u8], value: [u8]) -> u32 = "sausage_steam_set_presence"
     fn clear_presence(s: u64) = "sausage_steam_clear_presence"
     fn name_of(s: u64, account: u64, mut out: [u8]) -> u64 = "sausage_steam_name_of"
+    fn game_language(s: u64, mut out: [u8]) -> u64 = "sausage_steam_game_language"
     fn listen(s: u64, port: i32, channels: u32, max_peers: u32, lobby: u64, member_wait_ms: u32) -> u32 = "sausage_steam_listen"
     fn dial(s: u64, host: u64, port: i32, channels: u32) -> u32 = "sausage_steam_dial"
     fn hang_up(s: u64) = "sausage_steam_hang_up"

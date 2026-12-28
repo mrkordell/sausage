@@ -59,6 +59,7 @@ typedef struct SgFns {
 typedef struct SgAppsFns {
 #define SG_FIELD(ret, name, args) ret (*name) args;
     SG_STEAM_APPS_FUNCTIONS(SG_FIELD)
+    SG_STEAM_LANGUAGE_FUNCTIONS(SG_FIELD)
 } SgAppsFns;
 typedef struct SgUgcFns {
     SG_STEAM_UGC_FUNCTIONS(SG_FIELD)
@@ -142,6 +143,7 @@ typedef struct SgSteam {
     SgAppsFns af;
     SgUgcFns uf;
     SgISteamApps *apps; // NULL without DLC, and `why` says what is missing
+    SgISteamApps *language; // the same interface, NULL when it does not say the game's language
     SgISteamUGC *ugc;   // the same for the Workshop
     char apps_why[96], ugc_why[96];
     SgContentEvent content[SG_CONTENT_EVENTS_MAX]; // a ring of its own: what comes from it needs no room of Online's
@@ -250,12 +252,16 @@ static void content_open(SgSteam *s, void *lib) {
     if (!s->TABLE.name && !missing) missing = #name;
 #define TABLE af
     SG_STEAM_APPS_FUNCTIONS(SG_RESOLVE)
-#undef TABLE
+    SgISteamApps *apps = accessor(lib, SG_APPS_ACCESSOR, SG_APPS_VERSION_MIN, SG_APPS_VERSION_MAX);
     if (!missing) {
-        s->apps = accessor(lib, SG_APPS_ACCESSOR, SG_APPS_VERSION_MIN, SG_APPS_VERSION_MAX);
+        s->apps = apps;
         if (!s->apps) missing = "ISteamApps";
     }
     if (missing) snprintf(s->apps_why, sizeof s->apps_why, "%s", missing);
+    missing = NULL;
+    SG_STEAM_LANGUAGE_FUNCTIONS(SG_RESOLVE)
+#undef TABLE
+    if (!missing) s->language = apps;
     missing = NULL;
 #define TABLE uf
     SG_STEAM_UGC_FUNCTIONS(SG_RESOLVE)
@@ -864,6 +870,11 @@ uint64_t sausage_steam_name_of(uint64_t h, uint64_t account, uint8_t *out, size_
     const char *name = account == 0 || account == me ? s->f.SteamAPI_ISteamFriends_GetPersonaName(s->friends)
                                                       : s->f.SteamAPI_ISteamFriends_GetFriendPersonaName(s->friends, account);
     return copy_out(name, out, out_len);
+}
+
+uint64_t sausage_steam_game_language(uint64_t h, uint8_t *out, size_t out_len) {
+    SgSteam *s = steam_of(h);
+    return s->language ? copy_out(s->af.SteamAPI_ISteamApps_GetCurrentGameLanguage(s->language), out, out_len) : 0;
 }
 
 /* ---- Awards and stats ---- */

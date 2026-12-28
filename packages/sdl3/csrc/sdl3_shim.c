@@ -686,5 +686,29 @@ void sausage_sdl_gpu_stats(uint64_t ctx, SgGpuStats *out, size_t out_len) {
     if (out_len) *out = g ? sg_gpu_stats(g) : (SgGpuStats){ 0 };
 }
 
+uint32_t sausage_sdl_preferred_locales(uint8_t *out, size_t out_len) {
+    int count = 0;
+    SDL_Locale **locales = SDL_GetPreferredLocales(&count); // one allocation, with the texts in it
+    size_t len = 0;
+    bool room = out != NULL;
+    for (int i = 0; locales && i < count; ++i) {
+        const SDL_Locale *l = locales[i];
+        if (!l || !l->language || !l->language[0]) continue;
+        bool country = l->country && l->country[0];
+        const char *parts[] = { len ? "\n" : "", l->language, country ? "-" : "", country ? l->country : "" };
+        size_t more = 0;
+        for (int k = 0; k < 4; ++k) more += strlen(parts[k]);
+        // After one that did not fit there are no others, or the order would be wrong.
+        room = room && len + more <= out_len;
+        for (int k = 0; k < 4; ++k) {
+            size_t n = strlen(parts[k]);
+            if (room && n) memcpy(out + len, parts[k], n);
+            len += n;
+        }
+    }
+    SDL_free(locales);
+    return (uint32_t)SDL_min(len, UINT32_MAX);
+}
+
 void sausage_sdl_delay_ms(uint32_t ms) { SDL_Delay(ms); }
 uint64_t sausage_sdl_ticks_ns(void) { return SDL_GetTicksNS(); }

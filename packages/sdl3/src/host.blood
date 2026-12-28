@@ -52,3 +52,32 @@ priv fn display_size(handle: u64, window: platform.WindowState) -> (f32, f32) ne
 
 /// `platform.Host` over an open session.
 pub layer Host(handle: u64): platform.Host needs { Raw } { fn facts() -> platform.HostFacts { host_facts_of(handle) } }
+
+/// The languages that the user of this machine reads, best first, as BCP 47 has them: `fr-CA`, `en`. Empty when the system does not say.
+/// It needs no session, and asks the system: once at the start, for `text.Catalog.pick_locale`.
+pub fn preferred_locales() -> Vec<str> needs { Raw } {
+    let buf = Vec.filled<u8>(256u64, 0u8)
+    let n = Raw.preferred_locales(mut buf.slice_mut(0u64, buf.len())).to_u64()
+    if n > buf.len() {
+        buf = Vec.filled<u8>(n, 0u8)
+        n = Raw.preferred_locales(mut buf.slice_mut(0u64, buf.len())).to_u64()
+    }
+    // What did not fit is zeros, and no language.
+    read_locales(std.text.from_utf8_lossy(buf.slice(0u64, std.num.min(n, buf.len())).view_of()).replace("\u{0}", "\n"))
+}
+
+/// One to a line. What is no language, such as `C`, is left out, and so is a country that is none.
+priv fn read_locales(lines: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in lines.lines() {
+        let parts = line.trim().replace("_", "-").split("-")
+        let language = parts[0].ascii_lower_str()
+        if language.len() < 2 || language.len() > 3 || !all_in(language, 'a', 'z') { continue }
+        let country = if parts.len() > 1 { parts[1].ascii_upper_str() } else { "" }
+        let known = country.len() == 2 && all_in(country, 'A', 'Z') || country.len() == 3 && all_in(country, '0', '9')
+        let tag = if known { "${language}-${country}" } else { language }
+        if !out.contains(tag) { out.push(tag) }
+    }
+    out
+}
+priv fn all_in(s: str, from: u8, to: u8) -> bool { std.bytes.of_str(s).all({ b => b >= from && b <= to }) }

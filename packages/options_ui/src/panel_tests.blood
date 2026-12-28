@@ -275,3 +275,111 @@ test "an enum of the game's own is an option, kept as a word" {
     assert s.live.game.pace == .Run && s.to_toml().contains("pace = \"run\"")
     assert options.Session.new<Walks>(options.Layers { user_toml: s.to_toml() }).live.game.pace == .Run
 }
+
+/// All that a panel with these words says, on its pages and in its two questions.
+priv fn said_with(move words: Words) -> Vec<str> fails { core.Diagnostic } {
+    let x = screen()
+    let o = PanelOptions { words, ..PanelOptions.of(style()) }
+    let out: Vec<str> = []
+    for at in 0..5 {
+        match at {
+            // The game's own page, with a restart and a button, and that of the bindings.
+            0 => { x.s.category = 4; assert x.s.toggle(x.s.find("game.hard")?) },
+            1 => { x.s.category = 2; x.s.first_row = 0 },
+            2 => assert x.s.begin_rebind_at(x.s.find("input.seat_0.keys.south")?),
+            3 => { x.s.cancel_rebind(); assert x.s.set(x.s.find("video.window_mode")?, .Choice(1u32)) && x.s.apply().needs_confirm },
+            _ => (),
+        }
+        x.v.begin(1280.0f32, 900.0f32, ui.Insets.zero())
+        panel_with(mut x.v, mut x.s, o, { (mut _v: ui.View<Msg>, _item: options.Item) -> bool => false })
+        x.v.finish([one_seat()], mut x.msgs, mut x.quads)
+        for n in x.v.dump_tree().nodes { if !n.text.is_empty() && !out.contains(n.text) { out.push(n.text.clone()) } }
+    }
+    out
+}
+/// The same, with each of the words among it.
+priv fn all_said(move words: Words) -> Vec<str> needs { std.test.Asserts } fails { core.Diagnostic } {
+    let keyed = words.keyed()
+    let said = said_with(move words)?
+    for (key, word) in keyed { if !said.contains(word) { std.test.fail_msg("${key}: '${word}' is not on the screen") } }
+    said
+}
+priv fn translated() -> text.Kit {
+    let k = text.Kit.new("en")
+    let fr = text.Locale.new("fr")
+    for (key, word) in [("options.apply", "Appliquer"), ("options.keep", "Garder"), ("options.bind_set", "Choisir"), ("options.rebind_prompt", "Appuyez sur une touche")] { fr.set(key, word) }
+    k.catalog.add(move fr)
+    k
+}
+
+test "the panel speaks English by itself, and with a kit that knows nothing of it" {
+    assert PanelOptions {}.words == Words.english() && Words.from_kit(text.Kit.new("en")) == Words.english()
+    let k = text.Kit.new("en")
+    install(mut k)
+    assert Words.from_kit(k) == Words.english() && k.catalog.validate().is_empty()
+    let _ = all_said(Words.english())?
+}
+
+test "the panel speaks the game's language, and English where a word is missing" {
+    let k = translated()
+    install(mut k)
+    k.locale = "fr-CA"
+    let w = Words.from_kit(k)
+    assert w == Words { apply: "Appliquer", keep: "Garder", bind_set: "Choisir", rebind_prompt: "Appuyez sur une touche", ..Words.english() }
+    let said = all_said(move w)?
+    assert !said.contains("Apply") && !said.contains("Keep") && !said.contains("Set") && !said.contains("Press a key or a button")
+}
+
+test "each word has its key, and a game's own text for one stays" {
+    let k = text.Kit.new("en")
+    let own = text.Locale.new("en")
+    own.set("options.apply", "Do it")
+    k.catalog.add(move own)
+    install(mut k)
+    install(mut k)
+    assert Words.from_kit(k) == Words { apply: "Do it", ..Words.english() }
+    let all = text.Locale.new("es")
+    for (key, _) in Words.english().keyed() { all.set(key, "es ${key}") }
+    k.catalog.add(move all)
+    k.locale = "es"
+    for (key, word) in Words.from_kit(k).keyed() { assert word == "es ${key}" }
+}
+
+test "nothing of the panel is left out of the made-up language" {
+    let k = translated()
+    install(mut k)
+    k.locale = text.PSEUDO
+    let w = Words.from_kit(k)
+    for (_, word) in w.keyed() { assert word.starts_with("[") && word.ends_with("]") }
+    let said = all_said(move w)?
+    for (_, english) in Words.english().keyed() { assert !said.contains(english) }
+}
+
+test "a longer word on a small button fits, and one without end leaves the label its room" {
+    for (word, fits) in [("Set", true), ("Choisir", true), ("Set this key to another one, whichever it may be", false)] {
+        let x = screen()
+        x.s.category = 2
+        let o = PanelOptions { words: Words { bind_set: word.clone(), ..Words.english() }, ..PanelOptions.of(style()) }
+        x.v.begin(1280.0f32, 900.0f32, ui.Insets.zero())
+        panel_with(mut x.v, mut x.s, o, { (mut _v: ui.View<Msg>, _item: options.Item) -> bool => false })
+        x.v.finish([one_seat()], mut x.msgs, mut x.quads)
+        let b = [n.w for n in x.v.dump_tree().nodes if n.kind == "button" && n.text == word][0]
+        assert (ui.measure_bytes(word, o.style.scale).0 + o.button.pad.horiz() <= b) == fits && b < 200.0f32
+        if word == "Set" { assert b == o.style.scale * 18.0f32 + 20.0f32 }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn steady_with(mut x: Screen, seats: [ui.SeatNav], o: PanelOptions) {
+    x.v.begin(1280.0f32, 900.0f32, ui.Insets.zero())
+    panel_with(mut x.v, mut x.s, o, { (mut _v: ui.View<Msg>, _item: options.Item) -> bool => false })
+    x.v.finish(seats, mut x.msgs, mut x.quads)
+}
+test "a translated panel draws without taking memory" {
+    let k = translated()
+    install(mut k)
+    k.locale = text.PSEUDO
+    let o = PanelOptions { words: Words.from_kit(k), ..PanelOptions.of(style()) }
+    let x = screen()
+    for c in [2u64, 4u64] { x.s.category = c; for _ in 0..4 { steady_with(mut x, [one_seat()], o) }; assert x.quads.len() > 50 }
+}
