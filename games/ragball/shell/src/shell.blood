@@ -29,6 +29,8 @@ pub struct Shell {
     priv menu: ui.View<Choice>
     priv panel: ui.View<options_ui.Msg>
     priv prompt: ui.View<input.PromptAction>
+    priv caption_view: ui.View<u32>
+    priv captions: ui.CaptionQueue
     priv kit: text.Kit
     priv overlay: input_ui.Overlay
     priv navs: [ui.NavTracker; 4] = [ui.NavTracker {}; 4]
@@ -47,12 +49,15 @@ pub struct Shell {
 /// `overrides` are options for this once, such as "audio.muted=true".
 pub fn Shell.open(profile: options.Profile, move overrides: Vec<str>) -> Shell needs { platform.OptionStore, platform.SaveStore } {
     let kit = text.Kit.new()
+    options_ui.install(mut kit)
     let overlay = input_ui.Overlay.new(mut kit)
     let h = Shell {
         options: options.open<GameOptions>(options.Layers { profile, overrides: move overrides }), seats: input.SeatManager.new(.local_coop_dropin()),
         kit: move kit, overlay: move overlay,
+        captions: ui.CaptionQueue.new(),
         menu: ui.View { ctx: ui.Context.new<Choice>() }, panel: ui.View { ctx: ui.Context.new<options_ui.Msg>(256, 4096) },
         prompt: ui.View { ctx: ui.Context.new<input.PromptAction>(64, 2048) },
+        caption_view: ui.View { ctx: ui.Context.new<u32>(64, 2048) },
     }
     for path in NOT_YET { try { let at = h.options.find(path)?; h.options.set_disabled(at, true) } catch { d => h.note(d) } }
     for d in h.options.problems.clone() { h.note(d) }
@@ -73,11 +78,25 @@ pub fn Shell.rumble_pads(h: Shell) -> [u32; 4] {
 
 priv fn anyone(input: platform.InputFrame, bits: u32) -> bool { input.seats.any { s => s.ui_buttons & bits != 0u32 } }
 
+/// Which seat each raw pad slot sits in, or -1 when unseated.
+priv fn Shell.pad_seats(h: Shell, pads: [platform.RawPadState; 8]) -> [i32; 8] {
+    let out = [-1i32; 8]
+    for i in 0u64..8u64 {
+        let id = pads[i].device_id
+        if id == 0u32 { continue }
+        for seat in 0u32..4u32 {
+            if h.seats.state(seat) is .Active(.Pad { device_id, .. }) && device_id == id { out[i] = seat.to_i32() }
+        }
+    }
+    out
+}
+
 /// One tick, before the game's. It runs in a menu too, when the game's does not. `now_ms` is the time of day.
 pub fn Shell.tick(mut h: Shell, mut s: sim.GameState, mut show: game.Show, input: platform.InputFrame, pads: [platform.RawPadState; 8], now_ms: u64) -> Next
     needs { platform.Window, platform.Audio, platform.OptionStore, platform.SaveStore }
 {
-    let seated = h.seats.step(pads, input, time.SimTime { subticks: time.SUBTICKS_PER_SEC / 60i64 })
+    let remapped_pads = h.options.live.input.apply_raw_pads(pads, h.pad_seats(pads))
+    let seated = h.seats.step(remapped_pads, input, time.SimTime { subticks: time.SUBTICKS_PER_SEC / 60i64 })
     let model = h.seats.prompt_model()
     h.overlay.update(mut h.kit, model)
     // Whoever presses something plays.
@@ -117,7 +136,25 @@ pub fn Shell.tick(mut h: Shell, mut s: sim.GameState, mut show: game.Show, input
     h.send()
 
     // A match that ended just now is part of the career.
-    if s.phase == .Over && h.was != .Over && h.career.add(s) { h.save_career(now_ms) }
+    if s.phase == .Goal && h.was != .Goal {
+        let _ = h.captions.push(ui.CaptionSpec { text: "GOAL! BLUE ${s.blue} : ${s.orange} ORANGE", kind: .Sfx, duration_s: 2.5f32, priority: 2i32, tag: "goal" })
+    }
+    if s.phase == .Over && h.was != .Over {
+        let _ = h.captions.push(ui.CaptionSpec { text: "FULL TIME! BLUE ${s.blue} : ${s.orange} ORANGE", kind: .Sfx, duration_s: 3.0f32, priority: 3i32, tag: "over" })
+        if h.career.add(s) { h.save_career(now_ms) }
+    }
+    h.captions.tick(sim.DT)
+    let access = h.options.live.access
+    if access.captions && h.page == .Playing && !model.visible && !h.captions.is_empty() {
+        let cap_theme = ui.ThemeTokens.for_access(ui.ThemeTokens {}, access.high_contrast, access.reduced_motion)
+        let cap_style = ui.CaptionStyle.from_theme(cap_theme, h.caption_view.ctx.fonts, access.caption_scale, access.caption_bg)
+        let cap_msgs: Vec<u32> = []
+        let cap_quads: Vec<platform.UiQuad> = []
+        h.caption_view.begin(w, height, ui.Insets.all(12.0f32))
+        ui.draw_captions(mut h.caption_view, h.captions, cap_style, true)
+        h.caption_view.finish([ui.SeatNav {}; 4], mut cap_msgs, mut cap_quads)
+        h.keep(cap_quads.view_of(), scale)
+    }
     h.was = s.phase
     h.saves.poll(sim.DT)
     if h.saves.last_diagnostic is .Some(d) { h.note(d); h.saves.last_diagnostic = .None }
@@ -187,5 +224,6 @@ pub fn Shell.keep(mut h: Shell, quads: [platform.UiQuad], k: f32) {
 /// What lies over the game, for `game.draw_with`: the boxes, and the big words above them.
 pub fn Shell.over(h: Shell) -> [platform.UiQuad] { h.quads.view_of() }
 pub fn Shell.title(h: Shell) -> str {
-    match h.page { .Playing => "", .Menu => "{wave}PAUSED{/wave}", .Options => "OPTIONS", .Career => "CAREER", .Leave => "LEAVING?" }
+    let paused = if h.options.live.access.reduced_motion { "PAUSED" } else { "{wave}PAUSED{/wave}" }
+    match h.page { .Playing => "", .Menu => paused, .Options => "OPTIONS", .Career => "CAREER", .Leave => "LEAVING?" }
 }
