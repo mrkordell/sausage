@@ -97,6 +97,10 @@ pub struct VideoOptions {
     pub anisotropy: Anisotropy = .X8
 }
 
+/// Which colors the player tells apart with difficulty. `look.ColorblindKind` has the same names, for the table of colors.
+@derive(Copy, Eq, options.Schema, std.Json, core.HotState)
+pub enum ColorblindMode { Off, Protanopia, Deuteranopia, Tritanopia, Achromatopsia }
+
 @derive(Copy, options.Schema, std.Json, core.HotState)
 pub struct AccessOptions {
     @options.Schema(label: "UI Size", min: 50, max: 200, step: 10, unit: "%")
@@ -106,6 +110,24 @@ pub struct AccessOptions {
     pub high_contrast: bool = false
     /// Words for what is said and heard.
     pub captions: bool = false
+    /// Menus and panels go where they belong at once, without traveling there.
+    @options.Schema(label: "Reduced Motion")
+    pub reduced_motion: bool = false
+    /// Both ears hear all of it, whichever side it comes from.
+    @options.Schema(label: "Mono Audio")
+    pub mono_audio: bool = false
+    /// Shifts colors that look alike to ones that can be told apart.
+    @options.Schema(label: "Colorblind Filter")
+    pub colorblind: ColorblindMode = .Off
+    /// How far the colorblind filter shifts them.
+    @options.Schema(label: "Filter Strength", min: 0, max: 100, step: 10, unit: "%")
+    pub colorblind_strength: u32 = 100u32
+    /// How large captions are.
+    @options.Schema(label: "Caption Size", min: 75, max: 200, step: 25, unit: "%")
+    pub caption_scale: u32 = 100u32
+    /// How solid the box behind captions is.
+    @options.Schema(label: "Caption Backdrop", min: 0, max: 100, step: 25, unit: "%")
+    pub caption_bg: u32 = 75u32
 }
 
 /// What a seat can do, as `platform.SeatInput` has it: a binding for each button, stick direction and menu key.

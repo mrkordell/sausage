@@ -23,6 +23,7 @@ pub linear struct Mixer {
 pub struct MixerView {
     /// SDL's name for the way to the speakers, `none` when there is no device, or `offline`.
     pub device: str = ""
+    pub mono: bool = false
     pub mix: MixerStats = MixerStats {}
     pub buses: Vec<BusReport> = []
     pub streams: Vec<StreamView> = []
@@ -73,6 +74,12 @@ pub fn Mixer.stats(m: Mixer) -> MixerStats needs { Raw } {
     out[0]
 }
 
+/// Both sides get the same, half of left and half of right, for who hears with one ear. It holds from the next block on, and
+/// `save_mixer` leaves it out, as it is the player's and not the game's.
+pub fn Mixer.set_mono(m: Mixer, on: bool) needs { Raw } { Raw.set_mono(m.handle, if on { 1u32 } else { 0u32 }) }
+
+pub fn Mixer.is_mono(m: Mixer) -> bool needs { Raw } { Raw.is_mono(m.handle) != 0u32 }
+
 /// By `AudioBus`. The peaks in it are those since the last call.
 pub fn Mixer.buses(m: Mixer) -> [BusView; 16] needs { Raw } {
     let out = [BusView {}; 16]
@@ -97,7 +104,7 @@ pub fn Mixer.streams(m: Mixer) -> Vec<StreamView> needs { Raw } {
 pub fn Mixer.view(m: Mixer) -> MixerView needs { Raw } {
     let name = [0u8; 32]
     let n = Raw.driver(m.handle, mut name)
-    MixerView { device: std.text.from_utf8_lossy(name[0..n]), mix: m.stats(), buses: [b.report() for b in m.buses()], streams: m.streams(), voices: m.voices() }
+    MixerView { device: std.text.from_utf8_lossy(name[0..n]), mono: m.is_mono(), mix: m.stats(), buses: [b.report() for b in m.buses()], streams: m.streams(), voices: m.voices() }
 }
 
 /// Rewind state includes the presentation cursor. Use replay_hash for deterministic comparisons.

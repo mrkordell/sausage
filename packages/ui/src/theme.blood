@@ -209,3 +209,44 @@ pub fn ThemeTokens.controls(t: ThemeTokens, fonts: Fonts) -> Look {
     let base = Look {}
     Look { row: Box { style: t.button(fonts), ..base.row }, field: t.colors.field, accent: t.colors.accent, on_accent: t.colors.on_accent, faint: t.colors.muted, ..base }
 }
+
+/// A theme to read with little sight: white on black, a yellow that marks what is chosen, and thick edges. Text and signs have
+/// a contrast of at least 7 to 1 with the ground, panels and fields, as WCAG asks for AAA.
+pub fn ThemeTokens.high_contrast() -> ThemeTokens {
+    let (black, white, yellow) = (Color.rgb(0.0f32, 0.0f32, 0.0f32), Color.white(), Color.rgb(1.0f32, 14.0f32 / 15.0f32, 0.0f32))
+    let near_black = Color.rgb(10.0f32 / 255.0f32, 10.0f32 / 255.0f32, 10.0f32 / 255.0f32)
+    ThemeTokens {
+        colors: ColorTokens {
+            ground: black, panel: near_black, field: black, text: white, muted: Color.rgb(0.9f32, 0.9f32, 0.9f32), accent: yellow, on_accent: black,
+            focus: Color.rgb(0.2f32, 0.2f32, 0.0f32), focus_edge: yellow, outline: white, shadow: black,
+            good: Color.rgb(0.2f32, 1.0f32, 0.4f32), warning: Color.rgb(1.0f32, 0.69f32, 0.0f32), danger: Color.rgb(1.0f32, 0.5f32, 0.5f32),
+        },
+        outlines: Steps { small: 2.0f32, medium: 4.0f32, large: 6.0f32 },
+        ..ThemeTokens {}
+    }
+}
+
+/// The same theme, in which everything is where it goes at once. `Context.reduced_motion` is for what the view moves itself.
+pub fn ThemeTokens.with_reduced_motion(t: ThemeTokens) -> ThemeTokens {
+    let out = t.clone()
+    out.motion.quick.duration = time.SimTime {}
+    out.motion.normal.duration = time.SimTime {}
+    out.motion.slow.duration = time.SimTime {}
+    out
+}
+
+priv fn plain_token(f: FontToken) -> FontToken { FontToken { font: f.font.clone(), size: f.size } }
+
+/// The game's theme as the player needs it, with the game's own fonts and sizes, radii and extra colors. High contrast leaves
+/// out what the letters are painted with, as an outline or a shader made for other colors can hide them.
+pub fn ThemeTokens.for_access(t: ThemeTokens, high_contrast: bool, reduced_motion: bool) -> ThemeTokens {
+    let out = t.clone()
+    if high_contrast {
+        let high = ThemeTokens.high_contrast()
+        out.colors = high.colors
+        out.outlines = high.outlines
+        let f = t.fonts
+        out.fonts = FontTokens { title: plain_token(f.title), heading: plain_token(f.heading), body: plain_token(f.body), small: plain_token(f.small), number: plain_token(f.number) }
+    }
+    if reduced_motion { out.with_reduced_motion() } else { out }
+}

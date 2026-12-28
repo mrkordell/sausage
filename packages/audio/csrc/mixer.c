@@ -111,6 +111,7 @@ typedef struct Mixer {
     atomic_ullong bus_lowpass[SA_BUSES]; // the cutoff's bits in the upper half, the frames to get there in the lower
     atomic_ullong frames;
     atomic_uint callbacks, worst_us, limited;
+    atomic_bool mono; // the player's wish, so it is in no save
 
     // The audio thread.
     _Alignas(64) Voice voices[SA_VOICES];
@@ -425,6 +426,15 @@ static void mix_block(Mixer *m, float *out, uint32_t frames) {
 
     mix_streams(m, now, frames);
     run_rack(m, out, frames);
+
+    // Before the limiter, which then sees what is heard.
+    if (atomic_load_explicit(&m->mono, memory_order_relaxed)) {
+        for (uint32_t i = 0; i < frames; ++i) {
+            float mid = 0.5f * (out[2 * i] + out[2 * i + 1]);
+            out[2 * i] = mid;
+            out[2 * i + 1] = mid;
+        }
+    }
 
     // A peak over the ceiling turns the whole mix down at once, and it comes back slowly.
     uint32_t limited = 0;
@@ -1032,6 +1042,11 @@ void sausage_audio_set_bus_gain(uint64_t h, uint32_t bus, float gain) {
     if (bus >= SA_BUSES || !finite_all(m, &gain, names, 1)) return;
     atomic_store_explicit(&m->bus_gain[bus], within(m, "gain", gain, 0, MAX_GAIN), memory_order_relaxed);
 }
+
+/* Both sides get the middle of the two. */
+void sausage_audio_set_mono(uint64_t h, uint32_t on) { atomic_store_explicit(&mixer_of(h)->mono, on != 0, memory_order_relaxed); }
+
+uint32_t sausage_audio_is_mono(uint64_t h) { return atomic_load_explicit(&mixer_of(h)->mono, memory_order_relaxed); }
 
 /* From OPEN on there is no filter. */
 void sausage_audio_set_bus_lowpass(uint64_t h, uint32_t bus, float cutoff, float seconds) {

@@ -109,6 +109,20 @@ static void shared_return(void) {
     sausage_audio_close(h);
 }
 
+static void mono(void) {
+    uint64_t h = sausage_audio_open(0);
+    float out[BLOCK * 2];
+    sample_voice(h, 1, 0.8f, 0, true);
+    for (int on = 1; on >= 0; --on) {
+        sausage_audio_set_mono(h, (uint32_t)on);
+        assert(sausage_audio_is_mono(h) == (uint32_t)on);
+        render(h, out, BLOCK);
+        close_to(out[2 * BLOCK - 2], on ? 0.4f : 0.8f);
+        close_to(out[2 * BLOCK - 1], on ? 0.4f : 0);
+    }
+    sausage_audio_close(h);
+}
+
 static void common_ancestor(void) {
     uint64_t h = sausage_audio_open(0);
     SaRack rack = blank();
@@ -390,6 +404,7 @@ static void publication_stress(void) {
 
 int main(void) {
     shared_return();
+    mono();
     common_ancestor();
     transaction();
     filters();
