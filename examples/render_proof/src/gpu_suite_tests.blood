@@ -6,6 +6,7 @@ test "GPU suite 1: core renderer, batches, tint, color, glTF, vertex, and look b
     provide { std.sys.Host, sdl3.Raw } {
         let s = sdl3.Session.open("test", 160u32, 120u32, true)?
         defer s.close()
+        case_materials(s)?
         case_render_1(s)?
         case_render_2(s)?
         case_render_3(s)?
@@ -28,7 +29,6 @@ test "GPU suite 1: core renderer, batches, tint, color, glTF, vertex, and look b
         case_tint_1(s)?
         case_tint_2(s)?
         case_color_1(s)?
-        case_materials(s)?
         case_gltf_1(s)?
         case_vertex_1(s)?
         case_look_1(s)?

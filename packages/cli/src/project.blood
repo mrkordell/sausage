@@ -128,7 +128,7 @@ priv fn check_tables(doc: toml.Value, path: str) fails { core.Diagnostic } {
             if !keys.contains(l.key) && !(e.key == "targets" && l.key == "dev") { fail core.unknown_field(path, l.key, keys.view_of()) }
             // A name alone does not say what of it is meant.
             if e.key == "dev" && l.key != "commands" && !(l.value is .Table) {
-                fail bad_setup(path, "dev.${l.key}", "a table", "[dev.${l.key}] with ${match l.key { "perf" => "channels = [\"frame\", \"sim\"]", "dvr" => "seconds = 30", _ => "text = \"compact\"" }}")
+                fail bad_setup(path, "dev.${l.key}", "a table", "[dev.${l.key}] with ${match l.key { "perf" => "channels = [\"frame\", \"sim\"]", "dvr" => "seconds = 30", "render" => "finish = \"standard\"", _ => "text = \"compact\"" }}")
             }
         }
     }

@@ -30,7 +30,7 @@ pub fn run_own_build(p: Project, setup: cook.Setup, move args: Vec<str>) -> std.
         if std.path.host_flavor() is .Windows { std.sys.Fs.remove(join_path(libs, "game-${std.sys.Process.pid()}.lib")) ?? () }
 
         let cmd = std.sys.command(std.sys.Fs.resolve(runner_bin)?)
-        cmd.args = ["--lib", lib.clone(), "--blood", by, "--engine-id", engine_text(p.dir), "--title", p.name.clone(), "--assets", setup.out.clone()].to_vec()
+        cmd.args = ["--lib", lib.clone(), "--blood", by, "--engine-id", engine_text(p.dir), "--title", p.name.clone(), "--finish", p.dev.finish.clone(), "--assets", setup.out.clone()].to_vec()
         for x in args { cmd.args.push(x.clone()) }
         std.sys.Process.run_status(cmd)?
     } catch {

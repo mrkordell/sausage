@@ -3,6 +3,10 @@ namespace render
 @derive(Copy, Eq, std.Json)
 pub enum Finish { Standard, Stylised, Unlit }
 
+priv fn finish_word(f: Finish) -> u32 {
+    match f { .Standard => platform.MAT_STANDARD, .Stylised => platform.MAT_STYLISED, .Unlit => platform.MAT_UNLIT }
+}
+
 /// The mood of a scene. Colors are sRGB, as in a paint program. The sun is pitched down from the horizon and turned
 /// from straight behind a camera that looks along -Z.
 @derive(Copy, Eq, std.Json)

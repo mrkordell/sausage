@@ -98,6 +98,18 @@ pub fn case_materials(s: sdl3.Session) needs { sdl3.Raw, std.test.Asserts } fail
             assert farthest(made[0], made[1]) <= 1
             assert farthest(made[0], made[2]) > 12 && farthest(made[0], made[3]) > 12
             assert farthest(made[4], made[5]) > 12
+            let explicit = platform.Render.add_material(platform.Standard {}.desc())
+            let paired = platform.Render.add_surface_pair(render.MESH_VERT, [])
+            let custom = platform.Render.add_material(platform.MaterialDesc { surface: paired.raw, p2: 0.9f32, p4: 0.7f32 })
+            assert paired.valid() && custom.valid()
+            for (finish, expected) in [(render.Finish.Standard, 0u64), (render.Finish.Stylised, 2u64), (render.Finish.Unlit, 3u64)] {
+                gfx.set_look(render.Look { finish })?
+                for (material, reference) in [(0u32, expected), (custom.raw, expected), (explicit.raw, 1u64)] {
+                    platform.Render.set_frame_look(platform.Environment { sky: platform.Sky { kind: .Gradient } }, [])
+                    assert platform.Render.render_frame(pane, [], [platform.DrawMesh { mesh, material, pos_y: 1.0f32 }], [], [], [])
+                    assert farthest(shot(s), made[reference]) <= 1
+                }
+            }
             assert gfx.last_error() is .None && s.stats().refused == 0u32
         }
     }

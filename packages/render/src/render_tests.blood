@@ -230,15 +230,12 @@ test "at one sample the scene pass reuses the depth prepass and splits overlays 
     }
 }
 
-test "the default follows the look, explicit materials and custom shaders keep their parameters" {
-    let plain = platform.MaterialDesc { p0: 0.25f32, p1: 2.0f32, flags: platform.MAT_DOUBLE_SIDED }
-    let toon = with_finish(plain, .Stylised)
-    assert toon.p0 == plain.p0 && toon.p1 == plain.p1 && toon.p2 == 0.65f32 && toon.p3 == 0.45f32 && toon.p4 == 1.3f32
+test "built-in finishes pack factors and leave the vertex slots intact" {
+    let toon = platform.Stylised { shine: 0.25f32, glow: 2.0f32 }.desc(platform.MAT_DOUBLE_SIDED)
+    assert toon.p0 == 0.25f32 && toon.p1 == 2.0f32 && toon.p2 == 0.65f32 && toon.p3 == 0.45f32 && toon.p4 == 1.3f32
     assert toon.flags == (platform.MAT_STYLISED | platform.MAT_DOUBLE_SIDED)
-    assert with_finish(plain, .Unlit).flags == (platform.MAT_UNLIT | platform.MAT_DOUBLE_SIDED)
-    assert with_finish(plain, Look {}.finish).flags == plain.flags
+    assert finish_word(Look {}.finish) == platform.MAT_STANDARD
     let steel = platform.Standard { metallic: 1.0f32, roughness: 0.25f32 }.desc()
     assert steel.p0 == 0.75f32 && steel.p2 == 1.0f32 && steel.p3 == 0.0f32 && steel.p8 == 1.0f32
-    assert with_finish(steel, .Stylised).flags == platform.MAT_STANDARD
-    assert with_finish(platform.MaterialDesc { surface: 1u32 }, .Unlit).flags == 0u32
+    assert steel.flags == platform.MAT_STANDARD && platform.MaterialDesc.unlit().flags == platform.MAT_UNLIT
 }

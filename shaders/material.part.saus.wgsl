@@ -6,6 +6,7 @@ struct Material {
     r: vec4f, // p8..p11
     flags: u32,
     pad_bounds: f32,
+    default_finish: u32, // first of two spare words in the 64-byte block
 }
 
 const MAT_TRANSPARENT: u32 = 0x400u;

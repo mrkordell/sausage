@@ -17,7 +17,7 @@ priv struct GltfPbr {
     metallic_roughness_texture: Option<GltfMap> = .None
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct GltfTexture { source: Option<u32> = .None }
 @derive(std.Json)
 priv struct GltfImage {
@@ -84,6 +84,12 @@ priv fn factors(field: str, values: [f32], count: u64) fails { core.Diagnostic }
 }
 
 priv fn cook_materials(g: Gltf, groups: [MeshOut], joints: u64, mut out: Cooked, mut view: ModelView) fails { core.Diagnostic } {
+    for i in 0..g.doc.extensions_required.len() {
+        let e = g.doc.extensions_required[i]
+        if e.starts_with("KHR_materials_") || e.starts_with("KHR_texture_") || e.starts_with("EXT_texture_") {
+            fail bad_gltf("unsupported_extension", "extensionsRequired[${i}]", "the material needs an unsupported extension", "core glTF metallic-roughness materials", e, "export without ${e}, or supply the material in game code")
+        }
+    }
     let used = Pictures {}
     let list: Vec<assets.ModelMaterial> = []
     for i in 0..groups.len() {

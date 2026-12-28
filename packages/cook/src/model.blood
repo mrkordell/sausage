@@ -1,6 +1,7 @@
 /// A model from a glTF file: its meshes as one and each by its name, its skeleton with clips, and its sockets, all assets of their own. A file beside
 /// it, `hero.model.toml` for `hero.glb`, may say what the exporter could not:
 ///
+///     materials = true                 # also keep a mesh per material, its maps and #pbr/list
 ///     bare_materials = ["visor"]        # no outline and no shadow
 ///     meshes = "parts"                  # only by their names, "whole" for only as one, or "scene" for only what a scene places; the first two without this
 ///     root_motion_joint = "hips"        # the joint that carries the figure; found by itself as a rule

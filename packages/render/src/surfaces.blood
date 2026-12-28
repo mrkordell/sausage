@@ -307,15 +307,6 @@ priv fn unused_slot(field: str) -> core.Diagnostic {
     }
 }
 
-// Resolve at draw time so changing the look also works for kept meshes and for ID zero.
-priv fn with_finish(m: platform.MaterialDesc, finish: Finish) -> platform.MaterialDesc {
-    if m.surface != 0u32 || m.flags & platform.MAT_FINISH != 0u32 { return m }
-    match finish {
-        .Standard => m,
-        .Stylised => platform.Stylised { base: platform.TextureId { raw: m.tex_0 }, shine: m.p0, glow: m.p1 }.desc(m.flags),
-        .Unlit => platform.MaterialDesc { flags: m.flags | platform.MAT_UNLIT, ..m },
-    }
-}
 
 priv fn check_parameter(kind: u32, i: u64, x: f32) fails { core.Diagnostic } {
     let standard = kind == platform.MAT_STANDARD

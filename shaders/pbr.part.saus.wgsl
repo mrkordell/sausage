@@ -47,13 +47,13 @@ fn direct_light(m: Finish, l: vec3f, specular: f32) -> vec3f {
     return nl * ((1.0 - f) * m.diffuse + f * (distribution * visibility * specular));
 }
 
-fn standard_light(s: Surface, base: vec3f, orm: vec3f, normal: vec3f) -> vec3f {
+fn standard_light(s: Surface, base: vec3f, orm: vec3f, normal: vec3f, factors: vec2f, strength: f32) -> vec3f {
     let geometric = unit_or(s.normal, vec3f(0.0, 1.0, 0.0));
-    let mapped = mapped_normal(s, geometric, normal, material.p.w);
+    let mapped = mapped_normal(s, geometric, normal, factors.y);
     let n = select(-mapped, mapped, s.front);
     let v = unit_or(frame.eye.xyz - s.world, n);
     let rough = clamp((1.0 - material.p.x) * orm.g, 0.06, 1.0);
-    let metal = material.p.z * orm.b;
+    let metal = factors.x * orm.b;
     let a = rough * rough;
     let m = Finish(n, v, saturate(dot(n, v)), base * (1.0 - metal), mix(vec3f(0.04), base, metal), a * a);
     let occ = occlusion_at(s.world);
@@ -75,6 +75,6 @@ fn standard_light(s: Surface, base: vec3f, orm: vec3f, normal: vec3f) -> vec3f {
     let ab = vec2f(-1.04, 1.04) * fit + r.zw;
     let f = saturate(m.f0 * ab.x + ab.y);
     let sky = sky_reflection(reflect(-v, n), rough);
-    let ao = occ.x * mix(1.0, orm.r, material.q.w);
+    let ao = occ.x * mix(1.0, orm.r, strength);
     return color + ao * ((1.0 - f) * m.diffuse * ambient_light(n) + f * sky);
 }
