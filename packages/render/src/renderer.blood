@@ -404,7 +404,8 @@ priv fn Renderer.fill_zeros(mut r: Renderer) needs { platform.Gpu } fails { core
 
 pub fn Renderer.draw_run(mut r: Renderer, what: MeshPass, run: Run, from: Source, view: platform.Words, maps: Maps) {
     // `push_meshes` or `find_parts` saw that all of it is there.
-    let (.Some(mesh), .Some(m)) = (r.meshes[run.mesh], r.material_at(run.material)) else { return }
+    let (.Some(mesh), .Some(desc)) = (r.meshes[run.mesh], r.material_at(run.material)) else { return }
+    let m = with_finish(desc, r.look.finish)
     let both = if m.flags & platform.MAT_DOUBLE_SIDED != 0u32 { 1 } else { 0 }
     let moves = if from.shaped && mesh.moves.valid() { mesh.moves } else { from.joints }
     let draw = platform.DrawCall {

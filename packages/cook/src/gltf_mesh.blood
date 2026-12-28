@@ -167,7 +167,7 @@ pub fn MeshOut.folded_count(m: MeshOut) -> u64 {
     n
 }
 
-priv fn read_meshes(g: Gltf, t: Tree, s: Skeleton, bare: Vec<bool>, mut told: MeshNotes) -> MeshOut fails { core.Diagnostic } {
+priv fn read_meshes(g: Gltf, t: Tree, s: Skeleton, bare: Vec<bool>, mut groups: Vec<MeshOut>, mut told: MeshNotes) -> MeshOut fails { core.Diagnostic } {
     let (out, asked) = (MeshOut {}, Asked {})
     for i in t.order {
         let .Some(at) = g.doc.nodes[i].mesh else { continue }
@@ -176,7 +176,7 @@ priv fn read_meshes(g: Gltf, t: Tree, s: Skeleton, bare: Vec<bool>, mut told: Me
     }
     for i in t.order {
         if g.doc.nodes[i].mesh is .None { continue }
-        if t.shown[i] { read_node(g, t, s, bare, i, false, mut out, mut told)? }
+        if t.shown[i] { read_node(g, t, s, bare, i, false, mut out, mut groups, mut told)? }
     }
     out
 }
@@ -198,7 +198,7 @@ priv fn read_named(g: Gltf, t: Tree, s: Skeleton, bare: Vec<bool>, mut told: Mes
         // Without one nobody can ask for it. It is in the whole.
         if name.is_empty() { continue }
         let field = "nodes[${i}].name"
-        if "#${name}" == assets.ANIM_PART || "#${name}" == assets.SOCKETS_PART || "#${name}" == assets.SCENE_PART || name.starts_with("scene/") {
+        if "#${name}" == assets.ANIM_PART || "#${name}" == assets.SOCKETS_PART || "#${name}" == assets.SCENE_PART || name.starts_with("pbr/") || name.starts_with("scene/") {
             warnings.push(gltf_warning("reserved_name", field, "a mesh called ${name} cannot be read by its name, which stands for something else", "give the object another name"))
             continue
         }
@@ -215,7 +215,8 @@ priv fn read_named(g: Gltf, t: Tree, s: Skeleton, bare: Vec<bool>, mut told: Mes
         }
         seen.insert(name.clone(), i)
         let mesh = MeshOut {}
-        read_node(g, t, s, bare, i, true, mut mesh, mut told)?
+        let none: Vec<MeshOut> = []
+        read_node(g, t, s, bare, i, true, mut mesh, mut none, mut told)?
         if mesh.count > 0 { out.push(Named { name, mesh }) }
     }
     if same > 0 { warnings.push(gltf_warning("same_name", same_at, "${same_first}${if same > 1 { "; ${same - 1} more objects share a name" } else { "" }}", "give each object a name of its own")) }
@@ -223,7 +224,7 @@ priv fn read_named(g: Gltf, t: Tree, s: Skeleton, bare: Vec<bool>, mut told: Mes
 }
 
 /// The mesh of node `i`, which has one. `alone` puts the node's origin at 0 when no bones hold it.
-priv fn read_node(g: Gltf, t: Tree, s: Skeleton, bare: Vec<bool>, i: u64, alone: bool, mut out: MeshOut, mut told: MeshNotes) fails { core.Diagnostic } {
+priv fn read_node(g: Gltf, t: Tree, s: Skeleton, bare: Vec<bool>, i: u64, alone: bool, mut out: MeshOut, mut groups: Vec<MeshOut>, mut told: MeshNotes) fails { core.Diagnostic } {
     let n = g.doc.nodes[i]
     let mesh = (n.mesh ?? 0u32).to_u64()
     let rigid = Holder { place: t.wholes[i] }
@@ -244,6 +245,10 @@ priv fn read_node(g: Gltf, t: Tree, s: Skeleton, bare: Vec<bool>, i: u64, alone:
         // Without joints in the primitive, its skin moves nothing.
         let holder = if skin is .Some(k) && x.attributes.contains("JOINTS_0") && s.skins[k] is .Some(m) { Holder { place: m, skin } } else { rigid }
         read_primitive(g, s, x, field, holder, is_bare, names, mut out, mut told)?
+        if !groups.is_empty() {
+            let at = if x.material is .Some(m) { m.to_u64() } else { g.doc.materials.len() }
+            read_primitive(g, s, x, field, holder, is_bare, names, mut groups[at], mut told)?
+        }
     }
 }
 

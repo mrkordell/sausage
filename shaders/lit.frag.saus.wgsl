@@ -1,11 +1,26 @@
-// The built-in mesh surface: a base colour texture times the colour of the vertices and the tint of the thing (both are in s.color), under the stylised light, as opaque as the texture where that counts.
-// Where the vertices glow (ADR 0065) that colour is added as light of its own, which no shadow darkens: as bright as the
-// colour, times 1 + p1. Bloom takes it as any light, and fog covers it as all else.
-#include "surface"
+#include "pbr"
+
+// Two reserved bits select an explicit finish. The renderer resolves the session
+// default for plain materials, including draws with no material ID.
+const FINISH: u32 = 0x6000u;
+const STYLISED: u32 = 0x4000u;
+const UNLIT: u32 = 0x6000u;
 
 @fragment fn main(s: Surface) -> @location(0) vec4f {
-    let base = textureSample(tex_0, smp_0, s.uv) * s.color;
-    var color = light(s, base.rgb, material.p.x) + base.rgb * (s.glow * (1.0 + material.p.y));
+    let finish = material.flags & FINISH;
+    let factor = select(vec4f(1.0), material.r, finish == 0x2000u);
+    let base = textureSample(tex_0, smp_0, s.uv) * s.color * factor;
+    var color = base.rgb;
+    if finish == STYLISED {
+        let n = seen_normal(s);
+        color = stylised_finish(base.rgb, n, normalize(frame.eye.xyz - s.world), material.p.x, sun_visible(s.world, n), material.p.z, material.p.w, material.q.x);
+    } else if finish != UNLIT {
+        let orm = textureSample(tex_1, smp_1, s.uv).rgb;
+        let normal = textureSample(tex_2, smp_2, s.uv).rgb;
+        let emission = textureSample(tex_3, smp_3, s.uv).rgb;
+        color = standard_light(s, base.rgb, orm, normal) + material.q.rgb * emission;
+    }
+    color += base.rgb * (s.glow * (1.0 + material.p.y));
     if (material.flags & MAT_ADDITIVE) != 0u {
         color = fogged_light(color, s.world);
     } else if (material.flags & MAT_TRANSPARENT) != 0u {

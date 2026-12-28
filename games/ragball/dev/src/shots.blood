@@ -26,7 +26,7 @@ priv fn shoot(folder: str, art: bool, cooked: str) needs { sdl3.Raw, jolt.Raw, s
     let window = std.hot.box_new<platform.WindowProbeState>(platform.WindowProbeState.new())
     defer std.hot.box_drop<platform.WindowProbeState>(window)
     provide { sdl3.Gpu(screen.handle) } {
-        let view = render.Session.open(render.Look {})?
+        let view = render.Session.open(render.Look { finish: .Stylised })?
         defer view.close()
         provide {
             render.Live(view.handle), jolt.Live(world.handle), assets.Live(files.handle), sdl3.AssetLoader(loader.handle), platform.AudioProbe(ears), platform.HapticsNull, platform.TelemetryNoop,

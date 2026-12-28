@@ -15,3 +15,6 @@ editor = "editor"
 [dev.commands]
 balance = "dev/balance"
 shots = "dev"
+
+[dev.render]
+finish = "stylised"

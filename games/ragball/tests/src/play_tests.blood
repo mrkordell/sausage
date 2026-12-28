@@ -7,7 +7,7 @@ priv fn Bench.open() -> Bench needs { std.sys.Fs, jolt.Raw } fails { core.Diagno
     // `sausage test` cooks them first.
     let files = assets.Session.open_folder(".sausage/assets")?
     let probe = std.hot.box_new<gpu.ProbeState>(gpu.ProbeState {})
-    let view = try { provide { gpu.Probe(probe) } { render.Session.open(render.Look {})? } } catch { d => { files.close(); std.hot.box_drop<gpu.ProbeState>(probe); fail d } }
+    let view = try { provide { gpu.Probe(probe) } { render.Session.open(render.Look { finish: .Stylised })? } } catch { d => { files.close(); std.hot.box_drop<gpu.ProbeState>(probe); fail d } }
     Bench { probe, ears: std.hot.box_new<platform.AudioProbeState>(platform.AudioProbeState {}), files, queue: assets.SyncSession.open(1u32), world: jolt.World.open(), view }
 }
 

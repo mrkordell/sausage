@@ -59,7 +59,17 @@ priv fn target_names(extras: std.json.Value) -> Vec<str> {
     try { std.json.decode<Vec<str>>(std.json.encode(v))? } catch { std.json.Bad { .. } => [] }
 }
 @derive(std.Json)
-priv struct GltfMaterial { name: str = "", extras: std.json.Value = .Null }
+priv struct GltfMaterial {
+    @std.Json(rename_all: "camelCase") name: str = ""
+    extras: std.json.Value = .Null
+    pbr_metallic_roughness: GltfPbr = GltfPbr {}
+    normal_texture: Option<GltfMap> = .None
+    occlusion_texture: Option<GltfMap> = .None
+    emissive_texture: Option<GltfMap> = .None
+    emissive_factor: Vec<f32> = [0.0f32, 0.0f32, 0.0f32]
+    double_sided: bool = false
+    alpha_mode: str = "OPAQUE"
+}
 @derive(std.Json)
 priv struct GltfSkin {
     @std.Json(rename_all: "camelCase") name: str = ""
@@ -112,7 +122,8 @@ pub struct GltfDoc {
     pub nodes: Vec<GltfNode> = []
     pub meshes: Vec<GltfMesh> = []
     pub materials: Vec<GltfMaterial> = []
-    pub textures: Vec<std.json.Value> = []
+    pub textures: Vec<GltfTexture> = []
+    pub images: Vec<GltfImage> = []
     pub skins: Vec<GltfSkin> = []
     pub animations: Vec<GltfAnimation> = []
     pub accessors: Vec<GltfAccessor> = []

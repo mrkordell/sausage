@@ -1,9 +1,13 @@
 namespace render
 
+@derive(Copy, Eq, std.Json)
+pub enum Finish { Standard, Stylised, Unlit }
+
 /// The mood of a scene. Colors are sRGB, as in a paint program. The sun is pitched down from the horizon and turned
 /// from straight behind a camera that looks along -Z.
 @derive(Copy, Eq, std.Json)
 pub struct Look {
+    pub finish: Finish = .Standard
     pub sky: core.Color = core.Color { r: 0.655f32, g: 0.769f32, b: 0.875f32 }
     pub ambient: core.Color = core.Color { r: 0.722f32, g: 0.784f32, b: 0.847f32 }
     pub ambient_energy: f32 = 0.8f32

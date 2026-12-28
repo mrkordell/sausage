@@ -179,7 +179,7 @@ pub struct SceneLight {
     pub sun_yaw_deg: f32 = -30.0f32
 }
 
-/// The built-in shader (surface 0) reads only `tex_0` as the base color (0 is white), times the color of the vertices and `tint`, and `p0` as shine; with
+/// With no finish selected, surface 0 follows render.Look and reads `tex_0` as the base color (0 is white), times the color of the vertices and `tint`, and `p0` as smoothness, p1 as extra glow. See Standard, Stylised and MaterialDesc.unlit. With
 /// `MAT_TRANSPARENT` or `MAT_ADDITIVE` also how opaque `tex_0` is. A game's shader gets every texture and parameter, and
 /// the flags: `p0` to `p3` as `material.p`, the next four as `material.q`, the last four as `material.r`.
 @repr(C)

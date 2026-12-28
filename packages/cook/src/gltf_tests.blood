@@ -512,3 +512,25 @@ test "a .gltf follows its buffers, and no farther than assets/" {
         }
     }
 }
+
+test "model materials group primitives, keep linear factors and share one embedded image" {
+    let m = GltfMaker {}
+    let at = m.reals("VEC3", TRI)
+    let png = observe.Canvas.solid(2u32, 2u32, 255u8, 80u8, 170u8, 255u8).encode_png()?
+    m.views.push("{\"buffer\":0,\"byteOffset\":${m.bin.len()},\"byteLength\":${png.len()}}")
+    m.bin.push_bytes(png.view_of())
+    let tri = "{\"attributes\":{\"POSITION\":${at}},\"material\":0}"
+    let body = "\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[${tri},${tri},{\"attributes\":{\"POSITION\":0}}]}],\"images\":[{\"bufferView\":1}],\"textures\":[{\"source\":0}],\"materials\":[{\"name\":\"steel\",\"doubleSided\":true,\"pbrMetallicRoughness\":{\"roughnessFactor\":0.25,\"metallicRoughnessTexture\":{\"index\":0}},\"occlusionTexture\":{\"index\":0},\"emissiveFactor\":[0,0.5,0]}]"
+    let file = m.glb(body)
+    let c = cook_glb(file, "materials = true")?
+    let list = assets.read_materials(part(c, assets.MATERIALS_PART))?
+    assert list.len() == 2 && list[0].name == "steel" && list[0].standard.metallic == 1.0f32 && list[1].standard.metallic == 0.0f32
+    assert list[0].standard.roughness == 0.25f32 && list[0].standard.emissive.y == 0.5f32 && list[0].flags & platform.MAT_DOUBLE_SIDED != 0u32
+    assert word_at(part(c, list[0].mesh), 2) == 6u32 && word_at(part(c, list[1].mesh), 2) == 3u32
+    assert part(c, list[0].orm) == png.into_vec() && part(cook_glb(file)?, assets.MATERIALS_PART).is_empty()
+    let scope = assets.ScopeManifest {}
+    list[0].request("steel.glb", mut scope)?
+    assert scope.entries.len() == 2 && !scope.entries[1].flags_of().srgb && scope.entries[1].flags_of().mipmaps
+    assert model_fault(m.glb(body.replace("0.25", "1.25")), "materials = true").code == "gltf.bad_material"
+    assert model_fault(m.glb(body.replace("\"source\":0", "\"source\":7")), "materials = true").code == "gltf.bad_index"
+}

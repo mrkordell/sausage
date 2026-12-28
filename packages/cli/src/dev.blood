@@ -292,6 +292,7 @@ priv fn Dev.run(mut d: Dev, p: Project) -> u8 needs { std.sys.Fs, std.sys.Proces
     // For the changes that are made in the game's window. Without it that says so.
     if (try { Option.Some(std.sys.Process.self_path()?) } catch { std.sys.IoError { .. } => Option<str>.None }) is .Some(me) { cmd.args.push("--sausage"); cmd.args.push(me) }
     for x in d.args.pass_on() { cmd.args.push(x.clone()) }
+    cmd.args.push("--finish"); cmd.args.push(p.dev.finish.clone())
     if !d.args.mods.is_empty() { for x in ["--mods", d.args.mods.clone(), "--mod-sdk", join_path(d.dir, DEV_MOD_SDK)] { cmd.args.push(x.clone()) } }
     if !d.args.missing.is_empty() { cmd.args.push("--away"); cmd.args.push(join_path(d.dir, DEV_AWAY)) }
     d.sent.push(first)

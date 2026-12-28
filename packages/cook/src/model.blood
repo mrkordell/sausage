@@ -10,14 +10,14 @@
 ///     cadence = 1.8                     # cycles in a second
 namespace cook
 
-priv const MODEL_KEYS: [str; 5] = ["bare_materials", "meshes", "root_motion_joint", "fps", "clips"]
+priv const MODEL_KEYS: [str; 6] = ["materials", "bare_materials", "meshes", "root_motion_joint", "fps", "clips"]
 priv const CLIP_KEYS: [str; 3] = ["loops", "stride", "cadence"]
 
 @derive(Eq, std.Json)
 priv struct ClipSpec { name: str = "", loops: Option<bool> = .None, stride: Option<f32> = .None, cadence: Option<f32> = .None }
 
 @derive(Eq, std.Json)
-priv struct ModelSpec { bare_materials: Vec<str> = [], meshes: str = "both", root_motion_joint: str = "", clips: Vec<ClipSpec> = [] }
+priv struct ModelSpec { materials: bool = false, bare_materials: Vec<str> = [], meshes: str = "both", root_motion_joint: str = "", clips: Vec<ClipSpec> = [] }
 
 /// One clip, for people and tools to look at.
 @derive(std.Json)
@@ -81,6 +81,7 @@ priv fn read_model_spec(text: str) -> ModelSpec fails { core.Diagnostic } {
     let out = ModelSpec {}
     let .Table { entries } = doc else { return out }
     known_keys(entries, "", MODEL_KEYS)?
+    if doc.get("materials") is .Some(v) { out.materials = if v is .Bool { v: on } { on } else { fail bad_model("materials", "this is a switch", "true or false", v, "write materials = true") } }
     if doc.get("bare_materials") is .Some(v) {
         let names = match v { .Array { items } => items.clone(), one => [one.clone()].to_vec() }
         for x in names { out.bare_materials.push(if x is .Str { v: name } { name.clone() } else { fail bad_model("bare_materials", "this is not the name of a material", "names in quotes", x, "write bare_materials = [\"glass\"]") }) }
@@ -132,7 +133,12 @@ priv fn model_from(file: [u8], spec: ModelSpec, buffers: [Source]) -> Cooked fai
     let bare = bare_ones(g.doc, spec)
     let told = MeshNotes {}
     // All of a level as one may be large, and with "scene" nobody reads it: make_layout reads each mesh once.
-    let mesh = if spec.meshes == "scene" { MeshOut {} } else { read_meshes(g, tree, s, bare, mut told)? }
+    let groups: Vec<MeshOut> = []
+    if spec.materials {
+        if spec.meshes == "scene" { fail core.Diagnostic { code: "model.materials", field: "meshes", message: "material groups need the model in model space", expected: "whole, parts or both", actual: "scene", fix: "use meshes = \"both\"" } }
+        for _ in 0..=names.len() { groups.push(MeshOut {}) }
+    }
+    let mesh = if spec.meshes == "scene" { MeshOut {} } else { read_meshes(g, tree, s, bare, mut groups, mut told)? }
     let named = if spec.meshes is "whole" | "scene" { [] } else { read_named(g, tree, s, bare, mut told, mut out.warnings)? }
     tell_meshes(mesh.weights_left, mesh.folded_count(), told, mut out.warnings)
     if spec.meshes == "parts" && named.is_empty() && mesh.count > 0 { fail core.Diagnostic {
@@ -167,6 +173,7 @@ priv fn model_from(file: [u8], spec: ModelSpec, buffers: [Source]) -> Cooked fai
     view.sockets = [x.name.clone() for x in sockets]
     // Something has to stand for the file.
     if !sockets.is_empty() || spec.meshes == "scene" { out.parts.push(Part { name: assets.SOCKETS_PART, kind: .Sockets, bytes: std.bytes.of_str(std.json.encode(sockets)) }) }
+    if spec.materials { cook_materials(g, groups, s.nodes.len(), mut out, mut view)? }
     for n in named {
         let bytes = n.mesh.cooked(s.nodes.len())
         render.check_mesh(bytes)?

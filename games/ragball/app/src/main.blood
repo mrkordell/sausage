@@ -50,7 +50,7 @@ priv fn play(move wants: Wants) needs { sdl3.Raw, audio.Raw, jolt.Raw, std.sys.F
     // `shell` says which pad has which seat.
     screen.set_auto_seats(false)
     provide { sdl3.Gpu(screen.handle), sdl3.Input(screen.handle), sdl3.Window(screen.handle), sdl3.Host(screen.handle), sdl3.Haptics(screen.handle), sdl3.SaveStore(disk.handle), sdl3.OptionFile(folders.paths.config.clone()) } {
-        let view = render.Session.open(render.Look {})?
+        let view = render.Session.open(render.Look { finish: .Stylised })?
         defer view.close()
         let mixer = audio.Mixer.open(.Speakers)
         defer mixer.close()
@@ -129,7 +129,7 @@ priv fn smoke(move wants: Wants) -> SmokeReport needs { sdl3.Raw, audio.Raw, jol
     let window = std.hot.box_new<platform.WindowProbeState>(platform.WindowProbeState.new())
     defer std.hot.box_drop<platform.WindowProbeState>(window)
     provide { sdl3.Gpu(screen.handle), platform.WindowProbe(window), platform.StaticHost(platform.HostFacts {}), platform.NullOptionStore, platform.MemorySaveStore(saves), platform.HapticsNull } {
-        let view = render.Session.open(render.Look {})?
+        let view = render.Session.open(render.Look { finish: .Stylised })?
         defer view.close()
         let mixer = audio.Mixer.open(.Offline)
         defer mixer.close()

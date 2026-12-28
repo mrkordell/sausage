@@ -685,7 +685,7 @@ priv fn run(o: Options, modules: Vec<Module>) needs { Raw, host.Raw, sdl3.Raw, j
     let probe = if opts.replay { std.hot.box_new<gpu.ProbeState>(gpu.ProbeState {}) } else { 0u64 }
     defer if probe != 0u64 { std.hot.box_drop<gpu.ProbeState>(probe) }
     provide { Device(window.handle, probe), sdl3.Input(window.handle) } {
-        let view = render.Session.open(render.Look {})?
+        let view = render.Session.open(render.Look { finish: opts.finish })?
         defer view.close()
         // A tape plays the same on every machine, however long its driver takes.
         view.set_at_once(true)

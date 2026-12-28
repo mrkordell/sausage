@@ -58,7 +58,7 @@ pub const KINDS: [Kind; 13] = [.Texture, .Mesh, .Surface, .Sound, .Rig, .Font, .
 /// None for a file that is not cooked, such as a note or an artist's working file.
 pub fn kind_of(name: str) -> Option<Kind> {
     // First, as a mesh in a model may be called `photo.png`.
-    if model_part(name) is .Some(part) { return match part { x if x == ANIM_PART => .Some(.Anim), x if x == SOCKETS_PART => .Some(.Sockets), x if x == SCENE_PART => .Some(.Scene), "#" => .None, x if x.starts_with(NAV_PART) && is_ground(name) => .Some(.Nav), _ => .Some(.Mesh) } }
+    if model_part(name) is .Some(part) { return match part { x if x == MATERIALS_PART => .Some(.Data), x if x.starts_with(IMAGE_PART) => .Some(.Texture), x if x == ANIM_PART => .Some(.Anim), x if x == SOCKETS_PART => .Some(.Sockets), x if x == SCENE_PART => .Some(.Scene), "#" => .None, x if x.starts_with(NAV_PART) && is_ground(name) => .Some(.Nav), _ => .Some(.Mesh) } }
     if name.ends_with(SHADER_PART) { return .None }
     if is_own_data(name) { return .Some(.Data) }
     for k in KINDS { for e in k.endings() { if name.ends_with(e) { return .Some(k) } } }

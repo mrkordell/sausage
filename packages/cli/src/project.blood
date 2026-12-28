@@ -45,6 +45,7 @@ pub struct Project {
 /// `[dev.perf]`, `[dev.dvr]`, `[dev.panels]`, `[dev.deck]` and `[dev.commands]`. What is empty or None is as the runner has it.
 @derive(Eq, std.Json)
 pub struct DevSetup {
+    pub finish: str = "standard"
     /// What records, as "frame,sim,32=ai".
     pub perf: str = ""
     /// Seconds of the past to keep; 0 for none.
@@ -59,7 +60,7 @@ pub struct DevSetup {
     pub commands: Vec<DevCommand> = []
 }
 
-pub fn DevSetup.twin(s: DevSetup) -> DevSetup { DevSetup { perf: s.perf.clone(), seconds: s.seconds, keyframe: s.keyframe, text: s.text.clone(), ask: s.ask.clone(), commands: s.commands.clone() } }
+pub fn DevSetup.twin(s: DevSetup) -> DevSetup { DevSetup { finish: s.finish.clone(), perf: s.perf.clone(), seconds: s.seconds, keyframe: s.keyframe, text: s.text.clone(), ask: s.ask.clone(), commands: s.commands.clone() } }
 
 pub fn parse_project(text: str, dir: str) -> Project fails { core.Diagnostic } {
     let path = join_path(dir, "sausage.toml")
@@ -116,7 +117,7 @@ priv fn check_tables(doc: toml.Value, path: str) fails { core.Diagnostic } {
             "project" => (["name", "version", "id"], "name = \"game\""),
             "engine" => (["version", "path"], "version = \"${ENGINE_VERSION}\""),
             "targets" => (["ship", "game", "state", "show", "request", "seat", "frame", "schema", "editor", "rules"], "game = \"game\""),
-            "dev" => (["perf", "dvr", "panels", "deck", "commands"], "lines such as dvr = { seconds = 30 }"),
+            "dev" => (["perf", "dvr", "panels", "deck", "render", "commands"], "lines such as dvr = { seconds = 30 }"),
             // `read_content` and `read_shader_formats` look at these themselves.
             "content" | "assets" | "shaders" | "steam" => continue,
             _ => fail core.unknown_field(path, e.key, ["project", "engine", "targets", "dev", "content", "assets", "shaders", "steam"]),
@@ -197,6 +198,16 @@ priv fn read_dev_setup(doc: toml.Value, path: str, ship: str, game: str) -> DevS
             // "compact", "16" or 16.
             let given = match e.value { .Str { v } => v.clone(), .Int { v } => "${v}", _ => fail bad_setup(path, "dev.panels.text", "normal, compact, or 8 to 48", "text = \"compact\"") }
             out.text = check_text(given, path, "dev.panels.text")?
+        }
+    }
+    if dev.get("render") is .Some(.Table { entries }) {
+        for e in entries {
+            if e.key != "finish" { fail core.unknown_field(path, e.key, ["finish"]) }
+            let given = if e.value is .Str { v } { v.trim().ascii_lower_str() } else { "" }
+            out.finish = match given {
+                "standard" | "pbr" => "standard", "stylised" | "stylized" | "toon" => "stylised", "unlit" => "unlit",
+                _ => fail bad_setup(path, "dev.render.finish", "standard, stylised or unlit", "finish = \"standard\""),
+            }
         }
     }
     if dev.get("deck") is .Some(.Table { entries }) {

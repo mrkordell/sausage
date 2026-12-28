@@ -1,6 +1,7 @@
 namespace runner
 
 pub struct Options {
+    pub finish: render.Finish = .Standard
     pub lib: str = ""
     /// Which Blood built this program, as `blood --version` says it. A library of another one is refused.
     pub blood: str = ""
@@ -91,6 +92,7 @@ priv fn value_of(mut o: Options, name: str, value: str) fails { core.Diagnostic 
             "--blood" => { o.blood = value.clone() },
             "--engine-id" => { o.engine_id = value.clone() },
             "--title" => { o.title = value.clone() },
+            "--finish" => { o.finish = match value { "standard" => .Standard, "stylised" => .Stylised, "unlit" => .Unlit, _ => fail bad(name, value, "standard, stylised or unlit") } },
             "--state-file" => { o.state_file = value.clone() },
             "--assets" => { o.assets = value.clone() },
             "--mods" => { o.mods = value.clone() },
@@ -113,7 +115,7 @@ priv fn value_of(mut o: Options, name: str, value: str) fails { core.Diagnostic 
             "--out" => { o.out = value.clone() },
             "--fps" => { o.fps = whole(name, value, 1u64, 60u64)?.to_u32() },
             "--crf" => { o.crf = whole(name, value, 0u64, 51u64)?.to_u32() },
-            _ => fail core.unknown_field("runner", name, ["--lib", "--blood", "--engine-id", "--title", "--width", "--height", "--headless", "--fixed-window", "--state-file", "--assets", "--mods", "--mod-sdk", "--away", "--perf", "--timeline", "--edit", "--sausage", "--engine", "--dvr", "--keyframe", "--font", "--text", "--deck", "--ask", "--tape", "--video", "--fps", "--crf", "--silent", "--replay", "--ticks", "--out"]),
+            _ => fail core.unknown_field("runner", name, ["--lib", "--blood", "--engine-id", "--title", "--finish", "--width", "--height", "--headless", "--fixed-window", "--state-file", "--assets", "--mods", "--mod-sdk", "--away", "--perf", "--timeline", "--edit", "--sausage", "--engine", "--dvr", "--keyframe", "--font", "--text", "--deck", "--ask", "--tape", "--video", "--fps", "--crf", "--silent", "--replay", "--ticks", "--out"]),
         }
 }
 
