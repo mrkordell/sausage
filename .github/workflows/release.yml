@@ -230,13 +230,13 @@ jobs:
           key: release-tests-${{ env.BLOOD }}-${{ matrix.shard }}of${{ env.SHARDS }}-${{ hashFiles('workspace.blood', 'package.lock', 'packages/**', 'examples/**', 'shaders/**', 'tools/test_shard.ts') }}
           restore-keys: release-tests-${{ env.BLOOD }}-${{ matrix.shard }}of${{ env.SHARDS }}-
       - run: blood pkg fetch
-      - run: bun tools/test_shard.ts "$TEST_SHARD" "$SHARDS"
+      - run: bun tools/test_shard.ts "$TEST_SHARD" "$SHARDS" --timeout 'render_proof.GPU quality changes leave nothing behind=120'
         env:
           TEST_SHARD: ${{ matrix.shard }}
           TEST_DB: build/test-db
           BLOOD_NO_VERDICT_CACHE: '1'
           # The renderer suites use software Vulkan on these runners.
-          BLOOD_TEST_TIMEOUT_MS: '120000'
+          BLOOD_TEST_TIMEOUT_MS: '60000'
       # It grows with each change, and begins anew when it is larger than what it saves.
       - if: ${{ !cancelled() && steps.compiled.outputs.cache-hit != 'true' }}
         run: |

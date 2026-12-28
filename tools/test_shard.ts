@@ -1,13 +1,14 @@
 /**
  * Run one part of the workspace's tests with the pinned Blood CLI.
  *
- *     bun tools/test_shard.ts INDEX COUNT [--list]    INDEX starts at zero
+ *     bun tools/test_shard.ts INDEX COUNT [--list] [--timeout TEST=SECONDS]...    INDEX starts at zero
  *
  * A package's tests stay together. Most of the time goes into compiling, and tests that are dealt out one by one make every part
  * compile nearly the whole workspace.
  *
  * TEST_DB is a folder for Blood's database instead of its own, so that CI can keep what was compiled.
  */
+import { parseArgs } from "node:util";
 import { ROOT, fail, run } from "./lib/run";
 
 /**
@@ -36,10 +37,13 @@ export function parts(names: string[], count: number): string[][] {
 }
 
 if (import.meta.main) {
-  const [indexArg, countArg, list, ...extra] = process.argv.slice(2);
+  const { positionals: [indexArg, countArg, ...extra], values } = parseArgs({
+    allowPositionals: true,
+    options: { list: { type: "boolean" }, timeout: { type: "string", multiple: true } },
+  });
   const [index, count] = [Number(indexArg), Number(countArg)];
-  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(count) || index < 0 || index >= count || (list !== undefined && list !== "--list") || extra.length) {
-    fail("usage: bun tools/test_shard.ts INDEX COUNT [--list] (INDEX starts at zero)", 2);
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(count) || index < 0 || index >= count || extra.length) {
+    fail("usage: bun tools/test_shard.ts INDEX COUNT [--list] [--timeout TEST=SECONDS]... (INDEX starts at zero)", 2);
   }
   const db = process.env.TEST_DB ? ["--db", process.env.TEST_DB] : [];
   const plan = Bun.spawnSync(["blood", ...db, "--json", "test", "--list"], { cwd: ROOT, stderr: "inherit" });
@@ -53,6 +57,6 @@ if (import.meta.main) {
   if (!selected.length) fail(`shard ${index + 1}/${count} has no tests`);
 
   console.error(`Shard ${index + 1}/${count}: ${selected.length} of ${names.length} tests, of ${[...new Set(selected.map(packageOf))].join(" ")}`);
-  run(["blood", ...db, ...(list ? ["--json"] : []), "test", "--exact", "--all-reaching",
-    ...(list ? [list] : ["--slowest", "10"]), ...selected.flatMap(name => ["-k", name])], { cwd: ROOT });
+  run(["blood", ...db, ...(values.list ? ["--json"] : []), "test", "--exact", "--all-reaching", ...(values.list ? ["--list"] : ["--slowest", "10"]),
+    ...(values.timeout ?? []).flatMap((t) => ["--timeout", t]), ...selected.flatMap((name) => ["-k", name])], { cwd: ROOT });
 }
