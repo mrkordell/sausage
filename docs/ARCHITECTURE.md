@@ -492,7 +492,7 @@ Inspired by Casey Muratori's *Handmade Hero*—where a steady platform host keep
 #### Steady Host vs. Reloadable Game Unit
 - **In `sausage dev` (and `sausage editor`)**:
   - The **Platform Host** (`sausage-host`) stays alive permanently. It owns the OS window, `SDL_GPU` device & loaded GPU assets, `JoltPhysics` world, `SDL_AudioStream` mixer, `ENet` sockets, input devices, and live loop-tape buffer.
-  - The **Game Logic** (`sim` + `game`) compiles into a versioned dynamic library (`libgame_dev_<hash>.so` via Blood `--emit cdylib`, or `--emit dylib` once Blood upstream stabilizes `--export-rt`).
+  - The **Game Logic** (`sim` + `game`) compiles into a versioned dynamic library (`libgame_dev_<hash>.so` via Blood `--emit cdylib`).
   - Because `sim`/`game` only ever hold **opaque host IDs** (`MeshId`, `TextureId`, `BodyId`, `SoundId`, `Handle<T>`) and talk to the host through algebraic services (`Physics`, `Gpu`, `Audio`, `Net`, `Input`), every live GPU texture, Jolt body, audio buffer, and network socket **survives code reloads untouched**.
 - **In `sausage build --release` (`app/`)**:
   - Host and game link **statically into a single zero-overhead native binary** with zero dynamic-library indirection.
@@ -504,8 +504,15 @@ On every file edit (by you or an AI agent), `sausage dev` picks the fastest safe
 |---|---|---|---|
 | **Tier 0: Data & Assets** | `.bp.toml`, `.scene.toml`, palettes, rigs, meshes, audio | Incremental `cook` → host swaps asset handle in place (~5–30 ms, zero compile). *Built for textures, meshes, sounds and figures.* | **100% live.** |
 | **Tier 1: Shaders** | `.saus.wgsl` files | `bnaga` → `sausage_gpu` rebuilds affected pipelines; compile error keeps old shader live + shows exact diagnostic (~50–150 ms). *Built.* | **100% live.** |
-| **Tier 2: Exact-Layout Code Swap** | Gameplay logic, AI, physics tuning, UI layout (same `GameState` schema) | Compile-time **`@derive(core.HotState)` structural layout hash matches** → fast binary handoff by `HotState.save` and `load` ([ADR 0101](decisions/0101-hot-state-save-and-load.md), <1 ms) across the `cdylib` boundary (zero cross-image allocator or static-string lifetime hazards!), then clean `dlclose(old)`. *(Upgradable to zero-copy in-place swap when `--emit dylib --export-rt` ships.)* | **100% live** (exact frame, camera, physics). |
+| **Tier 2: Exact-Layout Code Swap** | Gameplay logic, AI, physics tuning, UI layout (same `GameState` schema) | Compile-time **`@derive(core.HotState)` structural layout hash matches** → fast binary handoff by `HotState.save` and `load` ([ADR 0101](decisions/0101-hot-state-save-and-load.md), <1 ms) across the `cdylib` boundary (zero cross-image allocator or static-string lifetime hazards!), then clean `dlclose(old)`. *(Why not a swap in place: see below the table.)* | **100% live** (exact frame, camera, physics). |
 | **Tier 3: Migrating Code Swap** | **New feature added fields to `GameState`** (or renamed/removed fields) | Layout hash differs → old image exports `GameState` via `@derive(std.Json)` → new image imports it with **Postel's Law schema migration** (new fields initialize to their declared Blood defaults, removed fields drop cleanly with a log note, type-changed fields reset just that field with a warning) + calls `on_reload()` to load any newly referenced assets. | **~99% live!** Ask an agent for a brand-new feature while playtesting and watch it appear mid-play without closing the window. |
+
+**Why Tier 2 copies the state, and does not swap in place.** Blood can do the latter: a host built with `--export-rt` keeps the state in a `std.hot` box, and each new library, built with `--emit dylib --state-type`, takes it over when the layout is the same. We looked at it with Blood 0.0.25 and stay with the copy:
+- **There is little to gain.** A whole swap takes 0.2–0.3 ms and the build before it 0.2–1.3 s ([ADR 0005](decisions/0005-hot-reload-seam-as-built.md)).
+- **Old libraries could not go.** They have to stay loaded for as long as the state may point at their constants. A copy points at nothing of theirs, so we unload them.
+- **The copy is needed anyway,** for rollback, for loops and for takes.
+
+Look at it again when a real game's state takes so long to copy that it shows beside the build.
 
 #### Safety Net: Trap Firewall & Automatic Rollback
 - Before every Tier 2/3 swap, the host retains the pre-swap `GameState` snapshot + Jolt `SaveState` + previous working `cdylib`.
@@ -586,7 +593,6 @@ Each phase delivers general-purpose Sausage subsystems and proves them immediate
 - Cross-platform builds & shaders: Windows x86-64 (DXIL / Vulkan) and macOS (MSL) via `bnaga`.
 - Game-owned visual editor kit (`sausage_edit`: 3D gizmos, ray picking, inspector, comment-preserving TOML writer).
 - Optional `sausage_script` integration wrapping pure-Blood PsychoScript for sandboxed mods, mutators, coroutine sequences, and live dev REPL.
-- Upgrade Tier 2 hot-reload to zero-copy in-place swap once Blood upstream stabilizes `--emit dylib --export-rt`.
 - Stress-test the lower-level `sausage_gpu` render-graph API with a second game prototype (e.g., different art style / lighting / compute pass) to prove engine generality.
 - Optional `sausage mcp` thin proxy over the same JSON-RPC bridge if agent ergonomics benefit from it.
 
