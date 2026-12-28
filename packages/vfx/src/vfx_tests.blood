@@ -129,7 +129,6 @@ test "shapes put particles where they say" {
 }
 
 test "a rate is even, whatever the tick, and ends with its duration" {
-    let slow = 0u64
     for hz in [30i64, 60i64, 144i64] {
         let (w, c) = (World.new(), time.ClockTree.new())
         let id = w.add_emitter(EmitterDef { rate: 50.0f32, duration: ms(1000i64), lifetime: TimeRange.of(ms(5000i64)), shape: .Box { size: core.V3 {} }, speed: Range.of(1.0f32) }, LOOK)?
@@ -139,9 +138,7 @@ test "a rate is even, whatever the tick, and ends with its duration" {
         assert ps.len() >= 49 && ps.len() <= 50 && !w.emitter_alive(h)
         // One every 2 cm, also those of one tick.
         for i in 1..ps.len() { assert std.f32.abs(ps[i - 1].pos_y - ps[i].pos_y - 0.02f32) < 0.0002f32 }
-        slow += 1
     }
-    assert slow == 3
 
     // Without a duration, until it is stopped.
     let (w, c) = (World.new(), time.ClockTree.new())
@@ -467,15 +464,13 @@ test "emitters and trails are taken by priority too" {
 test "far away there is less, and no dust" {
     let (w, c) = (World.new(), time.ClockTree.new())
     let (low, mid, top) = (w.add_emitter(burst(100u32, .Ambient), LOOK)?, w.add_emitter(burst(100u32, .Gameplay), LOOK)?, w.add_emitter(burst(100u32, .Critical), LOOK)?)
-    let count = 0u64
     for (id, x, want) in [(low, 59.0f32, 100u64), (low, 61.0f32, 0u64), (mid, 60.0f32, 100u64), (mid, 120.0f32, 50u64), (mid, 240.0f32, 25u64), (top, 240.0f32, 100u64)] {
         w.clear()
         w.set_eyes([core.V3 { x: 5000.0f32 }, core.V3 {}])
         let _ = w.spawn(id, at(x))?
         assert w.view().active_particles == want
-        count += 1
     }
-    assert count == 6 && w.view().culled == 1
+    assert w.view().culled == 1
 
     // One that goes on wakes up when it comes near.
     w.clear()

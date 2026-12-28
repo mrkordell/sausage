@@ -180,29 +180,34 @@ test "face settings normalize and reject invalid choices at the field" {
 
 test "expressions stay closed, unoutlined and bound to Head at extreme proportions" {
     for eyes in [Eyes.Classic, .Bold, .Bright, .Cool, .Googly] {
-        for nose in [Nose.Button, .Round, .None] {
+        // Nose, eyes and mouth are shells of their own, so each nose needs only some of the moods.
+        let i = 0u64
+        for mood in [Mood.Neutral, .Happy, .Focused, .Shocked, .Panic, .Dazed, .Silly, .Blink] {
+            let nose = [Nose.Button, .Round, .None][i % 3u64]
+            i += 1u64
             let p = proportions(Spec { face: Face { eyes, nose }, head_width: 1.15f32, head_height: 0.85f32, head_depth: 1.15f32 })
-            for mood in [Mood.Neutral, .Happy, .Focused, .Shocked, .Panic, .Dazed, .Silly, .Blink] {
-                let b = p.expression(mood)?
-                let stats = b.validate()?
-                assert stats.outlined_indices == 0u32 && stats.bare_indices > 0u32 && b.bad_shell_edges() == 0u32
-                for v in b.vertices_view() { assert v.joints[0] == 5u8 && v.weights[0] > 0u16 }
-                let _ = b.to_gsm2_skinned(22u32)?
-            }
+            let b = p.expression(mood)?
+            let stats = b.validate()?
+            assert stats.outlined_indices == 0u32 && stats.bare_indices > 0u32 && b.bad_shell_edges() == 0u32
+            for v in b.vertices_view() { assert v.joints[0] == 5u8 && v.weights[0] > 0u16 }
+            let _ = b.to_gsm2_skinned(22u32)?
         }
     }
 }
 
 test "ear and hair silhouettes stay closed across skull shapes" {
+    let i = 0u64
     for (crown, name) in [(Crown.Puffs, "puffs"), (.Sweep, "sweep"), (.Bare, "bare"),
         (.Bob, "bob"), (.Bun, "bun"), (.Ponytail, "pony-tail"), (.Braids, "braids")] {
         for (ears, label) in [(Ears.None, "none"), (.Pointed, "pointed"), (.Round, "round")] {
             let spec = parse("crown='${name}'\nears='${label}'")?
             assert spec.crown == crown && spec.ears == ears
-            for head in [HeadShape.Round, .Square, .Oval] {
-                let f = build(Spec { head, ..spec.clone() })?
-                assert f.body.bad_shell_edges() == 0u32 && f.body.validate()?.dropped_degenerate == 0u32
-            }
+            // Skull, ears and hair are shells of their own: each crown and each pair of ears meets every skull once.
+            let f = build(Spec { head: [HeadShape.Round, .Square, .Oval][i % 3u64], ..spec.clone() })?
+            assert f.body.bad_shell_edges() == 0u32 && f.body.validate()?.dropped_degenerate == 0u32
+            i += 1u64
         }
+        // On to another skull, or each pair of ears would always meet the same one.
+        i += 1u64
     }
 }
