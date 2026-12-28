@@ -38,8 +38,8 @@ pub struct Project {
     pub dev: DevSetup = DevSetup {}
     /// `[content]`, and `[assets] leave_out`, which is a pack that never ships (ADR 0089). In its one form.
     pub content: cook.Content = cook.Content {}
-    /// `[shaders] formats`: what the game's shaders are cooked to besides SPIR-V, for Direct3D 12 and Metal (ADR 0069).
-    pub shaders: cook.Formats = cook.Formats {}
+    /// `[shaders] formats`: what the game's shaders are cooked to besides SPIR-V, for Direct3D 12 and Metal (ADR 0069, 0110).
+    pub shaders: cook.Formats = cook.usual_formats()
 }
 
 /// `[dev.perf]`, `[dev.dvr]`, `[dev.panels]`, `[dev.deck]` and `[dev.commands]`. What is empty or None is as the runner has it.
@@ -226,11 +226,12 @@ priv fn read_dev_setup(doc: toml.Value, path: str, ship: str, game: str) -> DevS
     out
 }
 
-/// `[shaders] formats = ["spirv", "msl", "dxil"]`, or one string with commas.
+/// `[shaders] formats = ["spirv", "msl", "dxil"]`, or one string with commas. Without it, `cook.usual_formats`.
 priv fn read_shader_formats(doc: toml.Value, path: str) -> cook.Formats fails { core.Diagnostic } {
-    let .Some(table) = doc.get("shaders") else { return cook.Formats {} }
+    let .Some(table) = doc.get("shaders") else { return cook.usual_formats() }
     let example = "formats = [\"spirv\", \"msl\", \"dxil\"]"
     let .Table { entries } = table else { fail bad_setup(path, "shaders", "a table", "[shaders] with ${example}") }
+    if entries.is_empty() { return cook.usual_formats() }
     let given: Vec<str> = []
     for e in entries {
         if e.key != "formats" { fail core.unknown_field(path, e.key, ["formats"]) }

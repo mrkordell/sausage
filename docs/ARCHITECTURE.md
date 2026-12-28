@@ -351,10 +351,10 @@ flowchart TB
 #### Tier 1: `sausage_gpu` (Low-Level Render-Graph API)
 A clean, explicit, game-agnostic GPU abstraction over `SDL_GPU`:
 - **Resources**: Typed handles (`BufferId`, `TextureId`, `SamplerId`, `PipelineId`, `ShaderId`), with `linear` or generation-checked lifetimes and explicit transient render-target pooling.
-- **Shaders & Reflection**: WGSL (`.saus.wgsl`, [ADR 0035](decisions/0035-wgsl-shaders.md)) compiled by `bnaga`, in pure Blood, during `sausage cook` into SPIR-V (Vulkan), and on request also into Metal's language and, through Microsoft's DXC, into DXIL for Direct3D 12 ([ADR 0069](decisions/0069-shaders-for-direct3d-12-and-metal.md); neither driver is proven yet). Binding counts and uniform layouts come from shader reflection—never hand-duplicated in C structs.
+- **Shaders & Reflection**: WGSL (`.saus.wgsl`, [ADR 0035](decisions/0035-wgsl-shaders.md)) compiled by `bnaga`, in pure Blood, during `sausage cook` into SPIR-V (Vulkan) and Metal's language ([ADR 0110](decisions/0110-metal-shaders-by-default.md)), and on request, through Microsoft's DXC, into DXIL for Direct3D 12 ([ADR 0069](decisions/0069-shaders-for-direct3d-12-and-metal.md); that driver is not proven yet). Binding counts and uniform layouts come from shader reflection—never hand-duplicated in C structs.
 - **Render Graph**: A frame is built as a small list of declarative passes (`PassDesc` declaring color/depth attachments, sampled textures, clear/load/store ops, viewport/scissor rects, and draw/compute commands). `sausage_gpu` validates pass edges, manages transitions, executes passes onto `SDL_GPU`, and supports **offscreen texture readback** (for PNG screenshots, contact sheets, and portrait baking).
 
-What exists so far, and the limits, are in [ADR 0007](decisions/0007-gpu-and-render-as-built.md). Compute passes are still to come; DXIL and MSL are cooked but have not run on their drivers ([ADR 0069](decisions/0069-shaders-for-direct3d-12-and-metal.md)).
+What exists so far, and the limits, are in [ADR 0007](decisions/0007-gpu-and-render-as-built.md). Compute passes are still to come; Metal has drawn the renderer's proofs, but no window yet ([ADR 0110](decisions/0110-metal-shaders-by-default.md)); DXIL is cooked but has not run on Direct3D 12 ([ADR 0069](decisions/0069-shaders-for-direct3d-12-and-metal.md)).
 
 #### Tier 2: `sausage_render` (Opinionated Default Pipeline on Top of `sausage_gpu`)
 Ships with the engine and drives the driver game (keeping that game simple while proving `sausage_gpu` in production):

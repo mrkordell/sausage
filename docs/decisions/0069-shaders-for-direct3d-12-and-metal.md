@@ -2,6 +2,7 @@
 
 - **Date:** 2026-12-24
 - **Status:** Accepted. Direct3D 12 and Metal stay **unproven**: nothing here ran on either.
+- **Amended by:** [ADR 0110](0110-metal-shaders-by-default.md): Metal has run, and its code is there by default
 - **Refines:** [ADR 0034](0034-windows-as-built.md), [ADR 0035](0035-wgsl-shaders.md), [ADR 0051](0051-pipeline-preparation.md)
 
 ## Context
@@ -44,7 +45,7 @@ For Metal: MSL source needs no tool; Metal compiles it when the shader is made, 
 8. **Every tested pipeline pair has compatible DXC signatures.** Direct3D 12 links a vertex shader's outputs to a pixel shader's inputs by register, and DXC numbers them in the order they are declared (`bnaga` puts locations before built-ins). The passes after fullscreen.vert take its `uv` too (`shaders/screen_in.part.saus.wgsl`), and `batch.frag` and `mesh_ink.frag` all of a `Surface` (`mesh_io`), so that what they read is where the vertex shader wrote it; custom surface vertex shaders write all of a `Surface` already. A test compiles every pair the engine makes a pipeline of with DXC, read from `packages/render` so that a new one is in it (175 pairs: `build` and `build_post`, surfaces after `mesh.vert` and after custom vertex shaders, those with the passes of `surfaces.blood`, UI effects after quads and triangles, text effects after glyphs), and compares DXC's signatures: register, components and scalar. What it pairs is read from whole calls, over as many lines as they take; a call whose shaders are not the engine's constants, a constant in no pair, and a signature not read in full (each row, or "no parameters", as many as DXC counts) fail it, with or without DXC. Game assets are found in folders in assets/ too.
 
    **The cooker checks a game's surface for Direct3D 12.** An asset with no part is a surface, and a surface's fragment shader comes after `mesh.vert` or a game's vertex shader. `@fragment fn main(@location(1) normal: vec3f)` is fine on Vulkan and Metal, which match by location, but its DXIL reads `LOC1` from register 0, where `mesh.vert` wrote `world`. When DXIL is asked for, the cooker translates `mesh.vert` and refuses (`shader.d3d12_inputs`) a surface whose inputs are not what `mesh.vert` gives, in its order, as far as it reads them (the same scalar, no more components), and all of them if it reads the position; the fix is `#include "surface"` and `fn main(s: Surface)`. A vertex hook (`surface_vert`) must give just what `mesh.vert` gives (`shader.d3d12_outputs`). SPIR-V and MSL alone take them as before.
-9. **The engine's own shaders stay SPIR-V alone in the repository.** With all three formats, `shaders_gen.blood` grows from 2.1 to 5.3 MB of source and `render_proof` from 12.9 to 13.7 MB, for drivers that are not proven; and DXIL needs DXC wherever they are made. A build for Windows or macOS makes them with `bun tools/build_shaders.ts --formats spirv,msl,dxil` first.
+9. ~~**The engine's own shaders stay SPIR-V alone in the repository.**~~ They have MSL too since [ADR 0110](0110-metal-shaders-by-default.md). With all three formats, `shaders_gen.blood` grows from 2.1 to 5.3 MB of source and `render_proof` from 12.9 to 13.7 MB, for drivers that are not proven; and DXIL needs DXC wherever they are made. A build for Windows or macOS makes them with `bun tools/build_shaders.ts --formats spirv,msl,dxil` first.
 
 ## What `bnaga` lacks, and what is done about it
 - **Samplers come out of a heap.** Like naga from version 25, the HLSL writer reads every sampler from a heap, by an index in a buffer:
@@ -74,9 +75,9 @@ For Metal: MSL source needs no tool; Metal compiles it when the shader is made, 
 - Cooking the engine's shaders one `sausage cook --shader` at a time: 0.85 s with SPIR-V alone, 0.83 s with MSL, 2.79 s with DXIL too (before the merge of ADR 0065 and 0070).
 
 ## Not proven, or known to fail
-- **Nothing ran on Direct3D 12 or Metal.** `compat/checks.toml` has `d3d12-render-proof` and `metal-render-proof`, with the commands, due until someone runs them there, and `dxc-shaders` for DXC and the signatures on Linux and Windows.
-- **The MSL was compiled by nothing.** No Metal compiler runs on Linux.
-- **Headless Metal** (decision 5) is untested: no Mac ran it, and the Apple branch of `sdl3_shim.c` was only checked for syntax on Linux (`cc -fsyntax-only -D__APPLE__`, with stand-ins for two of Apple's headers). Whether `cocoa` starts in a program with no window and no bundle, and stays out of the Dock, is not shown.
+- **Nothing ran on Direct3D 12 ~~or Metal~~.** `compat/checks.toml` has `d3d12-render-proof` and `metal-render-proof`, with the commands, due until someone runs them there, and `dxc-shaders` for DXC and the signatures on Linux and Windows.
+- ~~**The MSL was compiled by nothing.** No Metal compiler runs on Linux.~~
+- ~~**Headless Metal** (decision 5) is untested: no Mac ran it~~ (it ran, ADR 0110), and the Apple branch of `sdl3_shim.c` was only checked for syntax on Linux (`cc -fsyntax-only -D__APPLE__`, with stand-ins for two of Apple's headers). Whether `cocoa` starts in a program with no window and no bundle, and stays out of the Dock, is not shown.
 - **That pipelines link** is shown from DXC's listings, by the rule that each input is in the register of the output of its name with no more components: not by a Direct3D 12 runtime.
 - **`@builtin(vertex_index)` and `instance_index`** do not count from a draw's first vertex and instance on Direct3D 12 as they do on Vulkan; SDL says to pass 0 then. No shader here reads `instance_index` (what each instance has comes from vertex buffers stepped by instance, which Direct3D 12 does start at `first_instance`), and a look through `packages/render` found no draw with a `first` other than 0 whose shader reads `vertex_index` (the ribbons' is indexed, and theirs does not). Nothing checks it.
 - **`tools/get_dxc.ts` on Windows** expects `bin/x64/dxc.exe` in Microsoft's zip; it ran on Linux only.

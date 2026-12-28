@@ -110,7 +110,9 @@ test "a manifest may name a package for the editor, and not one that ships" {
 }
 
 test "a manifest says which formats its shaders are cooked to besides SPIR-V" {
-    assert parse_project("", ".")?.shaders.only_spirv()
+    // Metal unless it is left out, and on every system.
+    for unsaid in ["", "[shaders]\n"] { assert parse_project(unsaid, ".")?.shaders == cook.Formats { msl: true } }
+    for vulkan in ["[\"spirv\"]", "\"vulkan\""] { assert parse_project("[shaders]\nformats = ${vulkan}\n", ".")?.shaders.only_spirv() }
     assert parse_project("[shaders]\nformats = [\"spirv\", \"msl\", \"dxil\"]\n", ".")?.shaders == cook.Formats { msl: true, dxil: true }
     assert parse_project("[shaders]\nformats = \"vulkan, Metal\"\n", ".")?.shaders == cook.Formats { msl: true }
     assert manifest_fault("[shaders]\nformats = [\"hlsl\"]\n") == "shader.unknown_format shaders.formats dxil"
@@ -211,10 +213,13 @@ test "a game with shaders of its own is checked against the engine's before it r
         // Here, with the driver not asked for: whatever the engine has, this system's drivers have code on both sides.
         engine_with("e", true)?
         std.sys.Fs.make_dir_all("g/assets")?
-        std.sys.write_text("g/sausage.toml", "")?
         std.sys.write_text("g/assets/glow.saus.wgsl", "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }\n")?
-        let here = try { let _ = project_cook_setup("g", "e")?; "" } catch { d => d.code }
-        assert here == (if std.os.target() is .MacOs { "shader.formats_differ" } else { "" })
+        // A game that says nothing runs on each of them, and one for Vulkan alone is told so on a Mac.
+        for (manifest, on_a_mac) in [("", ""), ("[shaders]\nformats = [\"spirv\"]\n", "shader.formats_differ")] {
+            std.sys.write_text("g/sausage.toml", manifest)?
+            let here = try { let _ = project_cook_setup("g", "e")?; "" } catch { d => d.code }
+            assert here == (if std.os.target() is .MacOs { on_a_mac } else { "" })
+        }
     }
 }
 

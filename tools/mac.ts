@@ -90,10 +90,7 @@ async function setup(): Promise<void> {
   else console.log(`\nFor a shell of your own:\nexport PATH="${PATHS.join(":")}:$PATH"`);
 }
 
-/** What `metal` writes over. Both are committed, with SPIR-V alone, and are put back afterwards. */
-const COOKED = ["packages/render/src/shaders_gen.blood", "examples"];
 const METAL = { SAUSAGE_GPU_DRIVER: "metal" };
-const FORMATS = ["--formats", "spirv,msl"];
 
 type Step = { cmd: string[]; cwd?: string; env?: Record<string, string>; expect?: string };
 type Part = { name: string; about: string; minutes: number; steps: Step[]; needs?: string[]; asked?: boolean; all?: boolean };
@@ -114,7 +111,6 @@ const PARTS: Part[] = [
     // The commands of `metal-render-proof` in compat/checks.toml. Somebody still has to look at the pictures.
     name: "metal", about: "The renderer draws on Metal", minutes: 30, needs: ["deps"], all: true,
     steps: [
-      { cmd: ["bun", "tools/build_shaders.ts", ...FORMATS] }, { cmd: ["bun", "tools/build_shaders.ts", "--examples", ...FORMATS] },
       { ...proof(), expect: '"driver":"Metal"' }, proof("--glass"), proof("--look", "all"),
     ],
   },
@@ -171,9 +167,6 @@ async function check(names: string[]): Promise<void> {
   if (unknown.length) fail(`there is no part ${unknown.join(", ")}; there are ${PARTS.map((p) => p.name).join(", ")}`, 2);
   const parts = PARTS.filter((p) => (names.length ? names.includes(p.name) : !p.asked));
   const git = (...args: string[]) => capture(["git", ...args], ROOT);
-  if (parts.some((p) => p.name === "metal") && git("status", "--porcelain", "--", ...COOKED) !== "") {
-    fail(`metal writes over ${COOKED.join(" and ")} and puts them back, but there are changes in them that are not committed`);
-  }
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(OUT, { recursive: true });
   const failed = new Set<string>();
@@ -195,10 +188,7 @@ async function check(names: string[]): Promise<void> {
         if (wrong) why = why ? `${why}; ${wrong}` : wrong;
         if (wrong && !part.all) break;
       }
-      if (part.name === "metal") {
-        run(["git", "checkout", "--quiet", "--", ...COOKED], { cwd: ROOT });
-        keepPictures(start);
-      }
+      if (part.name === "metal") keepPictures(start);
     }
     const time = `${((Date.now() - start) / 1000).toFixed(0)} s`;
     if (why) failed.add(part.name);

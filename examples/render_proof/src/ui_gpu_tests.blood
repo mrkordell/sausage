@@ -270,6 +270,7 @@ pub fn case_ui_6(s: sdl3.Session) needs { sdl3.Raw, std.test.Asserts, std.sys.Fs
             // Code that the driver refuses leaves the old one, and nothing behind.
             let bad = render.UI_DRAW_FRAG.to_vec()
             bad.truncate(20)
+            bad[3] = 49u8 // "SGS1", which has no table
             for x in [1u8, 2u8, 3u8] { bad.push(x) }
             let pipelines = s.stats().pipelines
             assert !platform.Render.reload_ui_fx(fx, bad.view_of()) && error_code(gfx) == "shader.bad_code" && s.stats().pipelines == pipelines
