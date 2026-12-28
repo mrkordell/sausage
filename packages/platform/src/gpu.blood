@@ -157,6 +157,8 @@ pub struct PipelineDesc {
     pub per_instance: [u32; 3] = [0u32; 3]
     pub stencil: Stencil = .Off
     pub depth_compare: Compare = .Less
+    /// Added to every depth, in the smallest steps that the triangle's nearest point can tell apart.
+    pub depth_bias: f32 = 0.0f32
 }
 
 /// A run of the frame's data words.

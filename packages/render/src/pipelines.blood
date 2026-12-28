@@ -143,8 +143,12 @@ priv fn build(mut d: gpu.Device, what: str, vertex: [u8], fragment: [u8], desc: 
 }
 
 priv fn scene(samples: u32) -> platform.PipelineDesc {
-    platform.PipelineDesc { color: HDR, depth: DEPTH, samples, cull: .Back, depth_test: 1u32, depth_write: 1u32, depth_compare: .GreaterEqual }
+    platform.PipelineDesc { color: HDR, depth: DEPTH, samples, cull: .Back, depth_test: 1u32, depth_write: 1u32, depth_compare: .Greater }
 }
+
+/// How far behind its surface the depth pass writes. The scene may be drawn over that depth and test with `.Greater`, which
+/// shows the first of two surfaces that lie on each other: at the very same depth it would refuse them both.
+priv const DEPTH_BEHIND: f32 = -2.0f32
 
 /// Where a pipeline of a pair draws to.
 priv fn place(kind: u64) -> str { if kind == 0 { "to the screen" } else { "to a target" } }
@@ -168,7 +172,7 @@ priv fn build_next(mut d: gpu.Device, mut out: Pipelines, samples: u32) -> bool 
     if !out.box.valid() { out.box = build_lit(mut d, "box", BOX_VERT, BOX_FRAG, platform.PipelineDesc { strides: boxes, per_instance: [1u32, 0u32, 0u32], ..lit }, box_attrs())?; return true }
     if !out.ink.valid() { out.ink = build(mut d, "ink", INK_VERT, INK_FRAG, platform.PipelineDesc { strides: MESH_STRIDES, per_instance: MESH_STEPS, cull: .Front, ..lit }, mesh_attrs())?; return true }
     if !out.line.valid() { out.line = build(mut d, "line", LINE_VERT, LINE_FRAG, platform.PipelineDesc { strides: [LINE_WORDS * 4u32, 0u32, 0u32], per_instance: [1u32, 0u32, 0u32], topology: .Lines, blend: .Premultiplied, ..over }, line_attrs())?; return true }
-    if !out.box_depth.valid() { out.box_depth = build(mut d, "box depth", BOX_VERT, DEPTH_FRAG, platform.PipelineDesc { strides: boxes, per_instance: [1u32, 0u32, 0u32], ..flat }, box_attrs())?; return true }
+    if !out.box_depth.valid() { out.box_depth = build(mut d, "box depth", BOX_VERT, DEPTH_FRAG, platform.PipelineDesc { strides: boxes, per_instance: [1u32, 0u32, 0u32], depth_bias: DEPTH_BEHIND, ..flat }, box_attrs())?; return true }
     if !out.far_depth.valid() { out.far_depth = build(mut d, "far depth", FULLSCREEN_VERT, DEPTH_FRAG, platform.PipelineDesc { cull: .None, depth_compare: .Always, ..flat }, [])?; return true }
     if !out.lamp_clear.valid() { out.lamp_clear = build(mut d, "lamp shadow clear", LAMP_CLEAR_VERT, DEPTH_FRAG, platform.PipelineDesc { cull: .None, depth_compare: .Always, ..flat }, [])?; return true }
     // The far sides, so that a box is drawn once and also from within. What it covers is up to the depth it reads.
@@ -192,7 +196,7 @@ priv fn build_next(mut d: gpu.Device, mut out: Pipelines, samples: u32) -> bool 
         let cull: platform.Cull = if i == 0 { .Back } else { .None }
         let sides = if i == 0 { "" } else { ", double-sided" }
         if !out.mesh_shadow[i].valid() { out.mesh_shadow[i] = build(mut d, "mesh shadow${sides}", MESH_VERT, DEPTH_FRAG, platform.PipelineDesc { strides: MESH_STRIDES, per_instance: MESH_STEPS, cull, ..shadow }, mesh_attrs())?; return true }
-        if !out.mesh_depth[i].valid() { out.mesh_depth[i] = build(mut d, "mesh depth${sides}", MESH_VERT, DEPTH_FRAG, platform.PipelineDesc { strides: MESH_STRIDES, per_instance: MESH_STEPS, cull, ..flat }, mesh_attrs())?; return true }
+        if !out.mesh_depth[i].valid() { out.mesh_depth[i] = build(mut d, "mesh depth${sides}", MESH_VERT, DEPTH_FRAG, platform.PipelineDesc { strides: MESH_STRIDES, per_instance: MESH_STEPS, cull, depth_bias: DEPTH_BEHIND, ..flat }, mesh_attrs())?; return true }
         if !out.batch[i].valid() { out.batch[i] = build(mut d, "batch${sides}", MESH_VERT, BATCH_FRAG, platform.PipelineDesc { strides: MESH_STRIDES, per_instance: MESH_STEPS, cull, ..lit }, mesh_attrs())?; return true }
         let color: platform.PixelFormat = if i == 0 { .Screen } else { .Rgba8 }
         if !out.present[i].valid() { out.present[i] = build(mut d, "present, ${place(i)}", FULLSCREEN_VERT, PRESENT_FRAG, platform.PipelineDesc { color }, [])?; return true }

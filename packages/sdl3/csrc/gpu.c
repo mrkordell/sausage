@@ -1212,7 +1212,8 @@ uint32_t sg_gpu_pipeline(SgGpu *g, const SgPipelineDesc *d, const SgVertexAttr *
         .primitive_type = d->topology ? SDL_GPU_PRIMITIVETYPE_LINELIST : SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
         .rasterizer_state = {
             .cull_mode = CULL[d->cull], .enable_depth_clip = true,
-            .enable_depth_bias = d->depth_bias_slope != 0.0f, .depth_bias_slope_factor = d->depth_bias_slope,
+            .enable_depth_bias = d->depth_bias_slope != 0.0f || d->depth_bias != 0.0f,
+            .depth_bias_constant_factor = d->depth_bias, .depth_bias_slope_factor = d->depth_bias_slope,
         },
         .multisample_state.sample_count = sample_count(d->samples),
         .depth_stencil_state = {

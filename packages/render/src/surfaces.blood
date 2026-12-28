@@ -90,7 +90,7 @@ priv fn build_mesh_pass(mut d: gpu.Device, id: u32, v: platform.ShaderId, i: u64
     defer d.release_shader(f)
     let base = if i >= BATCH_PASS { scene(samples) } else if i >= SHADOW_PASS {
         platform.PipelineDesc { depth: DEPTH, depth_test: 1u32, depth_write: 1u32, depth_bias_slope: 1.5f32 }
-    } else { platform.PipelineDesc { depth: DEPTH, depth_test: 1u32, depth_write: 1u32, depth_compare: .Greater } }
+    } else { platform.PipelineDesc { depth: DEPTH, depth_test: 1u32, depth_write: 1u32, depth_compare: .Greater, depth_bias: DEPTH_BEHIND } }
     let cull: platform.Cull = if i == INK_PASS { .Front } else if i % 2 == 0 { .Back } else { .None }
     d.pipeline(platform.PipelineDesc { vertex: v, fragment: f, cull, strides: MESH_STRIDES, per_instance: MESH_STEPS, ..base }, mesh_attrs(), "surface ${id}, ${PASS_NAMES[i]}")?
 }
