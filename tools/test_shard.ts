@@ -9,7 +9,7 @@
  * TEST_DB is a folder for Blood's database instead of its own, so that CI can keep what was compiled.
  */
 import { parseArgs } from "node:util";
-import { ROOT, fail, run } from "./lib/run";
+import { ROOT, fail } from "./lib/run";
 
 /**
  * Seconds of processor time to compile and run a package's tests from nothing, on the machine of 2026-12-27. They only balance
@@ -61,6 +61,9 @@ if (import.meta.main) {
   if (!selected.length) fail(`shard ${index + 1}/${count} has no tests`);
 
   console.error(`Shard ${index + 1}/${count}: ${selected.length} of ${names.length} tests, of ${[...new Set(selected.map(packageOf))].join(" ")}`);
-  run(["blood", ...db, ...(values.list ? ["--json"] : []), "test", "--exact", "--all-reaching",
-    ...(values.list ? ["--list"] : ["--slowest", "10", ...limits.flatMap((t) => ["--timeout", t])]), ...selected.flatMap((name) => ["-k", name])], { cwd: ROOT });
+  // Not `run`, which would repeat all those names when a test fails.
+  const result = Bun.spawnSync(["blood", ...db, ...(values.list ? ["--json"] : []), "test", "--exact", "--all-reaching",
+    ...(values.list ? ["--list"] : ["--slowest", "10", ...limits.flatMap((t) => ["--timeout", t])]), ...selected.flatMap((name) => ["-k", name])],
+    { cwd: ROOT, stdio: ["inherit", "inherit", "inherit"] });
+  if (result.exitCode !== 0) fail(`tests failed in shard ${index + 1}/${count}`, result.exitCode || 1);
 }
