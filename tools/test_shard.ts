@@ -57,6 +57,6 @@ if (import.meta.main) {
   if (!selected.length) fail(`shard ${index + 1}/${count} has no tests`);
 
   console.error(`Shard ${index + 1}/${count}: ${selected.length} of ${names.length} tests, of ${[...new Set(selected.map(packageOf))].join(" ")}`);
-  run(["blood", ...db, ...(values.list ? ["--json"] : []), "test", "--exact", "--all-reaching", ...(values.list ? ["--list"] : ["--slowest", "10"]),
-    ...(values.timeout ?? []).flatMap((t) => ["--timeout", t]), ...selected.flatMap((name) => ["-k", name])], { cwd: ROOT });
+  run(["blood", ...db, ...(values.list ? ["--json"] : []), "test", "--exact", "--all-reaching",
+    ...(values.list ? ["--list"] : ["--slowest", "10", ...(values.timeout ?? []).flatMap((t) => ["--timeout", t])]), ...selected.flatMap((name) => ["-k", name])], { cwd: ROOT });
 }
