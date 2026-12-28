@@ -1,0 +1,356 @@
+namespace ui
+
+/// Letters of 0.6 em, a 1 half as wide, a narrow comma and point, and kerning of figures and of letters.
+priv fn uneven_face() -> text.Face {
+    let f = text.Face { name: "uneven", tex: 3u32, kerning: [text.Kern { left: 49u32, right: 49u32, by: -0.1f32 }, text.Kern { left: 57u32, right: 44u32, by: -0.07f32 }, text.Kern { left: 65u32, right: 66u32, by: -0.05f32 }] }
+    for ch in 32u32..127u32 {
+        let advance = if ch == 49u32 { 0.3f32 } else if ch == 44u32 || ch == 46u32 { 0.2f32 } else { 0.6f32 }
+        f.glyphs.push(text.FontGlyph { ch, advance, bounds: core.Rect.new(0.0f32, -0.7f32, advance, 0.7f32) })
+    }
+    f
+}
+/// A theme whose heading and number are in the font "body".
+priv fn typed_theme() -> ThemeTokens {
+    let t = ThemeTokens {}
+    t.fonts.heading.font = "body"
+    t.fonts.number = FontToken { font: "body", size: 20.0f32 }
+    t
+}
+priv fn middle_x(g: platform.GlyphQuad) -> f32 { g.x + g.w * 0.5f32 }
+/// The figures of the number `key` right in `top`.
+priv fn figures_id(key: str) -> u64 { hash_key(hash_key(hash_key(1u64, "top"), key), "figures") }
+
+/// Where a node is, or a rect without any size.
+priv fn typed_rect(v: View<StageMsg>, id: u64) -> core.Rect { if v.find_rect(id) is .Some((x, y, w, h)) { core.Rect.new(x, y, w, h) } else { core.Rect {} } }
+
+priv fn number_view(move face: text.Face, figures: str, st: Style) -> View<StageMsg> fails { core.Diagnostic } {
+    let (v, msgs) = (stage_view(), Vec.new<StageMsg>())
+    let font = v.ctx.fonts.add("body", text.FontMetrics.new([face])?)
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.number("n", figures, Style { font, ..st }) }
+    v.finish_draws([], mut msgs)
+    v
+}
+
+test "headings go down in size by their level, and the theme stays as it is" {
+    let (t, fonts) = (typed_theme(), Fonts {})
+    let before = t.clone()
+    let _ = fonts.add("body", text.FontMetrics.fixed(0.5f32))
+    let page = t.typeset(t.heading(.Page), fonts)?
+    let section = t.typeset(t.heading(.Section), fonts)?
+    let sub = t.typeset(t.heading(.Subsection), fonts)?
+    assert page == t.text(.Title, fonts) && section == t.text(.Heading, fonts)
+    assert page.size > section.size && section.size > sub.size && sub.size > t.text(.Body, fonts).size
+    assert sub.font == section.font && sub.color == section.color && sub.size == 26.0f32
+    // With nothing asked for, each role is what the theme says.
+    for role in [TextRole.Title, .Heading, .Body, .Small, .Number] { assert t.typeset(TypeSpec { role }, fonts)? == t.text(role, fonts) }
+    assert t == before
+}
+
+test "a text has its own size, scale, color and paint, and the role's paint grows with the letters" {
+    let (t, fonts) = (typed_theme(), Fonts {})
+    t.fonts.heading = FontToken { size: 32.0f32, outline_px: 2.0f32, glow_px: 1.0f32, shadow_y: 3.0f32 }
+    let large = t.typeset(TypeSpec { scale: 2.0f32, ..t.heading(.Section) }, fonts)?
+    assert large.size == 64.0f32 && near(large.scale, 6.4f32) && large.text_paint.outline_px == 4.0f32 && large.text_paint.glow_px == 2.0f32 && large.text_paint.shadow_offset.y == 6.0f32
+    assert large.text_paint.outline == t.colors.outline && large.color == t.colors.text
+    let own = TextPaint.outlined(Color.ink(), 5.0f32)
+    let made = t.typeset(TypeSpec { role: .Heading, size: 48.0f32, scale: 0.5f32, color: .Some(Color.gold()), paint: .Some(own) }, fonts)?
+    assert made.size == 24.0f32 && made.color == Color.gold() && made.text_paint == own
+    // However it is scaled, it stays a size that a theme may have.
+    assert t.typeset(TypeSpec { size: 900.0f32, scale: 10.0f32 }, fonts)?.size == 1000.0f32 && t.typeset(TypeSpec { size: 2.0f32, scale: 0.1f32 }, fonts)?.size == 1.0f32
+}
+
+test "a size or scale that cannot be is refused in code, and told and left out in a view" {
+    let t = typed_theme()
+    let (nan, inf) = (0.0f32 / 0.0f32, 1.0f32 / 0.0f32)
+    for (size, scale, code, field) in [
+        (nan, 1.0f32, "ui.bad_type_size", "size"), (-4.0f32, 1.0f32, "ui.bad_type_size", "size"), (inf, 1.0f32, "ui.bad_type_size", "size"),
+        (0.0f32, nan, "ui.bad_type_scale", "scale"), (0.0f32, 0.0f32, "ui.bad_type_scale", "scale"), (0.0f32, -1.0f32, "ui.bad_type_scale", "scale"), (0.0f32, inf, "ui.bad_type_scale", "scale"),
+    ] {
+        let spec = TypeSpec { role: .Small, size, scale }
+        let d = try { let _ = t.typeset(spec, Fonts {})?; core.Diagnostic {} } catch { d => d }
+        assert d.code == code && d.field == field && d.path == "fonts.small" && !d.expected.is_empty() && !d.fix.is_empty()
+        let v = stage_view()
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        let st = v.typeset(t, spec)
+        assert has_fault(v, code) && st == t.text(.Small, v.ctx.fonts)
+    }
+}
+
+test "digits of uneven widths get the room of the widest, as text.Kit lays them out" {
+    let face = uneven_face()
+    // A tabular 9 with other ink, and a colon that has one too.
+    face.tabular = [text.FontGlyph { ch: 57u32, advance: 0.5f32, bounds: core.Rect.new(0.1f32, -0.7f32, 0.3f32, 0.7f32) }, text.FontGlyph { ch: 58u32, advance: 0.4f32 }]
+    let kit = text.Kit.new()
+    let metrics = text.FontMetrics.new([face.clone()])?
+    for figures in ["11:29", "9,911.50", "-1 AB", "AB 11"] {
+        let laid = kit.lay_out(kit.format_markup(figures), metrics, text.LayoutOptions { size: 20.0f32, tabular_digits: true })
+        let v = number_view(face.clone(), figures, Style { size: 20.0f32 })?
+        assert near(typed_rect(v, figures_id("n")).w, laid.width) && v.ctx.faults.is_empty() && is_sound(v.ctx.draws)
+        let shown = [g for g in laid.glyphs if g.ch != 32u32]
+        assert shown.len() == v.ctx.draws.glyphs.len()
+        for i in 0..shown.len() { assert near(v.ctx.draws.glyphs[i].x, shown[i].x + shown[i].bounds.x) && v.ctx.draws.glyphs[i].tex == 3u32 }
+    }
+}
+
+test "in a table under its heading, digits stand below digits" {
+    let (v, msgs, t) = (stage_view(), Vec.new<StageMsg>(), typed_theme())
+    let _ = v.ctx.fonts.add("body", text.FontMetrics.new([uneven_face()])?)
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let (head, sum) = (v.typeset(t, t.heading(.Section)), v.typeset(t, TypeSpec { role: .Number }))
+    top(mut v) { mut v => v.col("table", Box { w: .Fixed(200.0f32), gap: 4.0f32 }) { mut v =>
+        v.text("head", "Totals", head)
+        v.number("a", "1,111", sum, .Fill)
+        v.number("b", "8,888", sum, .Fill)
+        v.number("c", "17", sum, .Fill)
+        v.button("go", "Go", Box {}, .A)
+    } }
+    v.finish_draws([], mut msgs)
+    assert v.ctx.faults.is_empty() && is_sound(v.ctx.draws)
+    let table = hash_key(hash_key(1u64, "top"), "table")
+    for (key, figures, w) in [("a", "1,111", 52.0f32), ("b", "8,888", 52.0f32), ("c", "17", 24.0f32)] {
+        let r = typed_rect(v, hash_key(hash_key(table, key), "figures"))
+        assert near(r.w, w) && near(r.x + r.w, 200.0f32) && near(r.h, 20.0f32)
+        let (wide, tall) = v.measure_number(figures, sum)
+        assert near(wide, r.w) && near(tall, r.h)
+    }
+    // After the six letters of the heading.
+    let g = v.ctx.draws.glyphs
+    assert g.len() == 18 && g[0].h > g[6].h
+    for i in 6..11 { assert near(middle_x(g[i]), middle_x(g[i + 5])) }
+    assert near(middle_x(g[16]), middle_x(g[9])) && near(middle_x(g[17]), middle_x(g[10])) && g[10].y < g[15].y
+    // What it says is in the dump.
+    assert [n.text.clone() for n in v.dump_tree().nodes if n.kind == "rich"] == ["1,111", "8,888", "17"]
+    // Each its own width, the same figures do not line up.
+    let plain = line_width(text.FontMetrics.new([uneven_face()])?, std.bytes.of_str("1,111").view_of(), 20.0f32)
+    assert plain < 40.0f32
+}
+
+test "a number has the color, the outline, the shadow and the shader of its style, and stands where text does" {
+    let paint = TextPaint.outlined(Color.ink(), 3.0f32).with_shadow(Color.crimson(), 4.0f32, 5.0f32)
+    let v = number_view(uneven_face(), "42", Style { size: 20.0f32, color: Color.gold(), text_paint: paint })?
+    let g = v.ctx.draws.glyphs
+    assert g.len() == 4 && g[0].r == Color.crimson().r && g[2].r == Color.gold().r && g[2].out_a == Color.ink().a && g[2].p0 == 3.0f32
+    assert near(g[0].x - g[2].x, 4.0f32) && near(g[0].y - g[2].y, 5.0f32)
+    let w = number_view(uneven_face(), "42", Style { size: 20.0f32, text_paint: TextPaint.shader(platform.TextFxId { raw: 9u32 }, [0.5f32, 0.0f32, 0.0f32, 2.0f32]) })?
+    assert w.ctx.draws.glyphs.len() == 2 && w.ctx.draws.glyphs[0].fx == 9u32 && w.ctx.draws.glyphs[0].p3 == 2.0f32
+    let (u, msgs) = (stage_view(), Vec.new<StageMsg>())
+    let font = u.ctx.fonts.add("body", text.FontMetrics.new([uneven_face()])?)
+    let st = Style { font, size: 20.0f32, pad: Insets.all(6.0f32) }
+    u.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut u) { mut u => u.text("t", "42", st); u.number("n", "42", st) }
+    u.finish_draws([], mut msgs)
+    let q = u.ctx.draws.glyphs
+    assert q.len() == 4 && near(q[0].x, q[2].x) && near(q[0].y, q[2].y) && near(q[1].x, q[3].x)
+    // A color that cannot be seen draws nothing, and the room stays.
+    let none = number_view(uneven_face(), "42", Style { size: 20.0f32, color: Color.transparent() })?
+    assert none.ctx.draws.glyphs.is_empty() && none.find_rect(figures_id("n")) is .Some(_)
+}
+
+test "a font without digits is told, and the built-in letters and a Mono are as wide as they are" {
+    let face = uneven_face()
+    face.glyphs.retain({ g => g.ch != 55u32 })
+    let v = number_view(face, "7171", Style { size: 20.0f32 })?
+    assert has_fault(v, "ui.missing_glyph") && v.ctx.faults.len() == 1 && v.ctx.faults[0].actual == "'7' (U+0037)" && is_sound(v.ctx.draws)
+    assert near(typed_rect(v, figures_id("n")).w, 48.0f32) && v.ctx.draws.glyphs.len() == 4
+    let (u, msgs) = (stage_view(), Vec.new<StageMsg>())
+    for cells in [false, true] {
+        if cells { u.ctx.mono = .Some(Mono.new(half_em(), 8.0f32)?) }
+        u.begin(400.0f32, 300.0f32, Insets.zero())
+        top(mut u) { mut u => u.number("a", "111", Style {}); u.number("b", "888", Style {}) }
+        u.finish_draws([], mut msgs)
+        assert u.find_rect(figures_id("a")) == u.find_rect(figures_id("b")) && u.ctx.faults.is_empty() && is_sound(u.ctx.draws)
+        assert [n.text.clone() for n in u.dump_tree().nodes if n.kind == "text"] == ["111", "888"]
+    }
+}
+
+test "a number of no size is told and still shows" {
+    let v = number_view(uneven_face(), "42", Style { size: 0.0f32, scale: 0.0f32 / 0.0f32 })?
+    assert has_fault(v, "ui.bad_type_size") && is_sound(v.ctx.draws) && v.ctx.draws.glyphs.len() == 2
+    assert !v.ctx.draws.glyphs.any({ g => !std.f32.is_finite(g.x + g.y + g.w + g.h) })
+}
+
+/// `face` with only these characters.
+priv fn only_chars(move face: text.Face, chars: str) -> text.Face {
+    let kept: Vec<u32> = []
+    for c in chars.chars() { let ch: u32 = c; kept.push(ch) }
+    face.glyphs.retain({ g => kept.contains(g.ch) })
+    face
+}
+/// Whether the number `key` is as large as `measure_number` says.
+priv fn measures_as_shown(mut v: View<StageMsg>, key: str, figures: str, st: Style) -> bool {
+    let (w, h) = v.measure_number(figures, st)
+    let r = typed_rect(v, figures_id(key))
+    std.f32.is_finite(w + h) && w > 0.0f32 && h > 0.0f32 && near(r.w, w) && near(r.h, h)
+}
+
+test "a sign or a point that the font has not is told by name and never just left out" {
+    let st = Style { font: FontId { raw: 1u32 }, size: 20.0f32 }
+    // Without any mark of its own, the whole line is in the built-in letters.
+    let bare = number_view(only_chars(uneven_face(), "0123456789"), "-12.34", st)?
+    assert bare.ctx.faults.len() == 1 && bare.ctx.faults[0].code == "ui.missing_glyph" && bare.ctx.faults[0].path == "n"
+    assert bare.ctx.faults[0].actual == "'-' (U+002d), '.' (U+002e)"
+    assert bare.ctx.draws.glyphs.is_empty() && !bare.ctx.draws.quads.is_empty() && is_sound(bare.ctx.draws)
+    assert measures_as_shown(mut bare, "n", "-12.34", st) && near(typed_rect(bare, figures_id("n")).w, 70.0f32)
+    assert bare.dump_tree().nodes.any({ n => n.kind == "text" && n.text == "-12.34" })
+    // With U+FFFD, that stands for each.
+    let face = only_chars(uneven_face(), "0123456789")
+    face.glyphs.push(text.FontGlyph { ch: 0xFFFDu32, advance: 0.8f32, uv: core.Rect.new(0.5f32, 0.5f32, 0.25f32, 0.25f32) })
+    let marked = number_view(face, "-12.34", st)?
+    let g = marked.ctx.draws.glyphs
+    assert has_fault(marked, "ui.missing_glyph") && g.len() == 6 && g[0].u0 == 0.5f32 && g[3].u0 == 0.5f32 && g[1].u0 == 0.0f32
+    assert measures_as_shown(mut marked, "n", "-12.34", st) && near(typed_rect(marked, figures_id("n")).w, 80.0f32)
+    // The built-in letters have no U+2212, and say so.
+    let minus = "${std.text.from_scalar(0x2212u32)}5"
+    let (u, msgs) = (stage_view(), Vec.new<StageMsg>())
+    u.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut u) { mut u => u.number("n", minus, Style {}) }
+    u.finish_draws([], mut msgs)
+    assert u.ctx.faults.len() == 1 && u.ctx.faults[0].actual.contains("U+2212")
+    assert measures_as_shown(mut u, "n", minus, Style {})
+    let all = u.dump_tree().nodes
+    assert all.any({ n => n.kind == "text" && n.text == "?5" }) && all.any({ n => n.kind == "overlay" && n.text == minus })
+}
+
+test "a space between groups of digits stays a space, in whatever the number is drawn" {
+    let figures = "1${std.text.from_scalar(0x202Fu32)}234"
+    let st = Style { font: FontId { raw: 1u32 }, size: 20.0f32 }
+    let v = number_view(uneven_face(), figures, st)?
+    assert v.ctx.faults.is_empty() && v.ctx.draws.glyphs.len() == 4 && measures_as_shown(mut v, "n", figures, st)
+    let kit = text.Kit.new()
+    let laid = kit.lay_out(kit.format_markup(figures), text.FontMetrics.new([uneven_face()])?, text.LayoutOptions { size: 20.0f32, tabular_digits: true })
+    assert near(typed_rect(v, figures_id("n")).w, laid.width)
+    let (u, msgs) = (stage_view(), Vec.new<StageMsg>())
+    for cells in [false, true] {
+        // The Mono has neither a space nor a question mark.
+        if cells { u.ctx.mono = .Some(Mono.new(only_chars(half_em(), "0123456789"), 8.0f32)?) }
+        u.begin(400.0f32, 300.0f32, Insets.zero())
+        top(mut u) { mut u => u.number("n", figures, Style {}) }
+        u.finish_draws([], mut msgs)
+        assert u.ctx.faults.is_empty() && is_sound(u.ctx.draws) && measures_as_shown(mut u, "n", figures, Style {})
+        assert near(typed_rect(u, figures_id("n")).w, if cells { 40.0f32 } else { 58.0f32 })
+    }
+}
+
+test "in a Mono without all the digits, two numbers never look the same" {
+    let (v, msgs) = (stage_view(), Vec.new<StageMsg>())
+    v.ctx.mono = .Some(Mono.new(only_chars(half_em(), "01"), 8.0f32)?)
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.col("c", Box { w: .Fixed(100.0f32) }) { mut v => v.number("a", "10", Style {}, .Fill); v.number("b", "210", Style {}, .Fill) } }
+    v.finish_draws([], mut msgs)
+    assert v.ctx.faults.len() == 1 && v.ctx.faults[0].path == "b" && v.ctx.faults[0].actual == "'2' (U+0032)"
+    // The box is where the 2 would be, in a cell of its own before those of the 1 and the 0.
+    let q = v.ctx.draws.quads
+    assert v.ctx.draws.glyphs.len() == 4 && q.len() == 1 && q[0].border_px >= 1.0f32 && near(q[0].rect.x, 76.0f32) && near(q[0].rect.w, 8.0f32)
+    assert near(v.ctx.draws.glyphs[0].x, v.ctx.draws.glyphs[2].x) && is_sound(v.ctx.draws)
+    let r = typed_rect(v, hash_key(hash_key(hash_key(hash_key(1u64, "top"), "c"), "b"), "figures"))
+    let (w, h) = v.measure_number("210", Style {})
+    assert near(w, 24.0f32) && near(r.w, w) && near(r.h, h)
+}
+
+test "the size that counts is the one of what the number is drawn in" {
+    let nan = 0.0f32 / 0.0f32
+    for scale in [nan, 0.0f32, 1.0f32 / 0.0f32] {
+        let (v, msgs) = (stage_view(), Vec.new<StageMsg>())
+        let st = Style { size: 20.0f32, scale }
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        top(mut v) { mut v => v.number("n", "8", st) }
+        v.finish_draws([], mut msgs)
+        assert v.ctx.faults.len() == 1 && v.ctx.faults[0].code == "ui.bad_type_size" && v.ctx.faults[0].field == "scale"
+        assert measures_as_shown(mut v, "n", "8", st) && near(typed_rect(v, figures_id("n")).h, 14.0f32) && !v.ctx.draws.quads.is_empty()
+        // A font goes by the size, and a Mono by its own.
+        let font = number_view(uneven_face(), "8", Style { size: 20.0f32, scale })?
+        assert font.ctx.faults.is_empty() && font.ctx.draws.glyphs.len() == 1
+        v.ctx.mono = .Some(Mono.new(half_em(), 8.0f32)?)
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        top(mut v) { mut v => v.number("n", "8", Style { size: nan, scale }) }
+        v.finish_draws([], mut msgs)
+        assert v.ctx.faults.is_empty() && v.ctx.draws.glyphs.len() == 1 && near(typed_rect(v, figures_id("n")).w, 8.0f32)
+    }
+}
+
+test "a color that cannot be is refused in code, and is the role's in a view" {
+    let t = typed_theme()
+    t.fonts.number.outline_px = 2.0f32
+    let (nan, fine) = (0.0f32 / 0.0f32, TextPaint.outlined(Color.ink(), 2.0f32).with_shadow(Color.crimson(), 1.0f32, 1.0f32))
+    for bad in [Color.rgb(nan, 0.0f32, 0.0f32), Color.rgb(0.0f32, 1.5f32, 0.0f32), Color.rgba(0.0f32, 0.0f32, 0.0f32, -1.0f32)] {
+        for (spec, field) in [
+            (TypeSpec { role: .Number, color: .Some(bad) }, "color"),
+            (TypeSpec { role: .Number, paint: .Some(TextPaint { outline: bad, ..fine }) }, "paint.outline"),
+            (TypeSpec { role: .Number, paint: .Some(TextPaint { shadow: bad, ..fine }) }, "paint.shadow"),
+        ] {
+            let d = try { let _ = t.typeset(spec, Fonts {})?; core.Diagnostic {} } catch { d => d }
+            assert d.code == "ui.bad_type_color" && d.field == field && d.path == "fonts.number"
+            let (v, msgs) = (stage_view(), Vec.new<StageMsg>())
+            let _ = v.ctx.fonts.add("body", text.FontMetrics.new([uneven_face()])?)
+            v.begin(400.0f32, 300.0f32, Insets.zero())
+            let st = v.typeset(t, spec)
+            let own = t.text(.Number, v.ctx.fonts)
+            assert v.ctx.faults.len() == 1 && v.ctx.faults[0].field == field && st.color == own.color
+            if field == "paint.outline" { assert st.text_paint == TextPaint { outline: own.text_paint.outline, ..fine } }
+            if field == "paint.shadow" { assert st.text_paint == TextPaint { shadow: own.text_paint.shadow, ..fine } }
+            top(mut v) { mut v => v.number("n", "42", st) }
+            v.finish_draws([], mut msgs)
+            assert !v.ctx.draws.glyphs.is_empty() && !v.ctx.draws.glyphs.any({ g => !std.f32.is_finite(g.r + g.g + g.b + g.a + g.out_r + g.out_g + g.out_b + g.out_a) })
+        }
+    }
+    // All that is wrong is told, not only the first of it.
+    let v = stage_view()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let _ = v.typeset(t, TypeSpec { size: nan, color: .Some(Color.rgb(nan, 0.0f32, 0.0f32)) })
+    assert has_fault(v, "ui.bad_type_size") && has_fault(v, "ui.bad_type_color")
+}
+
+priv fn subset_page(mut v: View<StageMsg>, spaced: str, st: Style, mut msgs: Vec<StageMsg>) {
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.col("c", Box {}) { mut v =>
+        v.number("a", "12", st)
+        v.number("b", "12", st)
+        v.number("c", spaced, st)
+        v.number("d", spaced, Style {})
+    } }
+    v.finish_draws([], mut msgs)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn steady_subset(mut v: View<StageMsg>, spaced: str, st: Style, mut msgs: Vec<StageMsg>) { subset_page(mut v, spaced, st, mut msgs) }
+
+test "a font with only the digits that are shown says nothing and allocates nothing, and check_figures finds the others" {
+    let (v, msgs) = (stage_view(), Vec.new<StageMsg>())
+    let font = v.ctx.fonts.add("few", text.FontMetrics.new([only_chars(uneven_face(), "12?")])?)
+    let (st, spaced) = (Style { font, size: 20.0f32 }, "1${std.text.from_scalar(0x202Fu32)}2")
+    for _ in 0..4 { subset_page(mut v, spaced, st, mut msgs) }
+    for _ in 0..4 { steady_subset(mut v, spaced, st, mut msgs) }
+    assert v.ctx.faults.is_empty() && v.ctx.draws.glyphs.len() == 6
+    v.check_figures(st, "12")?
+    v.check_figures(Style {}, "0123456789-.,")?
+    let d = try { v.check_figures(st, "12.0")?; core.Diagnostic {} } catch { d => d }
+    assert d.code == "ui.missing_glyph" && d.actual == "'.' (U+002e), '0' (U+0030)" && d.message.contains("few")
+    let every = try { v.check_figures(st)?; core.Diagnostic {} } catch { d => d }
+    assert every.actual.contains("'9'") && !every.actual.contains("'1'")
+}
+
+priv fn typed_page(mut v: View<StageMsg>, t: ThemeTokens, mut msgs: Vec<StageMsg>) {
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    let (head, sum) = (v.typeset(t, t.heading(.Subsection)), v.typeset(t, TypeSpec { role: .Number, scale: 0.8f32 }))
+    let (wide, _) = v.measure_number("11,318", sum)
+    top(mut v) { mut v => v.col("table", Box { gap: 4.0f32 }) { mut v =>
+        v.text("head", "Totals", head)
+        v.number("a", "1,204", sum, .Fixed(wide))
+        v.number("b", "11,318", sum, .Fixed(wide))
+    } }
+    v.finish_draws([], mut msgs)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn steady_page(mut v: View<StageMsg>, t: ThemeTokens, mut msgs: Vec<StageMsg>) { typed_page(mut v, t, mut msgs) }
+
+test "headings and numbers allocate nothing once they run" {
+    let (v, msgs, t) = (stage_view(), Vec.new<StageMsg>(), typed_theme())
+    t.fonts.number.outline_px = 2.0f32
+    t.fonts.number.shadow_y = 2.0f32
+    let _ = v.ctx.fonts.add("body", text.FontMetrics.new([uneven_face()])?)
+    for _ in 0..4 { typed_page(mut v, t, mut msgs) }
+    for _ in 0..4 { steady_page(mut v, t, mut msgs) }
+    assert v.ctx.faults.is_empty() && v.ctx.draws.glyphs.len() == 6 + 2 * 11
+}
