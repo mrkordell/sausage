@@ -63,6 +63,9 @@ priv fn count_chars(b: [u8]) -> u64 { let n = 0u64; for x in b { if x & 0xC0u8 !
 /// What sits on the character before it: accents, and what picks or joins a picture sign.
 priv fn joins(ch: u32) -> bool { ch >= 0x300u32 && ch <= 0x36Fu32 || ch >= 0xFE00u32 && ch <= 0xFE0Fu32 || ch >= 0x1F3FBu32 && ch <= 0x1F3FFu32 || ch == 0x200Du32 }
 
+/// Whether a line takes it: no line break, nor another sign that cannot be seen, nor what stands for broken UTF-8.
+priv fn is_written(ch: u32) -> bool { ch >= 32u32 && ch != 127u32 && ch != 0xFFFDu32 && !(ch >= 0x80u32 && ch < 0xA0u32) }
+
 /// Puts text at the cursor, as far as there is room for `most` characters in all. Line breaks and other signs that cannot be
 /// seen are left out, and so is what is no UTF-8. Returns whether anything changed.
 pub fn TextBuf.insert(mut b: TextBuf, utf8: [u8], most: u64) -> bool {
@@ -70,7 +73,7 @@ pub fn TextBuf.insert(mut b: TextBuf, utf8: [u8], most: u64) -> bool {
     // Written to the end first, and then turned into its place.
     while at < utf8.len() && room > 0 {
         let (ch, next) = char_at(utf8, at)
-        if ch >= 32u32 && ch != 127u32 && ch != 0xFFFDu32 && !(ch >= 0x80u32 && ch < 0xA0u32) {
+        if is_written(ch) {
             for i in at..next { b.bytes.push(utf8[i]) }
             room -= 1
         }
@@ -261,7 +264,7 @@ impl std.Json for Writing {
 
 /// `cursor` is a place in the node's text, or none while nobody writes.
 @derive(Copy)
-priv struct TextBoxView { cursor: Option<u32> = .None, hint: bool = false }
+priv struct TextBoxView { cursor: Option<u32> = .None, hint: bool = false, picked: bool = false }
 
 /// The keys of this frame, for text boxes. They are those of one seat. Call it after `begin`, each frame; without it no text
 /// box can be written in.
@@ -289,12 +292,30 @@ pub fn View.editing<Msg: Copy>(v: View<Msg>) -> Option<core.Rect> {
 /// and erase a word; with the Windows or Command key they go to the end, and Backspace erases all before the cursor. Enter, also
 /// that of the number pad, submits it. What is pasted comes as typed text.
 pub fn View.text_input<Msg: Copy>(mut v: View<Msg>, key: str, cfg: Box, mut buf: TextBuf, opts: TextInputOptions = TextInputOptions {}) -> TextEdit {
+    let none = TextPick {}
+    edit_line(mut v, key, cfg, mut buf, opts.placeholder, opts.max_chars.to_u64(), false, [], mut none)
+}
+
+/// How a text box looks: `cfg.style`, or without one that of `Context.look`.
+priv fn line_style(look: Look, cfg: Box) -> Style {
+    if cfg.style == Style.plain() { Style { bg: look.field, focus_bg: look.field, border: look.faint, border_px: 1.0f32, ..look.row.style } } else { cfg.style }
+}
+
+/// A text box with room for `most` characters. With `picks` all of its text can be selected, as `pick` keeps it, also by those of
+/// `again` that write nothing.
+priv fn edit_line<Msg: Copy>(mut v: View<Msg>, key: str, cfg: Box, mut buf: TextBuf, placeholder: str, most: u64, picks: bool, again: [SearchShortcut], mut pick: TextPick) -> TextEdit {
     let id = v.id(key)
-    let look = v.ctx.look
-    let st = if cfg.style == Style.plain() { Style { bg: look.field, focus_bg: look.field, border: look.faint, border_px: 1.0f32, ..look.row.style } } else { cfg.style }
+    let st = line_style(v.ctx.look, cfg)
     let pad = if cfg.pad == Insets.zero() { st.pad } else { cfg.pad }
     let (result, writer): (TextEdit, Option<u64>) = (.None, .None)
     for s in 0..4 { if v.ctx.writing.boxes[s] == id { writer = .Some(s) } }
+    // A press that empties it came before the keys that wait.
+    for s in 0..4 {
+        if v.ctx.writing.ended_for[s] != id || v.ctx.writing.ended[s] != .Changed { continue }
+        v.ctx.writing.ended_for[s] = 0u64
+        pick.all = false
+        if !buf.is_empty() { buf.clear(); result = .Changed }
+    }
     if v.ctx.writing.pointed is .Some(p) && p.id == id {
         let bytes = buf.bytes.view_of()
         let from = pad.left - text_shift(measure_label(v.ctx.mono, v.ctx.fonts, bytes[0..buf.cursor], st).0, p.w - pad.horiz())
@@ -306,6 +327,7 @@ pub fn View.text_input<Msg: Copy>(mut v: View<Msg>, key: str, cfg: Box, mut buf:
             i = after(bytes, i)
         }
         buf.cursor = best
+        pick.all = false
         v.ctx.writing.pointed = .None
     }
     // The keys of the frame before: `finish` gave them to this box when its writer could still reach it then.
@@ -318,7 +340,11 @@ pub fn View.text_input<Msg: Copy>(mut v: View<Msg>, key: str, cfg: Box, mut buf:
         for i in 0..w.held_key_count {
             let k = w.held_keys[i]
             let at = std.num.max(done, text.len() - std.num.min(k.text_after.to_u64(), text.len()))
-            if at > done { if buf.insert(text[done..at], opts.max_chars.to_u64()) { result = .Changed }; done = at }
+            if at > done { if put_over(mut buf, text[done..at], most, mut pick) { result = .Changed }; done = at }
+            if picks {
+                if is_muted(pick, k) { done = std.num.max(done, past_own(text, w.held_keys[0..w.held_key_count], i)); continue }
+                if pick_key(mut buf, k, again, mut pick) is .Some(did) { if did == .Changed { result = .Changed }; continue }
+            }
             if !k.pressed { continue }
             // Ctrl and Alt together are AltGr on many layouts: that is neither a word nor the end.
             let held = k.mods & (platform.MOD_CTRL | platform.MOD_ALT)
@@ -336,7 +362,7 @@ pub fn View.text_input<Msg: Copy>(mut v: View<Msg>, key: str, cfg: Box, mut buf:
                 _ => (),
             }
         }
-        if result != .Submitted && result != .Cancelled && done < text.len() && buf.insert(text[done..], opts.max_chars.to_u64()) { result = .Changed }
+        if result != .Submitted && result != .Cancelled && done < text.len() && put_over(mut buf, text[done..], most, mut pick) { result = .Changed }
     }
     // The confirm or cancel of a pad, after the keys of its frame.
     for s in 0..4 {
@@ -348,12 +374,13 @@ pub fn View.text_input<Msg: Copy>(mut v: View<Msg>, key: str, cfg: Box, mut buf:
         writer = .None
         for s in 0..4 { if v.ctx.writing.boxes[s] == id { v.ctx.writing.boxes[s] = 0u64 } }
     }
+    if writer is .None { pick = TextPick {} }
     let hint = buf.is_empty()
     let text_off = v.ctx.text_buf.len().to_u32()
-    if hint { let _ = push_text(mut v, opts.placeholder) } else { v.ctx.text_buf.append_copy(buf.bytes) }
+    if hint { let _ = push_text(mut v, placeholder) } else { v.ctx.text_buf.append_copy(buf.bytes) }
     let text_len = v.ctx.text_buf.len().to_u32() - text_off
     let extra = v.ctx.boxes.len().to_u32()
-    v.ctx.boxes.push(TextBoxView { cursor: if writer is .Some(_) { .Some(buf.cursor.to_u32()) } else { .None }, hint })
+    v.ctx.boxes.push(TextBoxView { cursor: if writer is .Some(_) { .Some(buf.cursor.to_u32()) } else { .None }, hint, picked: pick.all && !hint })
     let node_idx = push_node(mut v, Node { kind: .TextInput, id, box_cfg: Box { pad, style: st, ..cfg }, text_off, text_len, extra, focus_idx: v.ctx.focus_items.len().to_i32() })
     v.ctx.focus_items.push(FocusEntry { press: .None, edits: true, ..focus_entry(v, id, node_idx) })
     result
@@ -378,6 +405,7 @@ priv fn emit_text_box<Msg: Copy>(ctx: Context<Msg>, n: Node, mut d: DrawList) {
         let .Some(r) = cut else { return }
         d.clip = whole_px(r) ?? return
     }
+    if b.picked { d.add_quad(platform.UiQuad2 { rect: core.Rect.new(left, y, wide, tall), xf, fill: ctx.look.accent.with_alpha(0.35f32).to_core(), border: core.Color.transparent() }) }
     emit_label(ctx.mono, ctx.fonts, line, left, y, if b.hint { Style { color: ctx.look.faint, ..st } } else { st }, xf, mut d)
     // It blinks once a second, when there is a clock.
     if b.cursor is .Some(_) && (ctx.reduced_motion || std.f32.rem_euclid(d.time, 1.0f32) < 0.6f32) {

@@ -1,0 +1,259 @@
+/// A line to search with: a text box that a key of the game's choice opens, whose text can be selected as a whole and typed over,
+/// and which has a sign at its end that empties it. The game keeps its text, and `Writing` as for any text box.
+///
+///     v.ctx.writing = s.writing
+///     v.begin(w, h, safe)
+///     v.keyboard(input)                                          // before the search, which looks for its shortcuts there
+///     let find = [SearchShortcut { keycode: 102u32, mods: platform.MOD_CTRL }]      // Ctrl and F
+///     match v.search("find", Box { w: .Fixed(300.0) }, mut s.find, find, SearchOptions { placeholder: words.find }) {
+///         .Changed => ...s.find.text is another...,
+///         .Submitted | .Cancelled | .None => (),
+///     }
+///     v.finish_draws(seats, mut msgs)
+///     s.writing = v.ctx.writing
+namespace ui
+
+/// A key that opens a search, as `platform.KeyEvent` has it: what it means in the player's layout, and exactly the `MOD_*` held
+/// with it. A capital letter counts as the small one.
+@derive(Copy, Eq, std.Json, core.HotState)
+pub struct SearchShortcut {
+    pub keycode: u32 = 0u32
+    pub mods: u16 = 0u16
+}
+
+/// The text of a search and whether all of it is selected. It goes in the state of a game, one for each search.
+@derive(Eq, std.Json, core.HotState)
+pub struct SearchState {
+    pub text: TextBuf = TextBuf {}
+    priv pick: TextPick = TextPick {}
+}
+
+/// What a line knows of its selection.
+@derive(Copy, Eq, std.Json, core.HotState)
+priv struct TextPick {
+    pub all: bool = false
+    /// The key that asked to open it in the frame before, 0 for none.
+    pub asked: u32 = 0u32
+    /// The seat that pressed it.
+    pub asked_by: u32 = 0u32
+    /// The key that opened it, while it may still be held: what it writes as it repeats is not meant for the text.
+    pub muted: u32 = 0u32
+}
+
+/// Empty: the default of a field in the state.
+pub fn SearchState.new() -> SearchState { SearchState {} }
+/// Empty, with room for so many bytes, as `TextBuf.with_capacity`.
+pub fn SearchState.with_capacity(bytes: u64) -> SearchState { SearchState { text: TextBuf.with_capacity(bytes) } }
+/// Whether what is typed next takes the place of the whole text.
+pub fn SearchState.is_all_selected(s: SearchState) -> bool { s.pick.all && !s.text.is_empty() }
+
+pub struct SearchOptions {
+    /// Shown while there is no text.
+    pub placeholder: str = ""
+    pub max_chars: u32 = 64u32
+    /// Without it the text shows, and nobody can go there, write or empty it.
+    pub enabled: bool = true
+    /// On the button that empties it.
+    pub clear_label: str = "x"
+}
+
+/// The id of the text box in the `search` with this key here: for `begin_writing`, `focus_override` and `Context.focus`.
+pub fn View.search_id<Msg: Copy>(v: View<Msg>, key: str) -> u64 { hash_key(v.id(key), "field") }
+
+/// `seat` writes in this text box from this frame on, as if it had gone there and pressed confirm, wherever its focus and the
+/// pointer are. Call it once, after the box was declared: `v.begin_writing(v.id("name"), 0u32)`. The keys of this frame are not the
+/// box's, unless the seat writes there already, and what the seat pressed or clicked in it does nothing else. It goes before any
+/// shortcut of a search. Where the seat may not go now, as under a dialog, all stays as it was. False, and told, when no text box
+/// with this id was declared in this frame.
+pub fn View.begin_writing<Msg: Copy>(mut v: View<Msg>, id: u64, seat: u32) -> bool {
+    ask_writing(mut v, id, BeginWriting { seat, keys: platform.MAX_KEYS, text: platform.MAX_TEXT, by_game: true })
+}
+
+priv fn ask_writing<Msg: Copy>(mut v: View<Msg>, id: u64, how: BeginWriting) -> bool {
+    if how.seat >= 4u32 {
+        tell(mut v.ctx, core.Diagnostic {
+            code: "ui.bad_seat", path: "${id}", field: "seat", message: "there is no seat ${how.seat} to write", expected: "a seat from 0 to 3", actual: "${how.seat}", fix: "give the seat that v.keyboard has; nobody begins to write until then",
+        })
+        return false
+    }
+    for i in 0..v.ctx.focus_items.len() {
+        if v.ctx.focus_items[i].id == id && v.ctx.focus_items[i].edits { v.ctx.focus_items[i].begins = .Some(how); return true }
+    }
+    tell(mut v.ctx, core.Diagnostic {
+        code: "ui.no_text_box", path: "${id}", field: "id", message: "seat ${how.seat} was to write in a text box that is not there", expected: "the id of a text_input or a search that was declared before, in this frame", actual: "${id}",
+        fix: "declare the box first, and take v.id(key) or v.search_id(key) where it is declared",
+    })
+    false
+}
+
+/// A text box as `text_input`, with the same results, and what a search needs beside:
+///
+/// - One of `shortcuts`, from the seat of `v.keyboard`, opens it with its text selected. The letter that such a key writes is not
+///   put in, and what is typed after it is. While the seat writes, a key that writes a letter is that letter: only shortcuts with
+///   Ctrl or the Windows or Command key work then, and in this box they select its text. Of two searches with one shortcut, the
+///   one declared last that the seat may reach has it.
+/// - Ctrl or Command with A selects the text. What is typed or pasted takes its place, Backspace and Delete erase it, and left,
+///   right, Home, End and a click let go of it.
+/// - While there is text, a button at the right empties it, and gives `.Changed` in the next frame. The mouse writes on in the box
+///   afterwards; a pad is on the box.
+///
+/// Escape gives `.Cancelled` and leaves the text; a game that wants it gone calls `state.text.clear()`. When the seat wrote in
+/// another box in the very frame of a shortcut, before it, that box keeps all of the frame and the shortcut has to be pressed
+/// again. A click of the seat in the frame in which a shortcut opens the search does nothing.
+pub fn View.search<Msg: Copy>(mut v: View<Msg>, key: str, cfg: Box, mut state: SearchState, shortcuts: [SearchShortcut], opts: SearchOptions = SearchOptions {}) -> TextEdit {
+    let id = v.search_id(key)
+    let outer = v.id(key)
+    let look = v.ctx.look
+    let own = line_style(look, cfg)
+    let st = if opts.enabled { own } else { Style { color: look.faint, ..own } }
+    let pad = if cfg.pad == Insets.zero() { st.pad } else { cfg.pad }
+    for s in shortcuts {
+        if s.keycode != 0u32 { continue }
+        tell(mut v.ctx, core.Diagnostic {
+            code: "ui.bad_shortcut", path: key.clone(), field: "shortcuts", message: "a shortcut has no key", expected: "a keycode, such as 102 for F or platform.KEY_F1", actual: "0", fix: "give SearchShortcut a keycode; until then nothing presses it",
+        })
+    }
+    if state.pick.asked != 0u32 {
+        // That seat was let in, not only another that writes here: what it has is selected, so that typing begins anew.
+        if v.ctx.writing.box_of(state.pick.asked_by) == id {
+            state.text.move_to_end()
+            state.pick = TextPick { all: !state.text.is_empty(), muted: state.pick.asked }
+        }
+        state.pick.asked = 0u32
+    }
+    if !opts.enabled { stop_writing(mut v.ctx.writing, id) }
+
+    // Measured where the text is anyway, as the signs of a stepper. Its room is kept while it does not show, so the text stays put.
+    let (off, _) = push_text(mut v, opts.clear_label)
+    let (sign_w, sign_h) = measure_label(v.ctx.mono, v.ctx.fonts, v.ctx.text_buf[off.to_u64()..], st)
+    v.ctx.text_buf.truncate(off.to_u64())
+    let side = std.f32.max(sign_w, sign_h) * 1.5f32
+
+    let _ = open_node(mut v, Node { kind: .Overlay, id: outer, box_cfg: Box { w: cfg.w, h: cfg.h, justify: .End } })
+    let line = Box { w: .Fill, h: .Fill, pad: Insets { right: pad.right + side, ..pad }, style: st }
+    let result = edit_line(mut v, "field", line, mut state.text, opts.placeholder, opts.max_chars.to_u64(), true, shortcuts, mut state.pick)
+    let at = v.ctx.focus_items.len() - 1
+    if opts.enabled {
+        ask_by_shortcut(mut v, id, shortcuts, mut state.pick)
+        if !state.text.is_empty() { clear_sign(mut v, at, opts.clear_label, side, st) }
+    } else {
+        v.ctx.focus_items[at].seats = 0u32
+    }
+    shut(mut v)
+    result
+}
+
+/// The button that empties the text box whose focus entry is `at`. It lies on the right end of it.
+priv fn clear_sign<Msg: Copy>(mut v: View<Msg>, at: u64, label: str, side: f32, st: Style) {
+    let id = v.id("clear")
+    let field = v.ctx.focus_items[at]
+    let style = Style { bg: Color.transparent(), border_px: 0.0f32, shadow_color: Color.transparent(), pad: Insets.zero(), paint: Paint {}, color: v.ctx.look.faint, ..st }
+    let (text_off, text_len) = push_text(mut v, label)
+    // `extra` of a button is 0, the root, unless it works on a text box: then it is that box's node, declared before it in this frame.
+    let node_idx = push_node(mut v, Node { kind: .Button, id, box_cfg: Box { w: .Fixed(side), h: .Fill, style }, text_off, text_len, extra: field.node_idx.to_u32(), focus_idx: v.ctx.focus_items.len().to_i32() })
+    v.ctx.focus_items.push(FocusEntry { erases: field.id, ..focus_entry(v, id, node_idx) })
+}
+
+/// Nobody writes in this box any more, and what waited for it is forgotten.
+priv fn stop_writing(mut w: Writing, id: u64) {
+    if w.held_for == id { drop_held(mut w) }
+    for s in 0..4 {
+        if w.boxes[s] == id { w.boxes[s] = 0u64 }
+        if w.ended_for[s] == id { w.ended_for[s] = 0u64 }
+    }
+}
+
+/// Asks to write in the box when one of its shortcuts went down in this frame.
+priv fn ask_by_shortcut<Msg: Copy>(mut v: View<Msg>, id: u64, shortcuts: [SearchShortcut], mut pick: TextPick) {
+    let .Some(seat) = v.ctx.typing else { return }
+    let writes = v.ctx.writing.boxes[seat.to_u64()]
+    let (keys, typed, key_count, typed_len) = (v.ctx.keys, v.ctx.typed, v.ctx.key_count, v.ctx.typed_len)
+    for i in 0..key_count {
+        let k = keys[i]
+        let letter = makes_text(k)
+        if !k.pressed || k.repeat || letter && writes != 0u64 || !is_shortcut(shortcuts, k) { continue }
+        let text = typed[0..typed_len]
+        let from = if letter { past_own(text, keys[0..key_count], i) } else { place_of(text, k) }
+        // `Writing` holds the keys of a frame for one box: what the seat wrote in another before this is not taken from there.
+        if writes != 0u64 && writes != id && (from > 0 || has_edit(keys[0..i])) { return }
+        // One that it writes in asks too, so that no search declared before it takes the key. Its keys come to it with the next
+        // frame as ever, this one with them.
+        if ask_writing(mut v, id, BeginWriting { seat, keys: i + 1, text: from }) && writes != id { pick.asked = k.keycode; pick.asked_by = seat }
+        return
+    }
+}
+
+/// Whether one of these keys does something in a text box by itself, without a letter.
+priv fn has_edit(keys: [platform.KeyEvent]) -> bool {
+    for k in keys {
+        if !k.pressed { continue }
+        match k.keycode {
+            platform.KEY_BACKSPACE | platform.KEY_DELETE | platform.KEY_LEFT | platform.KEY_RIGHT | platform.KEY_HOME | platform.KEY_END | platform.KEY_ENTER | platform.KEY_KP_ENTER | platform.KEY_ESCAPE => { return true },
+            _ => (),
+        }
+    }
+    false
+}
+
+priv fn is_shortcut(shortcuts: [SearchShortcut], k: platform.KeyEvent) -> bool {
+    for s in shortcuts {
+        let code = if s.keycode >= 65u32 && s.keycode <= 90u32 { s.keycode + 32u32 } else { s.keycode }
+        if code != 0u32 && code == k.keycode && s.mods == k.mods { return true }
+    }
+    false
+}
+
+/// Whether a key may write a letter: it has a character, and neither Ctrl alone nor the Windows or Command key is held. Ctrl and Alt
+/// together are AltGr, and Alt alone writes on a Mac.
+priv fn makes_text(k: platform.KeyEvent) -> bool {
+    let held = k.mods & (platform.MOD_CTRL | platform.MOD_ALT | platform.MOD_GUI)
+    k.keycode >= 32u32 && k.keycode < 0x40000000u32 && k.keycode != platform.KEY_DELETE && (held == 0u16 || held & platform.MOD_ALT != 0u16 && held & platform.MOD_GUI == 0u16)
+}
+
+/// Where in the text of its frame a key came.
+priv fn place_of(text: [u8], k: platform.KeyEvent) -> u64 { text.len() - std.num.min(k.text_after.to_u64(), text.len()) }
+
+/// The place behind what key `i` wrote itself: one character, if there is one before the next key that went down.
+priv fn past_own(text: [u8], keys: [platform.KeyEvent], i: u64) -> u64 {
+    let at = place_of(text, keys[i])
+    let end = text.len()
+    for j in i + 1..keys.len() { if keys[j].pressed { end = std.num.max(at, place_of(text, keys[j])); break } }
+    std.num.min(after(text, at), end)
+}
+
+/// The key that opened the search repeats, and would write.
+priv fn is_muted(pick: TextPick, k: platform.KeyEvent) -> bool { pick.muted != 0u32 && k.keycode == pick.muted && k.pressed && k.repeat && makes_text(k) }
+
+/// What a key does to a selection, or none when it does what it does in any text box.
+priv fn pick_key(mut b: TextBuf, k: platform.KeyEvent, again: [SearchShortcut], mut pick: TextPick) -> Option<TextEdit> {
+    // Let go, or pressed anew: from here on it writes.
+    if k.keycode == pick.muted && !k.repeat { pick.muted = 0u32 }
+    if !k.pressed { return .None }
+    let held = k.mods & (platform.MOD_CTRL | platform.MOD_ALT | platform.MOD_GUI)
+    let selects = k.keycode == 97u32 && (held == platform.MOD_CTRL || held == platform.MOD_GUI)
+    if selects || !k.repeat && !makes_text(k) && is_shortcut(again, k) {
+        b.move_to_end()
+        pick.all = !b.is_empty()
+        return .Some(TextEdit.None)
+    }
+    if !pick.all { return .None }
+    match k.keycode {
+        platform.KEY_BACKSPACE | platform.KEY_DELETE => { b.clear(); pick.all = false; .Some(TextEdit.Changed) },
+        platform.KEY_LEFT | platform.KEY_HOME => { b.move_to_start(); pick.all = false; .Some(TextEdit.None) },
+        platform.KEY_RIGHT | platform.KEY_END => { b.move_to_end(); pick.all = false; .Some(TextEdit.None) },
+        _ => .None,
+    }
+}
+
+/// `TextBuf.insert`, in place of the text when that is selected. What has nothing in it that can be written, such as a line break,
+/// erases nothing.
+priv fn put_over(mut b: TextBuf, utf8: [u8], most: u64, mut pick: TextPick) -> bool {
+    if !pick.all { return b.insert(utf8, most) }
+    let (at, any) = (0u64, false)
+    while at < utf8.len() && !any { let (ch, next) = char_at(utf8, at); any = is_written(ch); at = next }
+    if !any { return false }
+    pick.all = false
+    b.clear()
+    let _ = b.insert(utf8, most)
+    true
+}
