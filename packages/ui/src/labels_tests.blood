@@ -1,0 +1,240 @@
+namespace ui
+
+/// Every letter is 10 pixels wide, one of Chinese, Japanese or Korean 20, and a line is 20 high.
+priv fn label_view() -> (View<StageMsg>, Style) {
+    let v = stage_view()
+    let font = v.ctx.fonts.add("body", text.FontMetrics.fixed(0.5f32))
+    (v, Style { font, size: 20.0f32, ..Style {} })
+}
+
+/// The lines as they show, the ellipsis as "~".
+priv fn label_shown(mut v: View<StageMsg>, words: str, st: Style, room: f32, o: LabelOptions) -> Vec<str> {
+    let lines = Vec.new<LabelLine>()
+    let size = v.layout_label(words, st, room, mut lines, o)
+    assert size.lines.to_u64() == lines.len() && size.truncated == lines.any({ l => l.cut }) && !lines.any({ l => l.w > room || l.w > size.w })
+    let out: Vec<str> = []
+    for l in lines {
+        let part = words[l.from..l.to].clone()
+        out.push(if l.ellipsis { "${part}~" } else { part })
+    }
+    out
+}
+
+test "a line is cut where it and its ellipsis just fit, and says so" {
+    let (v, st) = label_view()
+    for (room, to, w, cut, ellipsis) in [
+        (900.0f32, 4u64, 40.0f32, false, false), (40.0f32, 4u64, 40.0f32, false, false), (39.9f32, 2u64, 30.0f32, true, true), (30.0f32, 2u64, 30.0f32, true, true),
+        (29.5f32, 1u64, 20.0f32, true, true), (10.0f32, 0u64, 10.0f32, true, true), (9.9f32, 0u64, 0.0f32, true, false), (0.0f32, 0u64, 0.0f32, true, false),
+    ] {
+        assert v.fit_text("ABCD", st, room) == LabelLine { from: 0u64, to, w, cut, ellipsis }
+    }
+    assert v.fit_text("ABCD", st, 25.0f32, false) == LabelLine { from: 0u64, to: 2u64, w: 20.0f32, cut: true, ellipsis: false }
+    // No space before the ellipsis, and a second line is as good as cut.
+    assert v.fit_text("AB CDEF", st, 45.0f32).to == 2u64 && v.fit_text("AB\nCD", st, 90.0f32) == LabelLine { from: 0u64, to: 2u64, w: 30.0f32, cut: true, ellipsis: true }
+    assert v.fit_text("", st, 0.0f32) == LabelLine {} && v.fit_text("AB \n", st, 20.0f32).cut == false
+    assert v.measure_text("ABCD", st) == (40.0f32, 20.0f32) && v.ctx.faults.is_empty()
+}
+
+/// A is kerned toward the ellipsis by half a letter, B not, and what is missing is a question mark twice as wide.
+priv fn kerned_face(ellipsis: bool) -> text.Face {
+    let f = text.Face { name: "kerned" }
+    for ch in [32u32, 46u32, 65u32, 66u32] { f.glyphs.push(text.FontGlyph { ch, advance: if ch == 46u32 { 0.25f32 } else { 0.5f32 } }) }
+    f.glyphs.push(text.FontGlyph { ch: 63u32, advance: 1.0f32 })
+    if ellipsis { f.glyphs.push(text.FontGlyph { ch: 0x2026u32, advance: 0.5f32 }) }
+    f.kerning.push(text.Kern { left: 65u32, right: 0x2026u32, by: -0.25f32 })
+    f
+}
+
+test "the kerning before the ellipsis counts, and so does the width of what the font has not" {
+    let v = stage_view()
+    let st = Style { font: v.ctx.fonts.add("kerned", text.FontMetrics.new([kerned_face(true)])?), size: 20.0f32, ..Style {} }
+    let (a, b) = (v.fit_text("AAAA", st, 25.0f32), v.fit_text("BBBB", st, 25.0f32))
+    assert a.to == 2u64 && a.w == 25.0f32 && b.to == 1u64 && b.w == 20.0f32
+    assert v.measure_text("AA…", st).0 == a.w && v.ellipsis(st) == "…"
+    // é is two bytes and one question mark of 20 pixels.
+    assert v.measure_text("éA", st).0 == 30.0f32 && v.fit_text("éA", st, 29.0f32, false).to == 2u64 && v.fit_text("éA", st, 19.0f32, false).to == 0u64
+    // Without the sign it is three dots, and without dots nothing.
+    let dots = Style { font: v.ctx.fonts.add("dots", text.FontMetrics.new([kerned_face(false)])?), ..st }
+    assert v.ellipsis(dots) == "..." && v.fit_text("AAAA", dots, 35.0f32) == LabelLine { from: 0u64, to: 2u64, w: 35.0f32, cut: true, ellipsis: true }
+    let bare = Style { font: v.ctx.fonts.add("bare", text.FontMetrics.new([text.Face { glyphs: [text.FontGlyph { ch: 65u32 }] }])?), ..st }
+    assert v.ellipsis(bare) == "" && v.fit_text("AAAA", bare, 25.0f32) == LabelLine { from: 0u64, to: 2u64, w: 20.0f32, cut: true, ellipsis: false }
+}
+
+test "no width cuts a character, or takes off what sits on it" {
+    let (v, st) = label_view()
+    let accent = std.text.from_scalar(0x301u32)
+    let words = "é日e${accent}→x"
+    // é ends at 2, 日 at 5, e and its accent at 8, the arrow at 11.
+    let ends: Vec<u64> = [0, 2, 5, 8, 11, 12]
+    for ellipsis in [true, false] {
+        for px in 0u32..70u32 {
+            let l = v.fit_text(words, st, px.to_f32(), ellipsis)
+            assert ends.contains(l.to) && l.w <= px.to_f32()
+        }
+    }
+    assert v.fit_text(words, st, 60.0f32).cut == false && v.fit_text(words, st, 40.0f32, false).to == 8u64
+    // The built-in letters have a cell for each byte, and are still cut at whole characters.
+    assert v.fit_text("aé", Style { scale: 1.0f32, ..Style {} }, 11.0f32, false).to == 1u64
+}
+
+test "flags, keycaps and joined pictures are never split, by a cut or by a line" {
+    let (v, st) = label_view()
+    let (joiner, wide, cap) = (std.text.from_scalar(0x200Du32), std.text.from_scalar(0xFE0Fu32), std.text.from_scalar(0x20E3u32))
+    // The flag of England is a black one with the tags g, b, e, n, g and an end.
+    let england = std.text.from_scalar(0x1F3F4u32)
+    for tag in [0xE0067u32, 0xE0062u32, 0xE0065u32, 0xE006Eu32, 0xE0067u32, 0xE007Fu32] { england.push(std.text.from_scalar(tag)) }
+    for sign in ["🇺🇸", "1${wide}${cap}", "#${cap}", "👩${joiner}🚀", "👍🏽", england.clone()] {
+        let (words, w) = ("${sign}X", v.measure_text(sign, st).0)
+        assert w >= 20.0f32
+        for px in 0u32..w.to_u32() { assert v.fit_text(words, st, px.to_f32(), false) == LabelLine { cut: true } }
+        assert v.fit_text(words, st, w, false) == LabelLine { from: 0u64, to: sign.len(), w, cut: true, ellipsis: false }
+        for wrap in [LabelWrap.Words, LabelWrap.Letters] {
+            assert label_shown(mut v, "${sign}${sign}X", st, w, LabelOptions { wrap }) == [sign.clone(), sign.clone(), "X"].to_vec()
+        }
+    }
+    assert v.fit_text("🇺🇸X", st, 10.0f32, false).to == 0u64 && v.fit_text("a${joiner}🇺🇸X", st, 20.0f32, false).to == 0u64
+    // Flags go two by two, and a half one at the end is by itself.
+    assert label_shown(mut v, "🇺🇸🇫🇷🇩", st, 30.0f32, LabelOptions {}) == ["🇺🇸", "🇫🇷🇩"].to_vec()
+}
+
+test "wide spaces are nothing to leave out, and what sits on a space is" {
+    let (v, st) = label_view()
+    let one = LabelOptions { max_lines: 1u32 }
+    for blank in ["A\n　", "A\n \n　　", "A　", "A 　\n"] {
+        assert v.fit_text(blank, st, 20.0f32) == LabelLine { from: 0u64, to: 1u64, w: 10.0f32, cut: false, ellipsis: false }
+        assert label_shown(mut v, blank, st, 20.0f32, one) == ["A"].to_vec()
+    }
+    assert label_shown(mut v, "A\n　B", st, 20.0f32, one) == ["A~"].to_vec() && label_shown(mut v, "A　B", st, 20.0f32, LabelOptions {}) == ["A", "B"].to_vec()
+    // A joiner ties the B to its space.
+    assert v.fit_text("A\n ${std.text.from_scalar(0x200Du32)}B", st, 20.0f32).cut
+}
+
+test "a letter that fits only by its kerning to the ellipsis is kept" {
+    let v = stage_view()
+    // At 32 pixels: A is 10 wide, the ellipsis 3, and the two together 9.
+    let f = text.Face { name: "tight" }
+    f.glyphs.push(text.FontGlyph { ch: 65u32, advance: 0.3125f32 })
+    f.glyphs.push(text.FontGlyph { ch: 0x2026u32, advance: 0.09375f32 })
+    f.kerning.push(text.Kern { left: 65u32, right: 0x2026u32, by: -0.125f32 })
+    let st = Style { font: v.ctx.fonts.add("tight", text.FontMetrics.new([f])?), size: 32.0f32, ..Style {} }
+    let kept = LabelLine { from: 0u64, to: 1u64, w: 9.0f32, cut: true, ellipsis: true }
+    let alone = LabelLine { from: 0u64, to: 0u64, w: 3.0f32, cut: true, ellipsis: true }
+    assert v.measure_text("A…", st).0 == 9.0f32 && v.fit_text("AA", st, 9.0f32) == kept && v.fit_text("AA", st, 8.9f32) == alone
+    assert label_shown(mut v, "AA", st, 9.0f32, LabelOptions {}) == ["A~"].to_vec()
+    // Of a single A nothing would be left out.
+    assert v.fit_text("A", st, 9.0f32) == alone && v.fit_text("A", st, 10.0f32) == LabelLine { from: 0u64, to: 1u64, w: 10.0f32, cut: false, ellipsis: false }
+}
+
+test "words go on in the next line, and the last line that shows ends in an ellipsis" {
+    let (v, st) = label_view()
+    let o = LabelOptions {}
+    assert label_shown(mut v, "aa bb cc", st, 50.0f32, o) == ["aa bb", "cc"].to_vec()
+    assert label_shown(mut v, "aa bb cc", st, 49.9f32, o) == ["aa", "bb", "cc"].to_vec()
+    assert label_shown(mut v, "aa   bb  ", st, 20.0f32, o) == ["aa", "bb"].to_vec()
+    // A word wider than a line breaks inside, on a line of its own.
+    assert label_shown(mut v, "a bcdefgh", st, 30.0f32, o) == ["a", "bcd", "efg", "h"].to_vec()
+    assert label_shown(mut v, "a bcdefgh", st, 30.0f32, LabelOptions { wrap: .Letters, ..o }) == ["a b", "cde", "fgh"].to_vec()
+    assert label_shown(mut v, "aa bb cc", st, 50.0f32, LabelOptions { max_lines: 1u32, ..o }) == ["aa b~"].to_vec()
+    assert label_shown(mut v, "aa bb cc", st, 50.0f32, LabelOptions { max_lines: 1u32, ellipsis: false, ..o }) == ["aa bb"].to_vec()
+    assert label_shown(mut v, "abcdefgh", st, 30.0f32, LabelOptions { max_lines: 2u32, ..o }) == ["abc", "de~"].to_vec()
+    // As many lines as are allowed are not one too many, and spaces are nothing to leave out.
+    assert label_shown(mut v, "aa bb cc", st, 50.0f32, LabelOptions { max_lines: 2u32, ..o }) == ["aa bb", "cc"].to_vec()
+    assert label_shown(mut v, "aa\n \n", st, 50.0f32, LabelOptions { max_lines: 1u32, ..o }) == ["aa"].to_vec()
+}
+
+test "line breaks are kept, and without wrapping each line is cut by itself" {
+    let (v, st) = label_view()
+    let off = LabelOptions { wrap: .Off }
+    assert label_shown(mut v, "a\r\n\nb\n", st, 90.0f32, LabelOptions {}) == ["a", "", "b"].to_vec()
+    assert label_shown(mut v, "abcdef\ngh\nijklmn", st, 40.0f32, off) == ["abc~", "gh", "ijk~"].to_vec()
+    assert label_shown(mut v, "abcdef\ngh\nijklmn", st, 40.0f32, LabelOptions { max_lines: 2u32, ..off }) == ["abc~", "gh~"].to_vec()
+    assert label_shown(mut v, "abc def\ng", st, 1.0f32 / 0.0f32, off) == ["abc def", "g"].to_vec()
+    assert label_shown(mut v, "", st, 0.0f32, off) == [""].to_vec()
+    let lines = Vec.new<LabelLine>()
+    let size = v.layout_label("aa bb cc", st, 50.0f32, mut lines, LabelOptions { line_gap: 4.0f32 })
+    assert size == LabelSize { w: 50.0f32, h: 44.0f32, lines: 2u32, truncated: false }
+}
+
+test "where a letter has no room the label ends, and it never has more lines than its limit" {
+    let (v, st) = label_view()
+    let plain = LabelOptions { ellipsis: false }
+    assert label_shown(mut v, "abc", st, 0.0f32, LabelOptions {}) == [""].to_vec() && label_shown(mut v, "日本", st, 15.0f32, LabelOptions {}) == ["~"].to_vec()
+    assert label_shown(mut v, "a日b", st, 10.0f32, plain) == ["a"].to_vec() && label_shown(mut v, "a日b", st, 10.0f32, LabelOptions {}) == ["~"].to_vec()
+    let long = ""
+    for _ in 0..600 { long.push("x") }
+    let lines = Vec.new<LabelLine>()
+    let size = v.layout_label(long, st, 10.0f32, mut lines, plain)
+    assert size.lines == 512u32 && size.truncated && lines[511].to == 512u64
+}
+
+test "a view shows a label's lines where it says, with the ellipsis, and tells tools the whole text" {
+    let (v, st) = label_view()
+    let (msgs, lines, size) = (Vec.new<StageMsg>(), Vec.new<LabelLine>(), LabelSize {})
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.anchor("a", .TopLeft, Insets.zero()) { mut v => v.pressable("card", Box {}, .A) { mut v =>
+        size = v.label("about", "aa bb cc dd", 50.0f32, Box { w: .Fixed(100.0f32), align: .End, style: st.with_bg(Color.ink()).with_pad(Insets.all(5.0f32)) }, mut lines, LabelOptions { max_lines: 2u32, line_gap: 4.0f32 })
+    } }
+    v.finish_draws([SeatNav { active: true, confirm: true }], mut msgs)
+    assert size == LabelSize { w: 50.0f32, h: 44.0f32, lines: 2u32, truncated: false } && msgs == [StageMsg.A].to_vec()
+    let label = hash_key(hash_key(hash_key(1u64, "a"), "card"), "about")
+    assert v.find_rect(label) == .Some((0.0f32, 0.0f32, 100.0f32, 54.0f32))
+    let texts = [n.clone() for n in v.dump_tree().nodes if n.kind == "text"]
+    assert texts.len() == 2 && texts[0].text == "aa bb" && texts[1].text == "cc dd" && texts[1].x == 45.0f32 && texts[1].y == 29.0f32
+    // One line of it: the glyphs are those of what shows, and the node has all of the words.
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.anchor("a", .TopLeft, Insets.zero()) { mut v => size = v.label("about", "aa bb cc dd", 50.0f32, Box { style: st }, mut lines, LabelOptions { max_lines: 1u32 }) }
+    v.finish_draws([], mut msgs)
+    let nodes = v.dump_tree().nodes
+    assert size.truncated && nodes.any({ n => n.kind == "col" && n.text == "aa bb cc dd" && n.w == size.w && n.h == size.h }) && nodes.any({ n => n.kind == "text" && n.text == "aa b…" })
+    assert v.ctx.draws.glyphs.len() == 4 && is_sound(v.ctx.draws) && v.ctx.faults.is_empty()
+}
+
+test "a Mono and the built-in letters measure a label as they draw it" {
+    let v = stage_view()
+    let (msgs, lines, st) = (Vec.new<StageMsg>(), Vec.new<LabelLine>(), Style { scale: 1.0f32, ..Style {} })
+    // Six pixels a letter, less the last gap.
+    assert v.ellipsis(st) == "..." && v.fit_text("ABCDEF", st, 29.0f32) == LabelLine { from: 0u64, to: 2u64, w: 29.0f32, cut: true, ellipsis: true }
+    assert v.fit_text("ABCDEF", Style { font: FontId { raw: 9u32 }, ..st }, 29.0f32).to == 2u64
+    v.ctx.mono = .Some(Mono.new(half_em(), 8.0f32)?)
+    assert v.ellipsis(st) == "..." && v.fit_text("ABCDEF", st, 40.0f32) == LabelLine { from: 0u64, to: 2u64, w: 40.0f32, cut: true, ellipsis: true }
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.anchor("a", .TopLeft, Insets.zero()) { mut v => let _ = v.label("t", "ABCDEF", 40.0f32, Box { style: st }, mut lines, LabelOptions { max_lines: 1u32 }) }
+    v.finish_draws([], mut msgs)
+    assert v.find_rect(hash_key(hash_key(1u64, "a"), "t")) == .Some((0.0f32, 0.0f32, 40.0f32, 20.0f32)) && v.ctx.draws.glyphs.len() == 5
+}
+
+test "a width or a size that is no number is told, and shows nothing broken" {
+    let (v, st) = label_view()
+    let (msgs, lines, nan) = (Vec.new<StageMsg>(), Vec.new<LabelLine>(), 0.0f32 / 0.0f32)
+    for (room, scale, size, code) in [(nan, 2.0f32, 20.0f32, "ui.bad_label_room"), (-1.0f32, 2.0f32, 20.0f32, "ui.bad_label_room"), (90.0f32, nan, 0.0f32, "ui.bad_label_size"), (90.0f32, 2.0f32, 1.0f32 / 0.0f32, "ui.bad_label_size")] {
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        let out = v.label("t", "ABCD", room, Box { style: Style { scale, size, ..st } }, mut lines)
+        v.finish_draws([], mut msgs)
+        assert has_fault(v, code) && std.f32.is_finite(out.w + out.h) && is_sound(v.ctx.draws)
+    }
+    // The built-in letters go by their scale, whatever the size says.
+    assert std.f32.is_finite(v.measure_text("A", Style { scale: nan, size: 20.0f32, ..Style {} }).0)
+}
+
+priv fn label_draw(mut v: View<StageMsg>, st: Style, mut lines: Vec<LabelLine>, mut msgs: Vec<StageMsg>) {
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.col("c", Box {}) { mut v =>
+        let _ = v.label("wrapped", "Synthetic words that go on for some lines\nand one more", 120.0f32, Box { style: st }, mut lines, LabelOptions { max_lines: 3u32 })
+        let _ = v.label("cut", "Ünïcödé 日本語", 70.0f32, Box { style: st }, mut lines, LabelOptions { wrap: .Off })
+        let _ = v.label("squares", "Built-in letters", 60.0f32, Box {}, mut lines)
+        let fit = v.fit_text("Placed by hand", st, 55.0f32)
+        let (_, tall) = v.measure_text("A", st)
+        v.rect("under", Box { w: .Fixed(fit.w), h: .Fixed(tall) })
+    }
+    v.finish_draws([], mut msgs)
+}
+@budget(max_heap_allocs: 0)
+priv fn label_frame(mut v: View<StageMsg>, st: Style, mut lines: Vec<LabelLine>, mut msgs: Vec<StageMsg>) { label_draw(mut v, st, mut lines, mut msgs) }
+
+test "labels allocate nothing once they have their room" {
+    let (v, st) = label_view()
+    let (lines, msgs) = (Vec.new<LabelLine>(), Vec.with_capacity<StageMsg>(4))
+    for _ in 0..3 { label_draw(mut v, st, mut lines, mut msgs) }
+    for _ in 0..4 { label_frame(mut v, st, mut lines, mut msgs) }
+    assert v.ctx.faults.is_empty() && v.ctx.draws.glyphs.len() > 20 && is_sound(v.ctx.draws)
+}
