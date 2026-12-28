@@ -1,0 +1,453 @@
+/// Hints for what the pointer or a seat's focus is on, also for what cannot be pressed now. Name what has one where it is
+/// declared, and draw the hint when the frame is done, so that it lies where the thing is in this very frame:
+///
+///     v.begin(w, h, safe)
+///     v.col("menu", ui.Box {}) { mut v =>
+///         v.button("play", "Play", look, .Play)
+///         v.text("online", "Online", faint)                                   // unavailable: not a button
+///         v.tooltip_target("online", mut tips, .NeedsNetwork, v.id("play"))   // a pad learns of it on "play"
+///     }
+///     v.finish_draws(seats, mut msgs)
+///     v.tooltip(mut tips, seats[0], now, ui.TooltipSpec {}) { mut v, move hint => v.text("words", words_of(hint), panel) }
+///     v.ctx.draws.submit()
+///
+/// The view asks for input before a hint is there, so a hint never takes any, and never holds itself open.
+namespace ui
+
+/// On which side of its target a hint lies.
+@derive(Copy, Eq, std.Json, core.HotState)
+pub enum TooltipSide { Below, Above, Right, Left }
+
+/// How the hint of one seat is shown.
+@derive(Copy, Eq)
+pub struct TooltipSpec {
+    /// Whose focus counts. The pointer is seat 0's.
+    pub seat: u32 = 0u32
+    /// Taken when there is room; else the other side of the target, then the two beside those, then the one with most room.
+    pub side: TooltipSide = .Below
+    /// Between the target and the hint, in the units of the stage the target is in.
+    pub gap: f32 = 8.0f32
+    /// What the hint stays inside, in pixels of the output, such as the pane of a seat. With none it is the whole output. The
+    /// output's unsafe edges are kept free either way.
+    pub within: Option<core.Rect> = .None
+    /// How long a seat stays on the target before the hint comes, by the `now` that `View.tooltip` is given.
+    pub delay: time.SimTime = time.SimTime {}
+}
+
+/// Something with a hint, as it was declared.
+@derive(Copy)
+priv struct TooltipMark<T: Copy> { id: u64, from: u64, seats: u32, layer: u32, hint: T }
+
+/// What a seat was on in the last frame, and since when.
+@derive(Copy)
+priv struct TooltipWait {
+    id: u64 = 0u64
+    since: time.SimTime = time.SimTime {}
+    /// It pressed something there, and the hint stays away until it goes elsewhere.
+    dismissed: bool = false
+    /// The pointer was used last, not the pad or the keys.
+    by_pointer: bool = false
+    x: f32 = 0.0f32
+    y: f32 = 0.0f32
+    seen: bool = false
+    frame: u64 = 0u64
+}
+
+/// The hints of one view, with a value of the game's own for each, such as an enum. Keep it beside the `View`: it holds nothing
+/// that has to outlive a reload.
+pub struct Tooltips<T: Copy> {
+    priv marks: Vec<TooltipMark<T>> = []
+    /// The frame of the view that `marks` are of.
+    priv frame: u64 = 0u64
+    priv waits: [TooltipWait; 4] = [TooltipWait {}; 4]
+}
+
+pub fn Tooltips.new<T: Copy>() -> Tooltips<T> { Tooltips {} }
+
+/// What has this key here has a hint, whatever kind of widget it is; it cannot be focused or pressed because of that. Say it each
+/// frame, beside the widget. The pointer shows it on the widget, and the focus on it or on anything in it. `from` is the id of
+/// something else whose focus shows it too: for what is unavailable, which a pad cannot go to. Of targets in each other the
+/// innermost counts.
+///
+/// A dialog can have a hint itself, for the seats it is for. A `pane` cannot, as it does not keep whose it is: that is told as
+/// `ui.tooltip_pane`, and the hint shows to nobody. Give it to something that fills the pane, and say so in the pane:
+///
+///     v.pane("bag", rect, .Some(1u32)) { mut v =>
+///         v.overlay("all", ui.Box { w: .Fill, h: .Fill }) { mut v => ... }
+///         v.tooltip_target("all", mut tips, .Bag)
+///     }
+///
+/// What is in a `focus_set` for some seats gets its hint in there too: said outside of it, the hint is for the seats out there.
+pub fn View.tooltip_target<Msg: Copy, T: Copy>(v: View<Msg>, key: str, mut tips: Tooltips<T>, hint: T, from: u64 = 0u64) {
+    if tips.frame != v.ctx.frames {
+        tips.marks.clear()
+        tips.frame = v.ctx.frames
+    }
+    tips.marks.push(TooltipMark { id: v.id(key), from, seats: v.ctx.here.seats, layer: v.ctx.here.layer, hint })
+}
+
+/// Draws the hint of what a seat is on, if it has one, over all of `ctx.draws`: call it after `finish_draws` and before `submit`,
+/// each frame and once for each seat that gets hints. `nav` is what `finish_draws` had for this seat. `body` runs only when the
+/// hint shows, and says what it looks like, at its own size: text, `rich`, images, boxes, and canvases of a fixed size. It is
+/// only looked at: buttons, lists, text boxes and glides do nothing in it. What the seat used last counts, its pointer or its
+/// pad. A press hides the hint until the seat goes elsewhere, also one in the frame it comes. What a clip, a mask or a dialog
+/// covers shows none, nor does what is another seat's to press, or in that. A plain box that is declared over a target does not
+/// hide it. Nor does a button over it that this seat may not press: as for `Context.hovered`, the pointer is on what the seat may
+/// have under that, and the hint is of the target, never of the other seat's button. The hint is upright, and as large as text in
+/// the target's stage. After `finish`, whose quads have no place for a hint, it is told and none shows.
+pub fn View.tooltip<Msg: Copy, T: Copy>(mut v: View<Msg>, mut tips: Tooltips<T>, nav: SeatNav, now: time.SimTime, spec: TooltipSpec, body: (mut View<Msg>, move T) -> ()) {
+    if spec.seat >= 4u32 {
+        tell(mut v.ctx, core.Diagnostic { code: "ui.bad_seat", path: "tooltip", field: "seat", message: "there is no seat ${spec.seat} for a hint", expected: "a seat from 0 to 3", actual: "${spec.seat}", fix: "give the seat whose hint it is; until then none shows" })
+        return
+    }
+    if !tips.marks.is_empty() && tips.frame == v.ctx.frames {
+        tell(mut v.ctx, core.Diagnostic { code: "ui.tooltip_early", path: "tooltip", message: "a hint was asked for before the frame was done", expected: "v.tooltip after v.finish_draws", actual: "before it", fix: "move the call down, before ctx.draws.submit(); until then none shows" })
+        return
+    }
+    if v.ctx.drawings_at == .PlacedInPen {
+        tell(mut v.ctx, core.Diagnostic { code: "ui.needs_draw_list", path: "tooltip", message: "a hint cannot be drawn with plain quads", expected: "v.tooltip after v.finish_draws", actual: "after v.finish", fix: "end the frame with finish_draws, and give ctx.draws to platform.Render.set_ui_draws" })
+        return
+    }
+    let marked = tips.frame + 1 == v.ctx.frames
+    if marked { tooltip_tell_panes(mut v.ctx, tips) }
+    let s = spec.seat.to_u64()
+    let was = tips.waits[s]
+    let fresh = !was.seen || was.frame != v.ctx.frames && was.frame + 1 != v.ctx.frames
+    // Without a call in the frame before, or without a player, nothing of before counts.
+    if !nav.active { tips.waits[s] = TooltipWait {}; return }
+    // A slider that the pointer holds: its press goes on until it is let go.
+    let held = s == 0 && v.ctx.grabbed != 0u64
+    let under = if marked && s == 0 { tooltip_under(v.ctx, tips, core.V2.new(nav.mouse_x, nav.mouse_y)) } else { Option.None<(u64, u64)> }
+    let moved = s == 0 && (nav.mouse_x != was.x || nav.mouse_y != was.y)
+    let by_pointer = if fresh { under is .Some(_) } else if moved { true } else if nav.up || nav.down || nav.left || nav.right { false } else { was.by_pointer }
+    let found = if by_pointer { under } else if marked { tooltip_focused(v.ctx, tips, s) } else { Option.None<(u64, u64)> }
+
+    let next = TooltipWait { by_pointer, x: nav.mouse_x, y: nav.mouse_y, seen: true, frame: v.ctx.frames }
+    tips.waits[s] = next
+    let .Some((k, node)) = found else { return }
+    let .Some(target) = tooltip_seen(v.ctx, node) else { return }
+    // Where the pointer is, it shows. What the focus is on can be behind a mask, or turned out of a clip that the box around it
+    // is still in.
+    if !by_pointer && !tooltip_shows(v.ctx, node, target) { return }
+    let m = tips.marks[k]
+    let same = !fresh && was.id == m.id
+    // A clock that went back starts the wait again.
+    let since = if same && was.since.subticks <= now.subticks { was.since } else { now }
+    // Only what was pressed before depends on where that was: a press of now counts here, also in the first frame.
+    let dismissed = same && was.dismissed || held && by_pointer || nav.confirm || nav.cancel || nav.mouse_clicked
+    tips.waits[s] = TooltipWait { id: m.id, since, dismissed, ..next }
+    if dismissed || now.sub(since).subticks < spec.delay.subticks { return }
+
+    let (safe, gap) = (v.ctx.safe, spec.gap)
+    let area = core.Rect.new(safe.left, safe.top, v.ctx.view_w - safe.horiz(), v.ctx.view_h - safe.vert())
+    let wanted = spec.within ?? area
+    if !std.f32.is_finite(wanted.x + wanted.y + wanted.w + wanted.h + gap) {
+        tell(mut v.ctx, core.Diagnostic {
+            code: "ui.bad_tooltip", path: "tooltip", field: "within, gap", message: "a hint cannot be placed by a number that is none", expected: "finite numbers", actual: "within (${wanted.x}, ${wanted.y}, ${wanted.w}, ${wanted.h}), gap ${gap}",
+            fix: "check what they are computed from; until then it keeps to the whole output, without a gap",
+        })
+        wanted = area
+        gap = 0.0f32
+    }
+    // In a pane without any room there is nothing to see.
+    let .Some(room) = area.intersection(wanted) else { return }
+    // The body owns its hint, so that the view keeps nothing of `tips`.
+    let hint = m.hint.clone()
+    tooltip_show(mut v, node, target, room, TooltipSpec { gap, ..spec }, move hint, body)
+}
+
+// -------- What a seat is on --------
+
+/// The first mark of a node that the seat may have.
+priv fn tooltip_mark<Msg: Copy, T: Copy>(ctx: Context<Msg>, tips: Tooltips<T>, node: u64, seat: u64) -> Option<u64> {
+    let id = ctx.nodes[node].id
+    for k in 0..tips.marks.len() { let m = tips.marks[k]; if m.id == id && tooltip_open(ctx, m, node, seat) { return .Some(k) } }
+    .None
+}
+
+/// Whether a seat may have a mark: not under a dialog of it, nor in another seat's pane, nor on or in something to press that
+/// the seat may not go to now, as `can_land` has it. What nobody can press has only the first two. A mark was made outside of the
+/// node it is for, so a dialog has seats and a layer of its own, and a pane, whose seats nobody can tell, is no seat's.
+priv fn tooltip_open<Msg: Copy, T: Copy>(ctx: Context<Msg>, m: TooltipMark<T>, node: u64, seat: u64) -> bool {
+    let (seats, layer) = (m.seats, m.layer)
+    if ctx.nodes[node].kind == .Pane {
+        let .Some(k) = tooltip_dialog(ctx, m.id) else { return false }
+        seats = seats & ctx.dialogs[k]
+        layer = (k + 1).to_u32()
+    }
+    if seats & seat_bit(seat.to_u32()) == 0u32 || layer < ctx.top[seat] { return false }
+    let at = node.to_i32()
+    while at >= 0i32 {
+        let n = ctx.nodes[at.to_u64()]
+        if can_focus(n) && !can_land(ctx, n.focus_idx.to_u64(), seat) { return false }
+        at = n.parent
+    }
+    true
+}
+
+/// The place of an open dialog in `Context.dialogs`. Its node is a pane like any other.
+priv fn tooltip_dialog<Msg: Copy>(ctx: Context<Msg>, id: u64) -> Option<u64> {
+    for k in 0..ctx.open_now.len() { if ctx.open_now[k] == id { return .Some(k) } }
+    .None
+}
+
+/// Tells of a pane that was given a hint itself.
+priv fn tooltip_tell_panes<Msg: Copy, T: Copy>(mut ctx: Context<Msg>, tips: Tooltips<T>) {
+    for i in 0..ctx.nodes.len() {
+        let n = ctx.nodes[i]
+        if n.kind != .Pane || tooltip_dialog(ctx, n.id) is .Some(_) { continue }
+        if !tips.marks.any({ m => m.id == n.id }) { continue }
+        tell(mut ctx, core.Diagnostic {
+            code: "ui.tooltip_pane", path: "${n.id}", field: "key", message: "a pane cannot have a hint itself, as it does not keep whose it is", expected: "something in the pane, or a dialog", actual: "the pane",
+            fix: "put an overlay that fills the pane in it, and call v.tooltip_target with the key of that in the pane; until then nobody sees the hint",
+        })
+    }
+}
+
+priv fn tooltip_node<Msg: Copy>(ctx: Context<Msg>, id: u64) -> Option<u64> {
+    if id == 0u64 { return .None }
+    for i in 0..ctx.nodes.len() { if ctx.nodes[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Whether a node is another or in it.
+priv fn tooltip_is_in(nodes: [Node], idx: u64, outer: u64) -> bool {
+    let at = idx.to_i32()
+    while at >= 0i32 { if at.to_u64() == outer { return true }; at = nodes[at.to_u64()].parent }
+    false
+}
+
+/// The mark under the pointer, and its node: the last one declared is on top, and one in another comes after it.
+priv fn tooltip_under<Msg: Copy, T: Copy>(ctx: Context<Msg>, tips: Tooltips<T>, p: core.V2) -> Option<(u64, u64)> {
+    if tips.marks.is_empty() { return .None }
+    let on = tooltip_node(ctx, ctx.hovered)
+    let i = ctx.nodes.len()
+    while i > 0 {
+        i -= 1
+        let .Some(k) = tooltip_mark(ctx, tips, i, 0) else { continue }
+        if !tooltip_at(ctx, i, p) { continue }
+        // Something to press that lies over it is what the pointer is on.
+        if on is .Some(h) && h > i && !tooltip_is_in(ctx.nodes, h, i) { continue }
+        return .Some((k, i))
+    }
+    .None
+}
+
+/// The mark for a seat's focus, and its node: that of the thing itself, one that is shown from there, or what it is in.
+priv fn tooltip_focused<Msg: Copy, T: Copy>(ctx: Context<Msg>, tips: Tooltips<T>, seat: u64) -> Option<(u64, u64)> {
+    let id = ctx.focus[seat]
+    let .Some(node) = tooltip_node(ctx, id) else { return .None }
+    if tooltip_mark(ctx, tips, node, seat) is .Some(k) { return .Some((k, node)) }
+    for k in 0..tips.marks.len() {
+        let m = tips.marks[k]
+        if m.from != id { continue }
+        let .Some(i) = tooltip_node(ctx, m.id) else { continue }
+        if tooltip_open(ctx, m, i, seat) { return .Some((k, i)) }
+    }
+    let at = ctx.nodes[node].parent
+    while at >= 0i32 {
+        if tooltip_mark(ctx, tips, at.to_u64(), seat) is .Some(k) { return .Some((k, at.to_u64())) }
+        at = ctx.nodes[at.to_u64()].parent
+    }
+    .None
+}
+
+/// The clip that a target shows through. The shape of a mask cuts what is in it, and so the mask as a target too.
+priv fn tooltip_clip<Msg: Copy>(ctx: Context<Msg>, idx: u64) -> u32 {
+    let n = ctx.nodes[idx]
+    if n.kind == .Mask { for i in 1..ctx.clips.len() { if ctx.clips[i].node.to_u64() == idx { return i.to_u32() } } }
+    n.clip
+}
+
+/// Whether the pointer is on a target, where that shows. It can also be outside of the output.
+priv fn tooltip_at<Msg: Copy>(ctx: Context<Msg>, idx: u64, p: core.V2) -> bool {
+    if !(p.x >= 0.0f32 && p.x < ctx.view_w && p.y >= 0.0f32 && p.y < ctx.view_h) || !is_under(ctx, idx, p) { return false }
+    let clip = tooltip_clip(ctx, idx)
+    clip == ctx.nodes[idx].clip || is_inside_clip(ctx, clip, p)
+}
+
+/// Part of a node on the target, without bays. A cut adds a corner at most: the 4 of a box, 4 cuts of a clip, and 3 of each mask.
+priv struct TooltipPart { points: [core.V2; 32] = [core.V2 {}; 32], count: u64 = 0u64 }
+
+/// No more triangles of masks than this are looked at for one hint; what was not found to show by then has none.
+priv const TOOLTIP_MASK_WORK: u32 = 4096u32
+
+/// Whether its clips and masks, all of them together, leave a pixel's worth of a node. `left` is what the clips leave of the box
+/// around it, which is all there is to know of an upright one without masks.
+priv fn tooltip_shows<Msg: Copy>(ctx: Context<Msg>, idx: u64, left: core.Rect) -> bool {
+    let (n, clip) = (ctx.nodes[idx], tooltip_clip(ctx, idx))
+    let (t, r) = (ctx.spaces[n.space.to_u64()].to_target, node_rect(n))
+    if ctx.clips[clip.to_u64()].masks == 0u32 && t.b == 0.0f32 && t.c == 0.0f32 { return true }
+    let part = TooltipPart {}
+    for p in [core.V2.new(r.x, r.y), core.V2.new(r.x + r.w, r.y), core.V2.new(r.x + r.w, r.y + r.h), core.V2.new(r.x, r.y + r.h)] { tooltip_corner(mut part, t.point(p)) }
+    // The clips cut it as two triangles would, but with one cut for each side.
+    let (a, b, c, d) = (core.V2.new(left.x, left.y), core.V2.new(left.x + left.w, left.y), core.V2.new(left.x + left.w, left.y + left.h), core.V2.new(left.x, left.y + left.h))
+    let box_part = tooltip_cut(tooltip_cut(tooltip_cut(tooltip_cut(part, a, b), b, c), c, d), d, a)
+    let work = TOOLTIP_MASK_WORK
+    tooltip_shown_area(ctx, clip, box_part, mut work) >= 1.0f32
+}
+
+/// How many pixels of a part show through the masks from `clip` outwards. It stops at one, which is enough.
+priv fn tooltip_shown_area<Msg: Copy>(ctx: Context<Msg>, clip: u32, part: TooltipPart, mut work: u32) -> f32 {
+    let at = clip
+    while at > 0u32 && ctx.clips[at.to_u64()].canvas == 0u32 { at = ctx.clips[at.to_u64()].parent }
+    if at == 0u32 { return tooltip_area(part) }
+    let c = ctx.clips[at.to_u64()]
+    let k = ctx.pen.done[c.canvas.to_u64() - 1]
+    let (i, end, sum) = (k.index, k.index + k.indices, 0.0f32)
+    if end > ctx.draws.indices.len() || k.vert + k.verts > ctx.draws.verts.len() { return 0.0f32 }
+    while i + 2 < end && work > 0u32 {
+        work -= 1u32
+        let (p, q, r) = (tooltip_vert(ctx.draws, i), tooltip_vert(ctx.draws, i + 1), tooltip_vert(ctx.draws, i + 2))
+        i += 3
+        // A mirrored space turns them round.
+        if cross(q.sub(p), r.sub(p)) < 0.0f32 { let other = q; q = r; r = other }
+        let inside = tooltip_cut(tooltip_cut(tooltip_cut(part, p, q), q, r), r, p)
+        // What only touches is a rounding.
+        if tooltip_area(inside) < 0.001f32 { continue }
+        sum += tooltip_shown_area(ctx, c.parent, inside, mut work)
+        if sum >= 1.0f32 { return sum }
+    }
+    sum
+}
+
+priv fn tooltip_vert(d: DrawList, i: u64) -> core.V2 { let v = d.verts[d.indices[i].to_u64()]; core.V2.new(v.x, v.y) }
+priv fn tooltip_corner(mut p: TooltipPart, at: core.V2) { if p.count < 32 { p.points[p.count] = at; p.count += 1 } }
+
+/// What of a part is on the right of the way from `a` to `b`, as the inside of a shape that goes round clockwise is.
+priv fn tooltip_cut(p: TooltipPart, a: core.V2, b: core.V2) -> TooltipPart {
+    let (out, way) = (TooltipPart {}, b.sub(a))
+    for i in 0..p.count {
+        let (at, next) = (p.points[i], p.points[(i + 1) % p.count])
+        let (here, there) = (cross(way, at.sub(a)), cross(way, next.sub(a)))
+        if here >= 0.0f32 { tooltip_corner(mut out, at) }
+        if here > 0.0f32 && there < 0.0f32 || here < 0.0f32 && there > 0.0f32 { tooltip_corner(mut out, at.add(next.sub(at).scale(here / (here - there)))) }
+    }
+    out
+}
+
+priv fn tooltip_area(p: TooltipPart) -> f32 {
+    let twice = 0.0f32
+    // From its first corner, as far away a small one would drown.
+    for i in 2..p.count { twice += cross(p.points[i - 1].sub(p.points[0]), p.points[i].sub(p.points[0])) }
+    std.f32.abs(twice) * 0.5f32
+}
+
+/// What its clips leave of a node, in pixels. None when nothing of it shows.
+priv fn tooltip_seen<Msg: Copy>(ctx: Context<Msg>, idx: u64) -> Option<core.Rect> {
+    let n = ctx.nodes[idx]
+    let sp = ctx.spaces[n.space.to_u64()]
+    if sp.from_target is .None { return .None }
+    let left = ctx.clips[n.clip.to_u64()].left?
+    left.intersection(bounds_through(sp.to_target, node_rect(n)))
+}
+
+// -------- Where the hint goes --------
+
+/// How large a unit of the stage around a node is, in pixels.
+priv fn tooltip_scale<Msg: Copy>(ctx: Context<Msg>, idx: u64) -> f32 {
+    let at = idx.to_i32()
+    while at >= 0i32 {
+        let n = ctx.nodes[at.to_u64()]
+        if n.kind == .Stage {
+            let k = std.f32.sqrt(std.f32.abs(ctx.spaces[n.extra.to_u64()].to_target.determinant()))
+            if std.f32.is_finite(k) && k > 0.0f32 { return k }
+            return 1.0f32
+        }
+        at = n.parent
+    }
+    1.0f32
+}
+
+/// How much room is left on a side of `t` for something of `w` by `h`; below 0 it does not fit.
+priv fn tooltip_room(t: core.Rect, w: f32, h: f32, area: core.Rect, gap: f32, side: TooltipSide) -> f32 {
+    let (wide, tall) = (area.w - w, area.h - h)
+    match side {
+        .Below => std.f32.min(area.y + area.h - t.y - t.h - gap - h, wide),
+        .Above => std.f32.min(t.y - gap - h - area.y, wide),
+        .Right => std.f32.min(area.x + area.w - t.x - t.w - gap - w, tall),
+        .Left => std.f32.min(t.x - gap - w - area.x, tall),
+    }
+}
+
+/// The corner of a hint of `w` by `h` beside `t`, moved to stay in `area`. One that is larger than that shows its beginning.
+priv fn tooltip_place(t: core.Rect, w: f32, h: f32, area: core.Rect, gap: f32, side: TooltipSide) -> core.V2 {
+    let order: [TooltipSide; 4] = match side {
+        .Below => [TooltipSide.Below, .Above, .Right, .Left],
+        .Above => [TooltipSide.Above, .Below, .Right, .Left],
+        .Right => [TooltipSide.Right, .Left, .Below, .Above],
+        .Left => [TooltipSide.Left, .Right, .Below, .Above],
+    }
+    let (best, most) = (side, -1.0e30f32)
+    for o in order {
+        let room = tooltip_room(t, w, h, area, gap, o)
+        // A hair too little is a rounding, not a lack of room.
+        if room >= -0.01f32 { best = o; break }
+        if room > most { best = o; most = room }
+    }
+    let mid = t.center()
+    let at = match best {
+        .Below => core.V2.new(mid.x - w * 0.5f32, t.y + t.h + gap),
+        .Above => core.V2.new(mid.x - w * 0.5f32, t.y - gap - h),
+        .Right => core.V2.new(t.x + t.w + gap, mid.y - h * 0.5f32),
+        .Left => core.V2.new(t.x - gap - w, mid.y - h * 0.5f32),
+    }
+    core.V2.new(std.f32.max(area.x, std.f32.min(at.x, area.x + area.w - w)), std.f32.max(area.y, std.f32.min(at.y, area.y + area.h - h)))
+}
+
+// -------- Drawing it --------
+
+/// Declares the hint in the finished tree, where `dump_tree` has it too, lays it out alone, and adds it to the list.
+priv fn tooltip_show<Msg: Copy, T: Copy>(mut v: View<Msg>, target: u64, seen: core.Rect, area: core.Rect, spec: TooltipSpec, move hint: T, body: (mut View<Msg>, move T) -> ()) {
+    let (k, outer) = (tooltip_scale(v.ctx, target), v.ctx.here)
+    let (drawings, runs) = (v.ctx.pen.done.len(), v.ctx.pen.runs.len())
+    let id = v.id("tooltip")
+    for _ in 0u32..spec.seat { id = hash_key(id, "seat") }
+
+    // A clip of the area, and in it a space with the units of the target's stage. No seat may have what is in it.
+    let frame = open_node(mut v, Node { kind: .Clip, id, x: area.x, y: area.y, w: area.w, h: area.h })
+    let clip = push_clip(mut v, frame, 0u32)
+    let rect = core.Rect.new(0.0f32, 0.0f32, area.w / k, area.h / k)
+    let (space, own) = (v.ctx.spaces.len().to_u32(), core.Transform2D.scale(k, k))
+    v.ctx.here = Here { rect, picture: rect, keep: rect, seats: 0u32, clip, ..outer }
+    let node = open_node(mut v, Node { kind: .Transform, id: hash_key(id, "hint"), extra: space })
+    v.ctx.spaces.push(Space { parent: outer.space, node: node.to_u32(), own, turns: true })
+    v.ctx.here = Here { space, linear: own, ..v.ctx.here }
+    body(mut v, move hint)
+    shut(mut v)
+    shut(mut v)
+    v.ctx.here = outer
+
+    tooltip_layout(mut v.ctx, node, seen, area, k, spec)
+    tooltip_emit(mut v.ctx, frame, drawings, runs)
+}
+
+priv fn tooltip_layout<Msg: Copy>(mut ctx: Context<Msg>, node: u64, seen: core.Rect, area: core.Rect, k: f32, spec: TooltipSpec) {
+    let count = ctx.nodes.len()
+    measure_node(mut ctx.nodes.slice_mut(0, count), ctx.text_buf.view_of(), ctx.mono, ctx.fonts, node)
+    let n = ctx.nodes[node]
+    let at = tooltip_place(seen, n.meas_w * k, n.meas_h * k, area, spec.gap * k, spec.side)
+    place_node(mut ctx.nodes.slice_mut(0, count), node, at.x, at.y, n.meas_w, n.meas_h, Insets.zero())
+    resolve(mut ctx)
+}
+
+/// The canvases of the frame are in the list already, so those of the hint go after them.
+priv fn tooltip_emit<Msg: Copy>(mut ctx: Context<Msg>, node: u64, drawings: u64, runs: u64) {
+    let d = std.mem.take(mut ctx.draws)
+    for i in drawings..ctx.pen.done.len() { place_drawing(mut ctx, i) }
+    let (verts, indices) = (d.verts.len().to_u32(), d.indices.len())
+    // Whoever asks what is in a mask of the hint finds its shape by these.
+    for i in drawings..ctx.pen.done.len() {
+        ctx.pen.done[i].vert += verts.to_u64()
+        ctx.pen.done[i].index += indices
+    }
+    for j in runs..ctx.pen.runs.len() { ctx.pen.runs[j].first += indices }
+    d.verts.append_copy(ctx.pen.verts)
+    for i in ctx.pen.indices { d.indices.push(i + verts) }
+    ctx.pen.verts.clear()
+    ctx.pen.indices.clear()
+    emit_node(ctx, node, mut d)
+    d.clip = [0u32; 4]
+    end_clip(mut d)
+    ctx.draws = d
+}

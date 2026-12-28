@@ -1,0 +1,468 @@
+namespace ui
+
+/// A text as a game keeps it, in letters 10 wide and lines 20 high with 4 between them.
+priv struct ProsePage { kit: text.Kit, layout: text.TextLayout, typed: text.Typewriter, links: Vec<ProseLink> }
+priv fn prose_page_of(markup: str, width: f32) -> ProsePage {
+    let kit = text.Kit.new()
+    let layout = kit.lay_out(kit.format_markup(markup), text.FontMetrics.fixed(0.5f32), text.LayoutOptions { size: 20.0f32, max_width: width, ..text.LayoutOptions {} })
+    let typed = text.Typewriter.done(layout)
+    ProsePage { kit, layout, typed, links: [] }
+}
+/// Four lines: "see the", "big guide", "page" and "then stop". The link goes over the second and the third.
+priv fn prose_guide() -> ProsePage {
+    let p = prose_page_of("see {wave}the{/wave} {color:gold}big guide page{/color}\nthen stop", 100.0f32)
+    if ProseLink.find(p.layout, 7u64, "big guide page") is .Some(k) { p.links.push(k) }
+    p
+}
+
+/// The text in a window of 120 by 44 at the top left, which shows two lines, over a button.
+priv fn prose_draw(mut v: View<StageMsg>, p: ProsePage, mut state: ProseState, seats: [SeatNav], mut msgs: Vec<StageMsg>, mut events: Vec<ProseEvent>) {
+    events.clear()
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v =>
+        v.col("col", Box {}) { mut v =>
+            v.prose("read", p.layout, p.kit.effects, p.typed, p.links, mut state, sized(120.0f32, 44.0f32))
+            v.button("ok", "OK", sized(120.0f32, 40.0f32), .A)
+        }
+    }
+    v.finish_draws(seats, mut msgs)
+    v.read_prose(seats, p.layout, p.links, mut state, mut events)
+}
+priv fn prose_frame(mut v: View<StageMsg>, p: ProsePage, mut state: ProseState, seats: [SeatNav]) -> Vec<ProseEvent> {
+    let (msgs, events) = (Vec.new<StageMsg>(), Vec.new<ProseEvent>())
+    prose_draw(mut v, p, mut state, seats, mut msgs, mut events)
+    events
+}
+priv fn prose_id(key: str) -> u64 { hash_key(hash_key(hash_key(1u64, "top"), "col"), key) }
+priv fn prose_mouse_free(x: f32, y: f32) -> SeatNav { SeatNav { active: true, mouse_x: x, mouse_y: y } }
+priv fn prose_mouse_held(x: f32, y: f32) -> SeatNav { SeatNav { mouse_down: true, ..prose_mouse_free(x, y) } }
+priv fn prose_mouse_press(x: f32, y: f32) -> SeatNav { SeatNav { mouse_clicked: true, ..prose_mouse_held(x, y) } }
+priv fn prose_link_used(events: Vec<ProseEvent>) -> bool { events.any({ e => e is .Activated }) }
+
+test "a reader scrolls to the rest of a wrapped link, uses it, and copies over the lines after it" {
+    let (v, p, state) = (stage_view(), prose_guide(), ProseState {})
+    assert p.layout.plain_text() == "see the\nbig guide\npage\nthen stop" && p.links == [ProseLink { id: 7u64, from: 8u32, to: 22u32 }].to_vec()
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_free(15.0f32, 10.0f32)])
+    // In its first part, on the second line.
+    assert prose_frame(mut v, p, mut state, [prose_mouse_press(15.0f32, 30.0f32)]).is_empty() && state.hovered_link() == .Some(7u64)
+    assert prose_frame(mut v, p, mut state, [prose_mouse_free(15.0f32, 30.0f32)]) == [ProseEvent.Activated { link: 7u64, seat: 0u32 }].to_vec()
+    // One notch goes to the end, 48 further: "page" and "then stop" show.
+    let _ = prose_frame(mut v, p, mut state, [SeatNav { scroll_y: -1.0f32, ..prose_mouse_free(15.0f32, 30.0f32) }])
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_press(15.0f32, 10.0f32)])
+    assert near(state.scroll.y, 48.0f32) && near(state.scroll.max_y, 48.0f32)
+    assert prose_frame(mut v, p, mut state, [prose_mouse_free(15.0f32, 10.0f32)]) == [ProseEvent.Activated { link: 7u64, seat: 0u32 }].to_vec() && !state.has_selection()
+    // From the start of the link's last word, over the line break, to the end of "then".
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_press(2.0f32, 10.0f32)])
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_held(39.0f32, 34.0f32)])
+    assert prose_frame(mut v, p, mut state, [prose_mouse_free(39.0f32, 34.0f32)]) == [ProseEvent.Selected].to_vec()
+    assert state.selection() == (18u32, 27u32) && state.selected_text(p.layout) == "page\nthen"
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_free(39.0f32, 34.0f32)])
+    assert v.ctx.faults.is_empty() && is_sound(v.ctx.draws) && v.ctx.draws.glyphs.len() > 20
+}
+
+test "a line that the width broke is copied as one, and a selection stays at another width" {
+    let (p, state) = (prose_guide(), ProseState {})
+    state.select_all(p.layout)
+    assert state.selected_text(p.layout) == "see the big guide page\nthen stop"
+    let wide = prose_page_of("see {wave}the{/wave} {color:gold}big guide page{/color}\nthen stop", 0.0f32)
+    state.select_range(p.layout, 4u32, 17u32)
+    assert wide.layout.lines.len() == 2 && state.selected_text(p.layout) == "the big guide" && state.selected_text(wide.layout) == "the big guide"
+    // A shorter text has only what it has.
+    assert state.selected_text(prose_page_of("see that", 0.0f32).layout) == "that"
+    state.clear_selection()
+    assert state.selected_text(p.layout).is_empty()
+}
+
+test "a drag never uses the link it began on, also when it comes back" {
+    let (v, p, state) = (stage_view(), prose_guide(), ProseState {})
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_free(15.0f32, 30.0f32)])
+    // A hand that shakes a little is no drag.
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_press(15.0f32, 30.0f32)])
+    assert prose_link_used(prose_frame(mut v, p, mut state, [prose_mouse_free(17.0f32, 31.0f32)]))
+    for x in [15.0f32, 45.0f32, 15.0f32] { let _ = prose_frame(mut v, p, mut state, [if x == 15.0f32 && !state.held { prose_mouse_press(x, 30.0f32) } else { prose_mouse_held(x, 30.0f32) }]) }
+    assert state.dragged && prose_frame(mut v, p, mut state, [prose_mouse_free(15.0f32, 30.0f32)]).is_empty() && !state.held
+    // The text goes away under a pointer that stays.
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_press(15.0f32, 30.0f32)])
+    let _ = prose_frame(mut v, p, mut state, [SeatNav { scroll_y: -1.0f32, ..prose_mouse_held(15.0f32, 30.0f32) }])
+    assert !prose_link_used(prose_frame(mut v, p, mut state, [prose_mouse_free(15.0f32, 30.0f32)]))
+}
+
+test "a press that ends elsewhere, or that a frame without the text cut off, uses nothing" {
+    let (v, p, state, msgs) = (stage_view(), prose_guide(), ProseState {}, Vec.new<StageMsg>())
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_free(15.0f32, 30.0f32)])
+    // Down beside it, and up on it.
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_press(300.0f32, 200.0f32)])
+    assert prose_frame(mut v, p, mut state, [prose_mouse_free(15.0f32, 30.0f32)]).is_empty()
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_press(15.0f32, 30.0f32)])
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    v.finish_draws([prose_mouse_held(15.0f32, 30.0f32)], mut msgs)
+    assert prose_frame(mut v, p, mut state, [prose_mouse_free(15.0f32, 30.0f32)]).is_empty()
+    // The seat went away with the button down.
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_press(15.0f32, 30.0f32)])
+    let _ = prose_frame(mut v, p, mut state, [])
+    assert prose_frame(mut v, p, mut state, [prose_mouse_free(15.0f32, 30.0f32)]).is_empty()
+}
+
+test "only what shows is hit, and a stage counts" {
+    let (v, p, state, msgs, events) = (stage_view(), prose_guide(), ProseState {}, Vec.new<StageMsg>(), Vec.new<ProseEvent>())
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_free(15.0f32, 30.0f32)])
+    assert v.prose_hit(state, p.layout, p.links, 15.0f32, 30.0f32) == .Some(ProseHit { caret: 10u32, link: .Some(7u64) })
+    assert v.prose_hit(state, p.layout, p.links, 15.0f32, 10.0f32) == .Some(ProseHit { caret: 2u32, link: .None })
+    // Beside the letters of its line there is no link. The link's third line is under the window's edge, where the button is.
+    assert v.prose_hit(state, p.layout, p.links, 110.0f32, 30.0f32) == .Some(ProseHit { caret: 18u32, link: .None }) && v.prose_hit(state, p.layout, p.links, 15.0f32, 50.0f32) is .None
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_press(15.0f32, 50.0f32)])
+    assert prose_frame(mut v, p, mut state, [prose_mouse_free(15.0f32, 50.0f32)]).is_empty() && !state.has_selection()
+    // Half as large, the same letter is at half the way.
+    let small = ProseState {}
+    for nav in [prose_mouse_free(7.5f32, 15.0f32), prose_mouse_press(7.5f32, 15.0f32), prose_mouse_free(7.5f32, 15.0f32)] {
+        v.begin(400.0f32, 300.0f32, Insets.zero())
+        v.stage("s", StageSpec { design_w: 800.0f32, design_h: 600.0f32 }) { mut v => top(mut v) { mut v => v.prose("read", p.layout, p.kit.effects, p.typed, p.links, mut small, sized(120.0f32, 44.0f32)) } }
+        v.finish_draws([nav], mut msgs)
+        v.read_prose([nav], p.layout, p.links, mut small, mut events)
+    }
+    assert events == [ProseEvent.Activated { link: 7u64, seat: 0u32 }].to_vec()
+}
+
+test "a drag beyond the window scrolls, and selects to the end" {
+    let (v, p, state) = (stage_view(), prose_guide(), ProseState {})
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_free(2.0f32, 10.0f32)])
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_press(2.0f32, 10.0f32)])
+    // 10 below the edge: 10 further each frame.
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_held(2.0f32, 54.0f32)])
+    assert near(state.scroll.y, 10.0f32)
+    for _ in 0..8 { let _ = prose_frame(mut v, p, mut state, [prose_mouse_held(300.0f32, 100.0f32)]) }
+    assert near(state.scroll.y, 48.0f32) && state.selected_text(p.layout) == "see the big guide page\nthen stop"
+    for _ in 0..8 { let _ = prose_frame(mut v, p, mut state, [prose_mouse_held(2.0f32, -30.0f32)]) }
+    assert near(state.scroll.y, 0.0f32) && !state.has_selection()
+}
+
+test "a pad goes through the links and the lines, and then leaves" {
+    let (v, p, state) = (stage_view(), prose_guide(), ProseState {})
+    if ProseLink.find(p.layout, 9u64, "stop") is .Some(k) { p.links.push(k) }
+    let idle = SeatNav { active: true }
+    for _ in 0..2 { let _ = prose_frame(mut v, p, mut state, [idle, idle]) }
+    assert v.ctx.focus[0] == prose_id("read") && v.ctx.focus[1] == prose_id("read")
+    // Nothing is chosen yet.
+    assert prose_frame(mut v, p, mut state, [confirm(), idle]).is_empty()
+    let _ = prose_frame(mut v, p, mut state, [dir(.Right), idle])
+    assert state.chosen_link() == .Some(7u64) && state.scroll.y == 0.0f32
+    assert prose_frame(mut v, p, mut state, [idle, confirm()]) == [ProseEvent.Activated { link: 7u64, seat: 1u32 }].to_vec()
+    // The next one is out of sight, on the last line.
+    let _ = prose_frame(mut v, p, mut state, [dir(.Right), idle])
+    assert state.chosen_link() == .Some(9u64) && near(state.scroll.y, 48.0f32) && v.ctx.focus[0] == prose_id("read")
+    let _ = prose_frame(mut v, p, mut state, [dir(.Left), idle])
+    assert state.chosen_link() == .Some(7u64) && near(state.scroll.y, 24.0f32)
+    let _ = prose_frame(mut v, p, mut state, [dir(.Down), idle])
+    assert near(state.scroll.y, 48.0f32) && v.ctx.focus[0] == prose_id("read")
+    // At its end, down leads on, for this seat alone.
+    let _ = prose_frame(mut v, p, mut state, [dir(.Down), idle])
+    assert v.ctx.focus[0] == prose_id("ok") && v.ctx.focus[1] == prose_id("read") && near(state.scroll.y, 48.0f32)
+}
+
+test "letters of several bytes and accents stay whole" {
+    let (v, p, state) = (stage_view(), prose_page_of("aé e\u{301}日本", 0.0f32), ProseState {})
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_free(32.0f32, 10.0f32)])
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_press(32.0f32, 10.0f32)])
+    // The accent has no width of its own: behind the e is behind both.
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_held(45.0f32, 10.0f32)])
+    assert state.selection() == (3u32, 5u32) && state.selected_text(p.layout) == "e\u{301}"
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_held(55.0f32, 10.0f32)])
+    assert state.selected_text(p.layout) == "e\u{301}日"
+    state.select_range(p.layout, 4u32, 5u32)
+    assert state.selected_text(p.layout) == "e\u{301}"
+    state.select_range(p.layout, 3u32, 4u32)
+    assert state.selected_text(p.layout) == "e\u{301}"
+    let family = prose_page_of("\u{1F468}\u{200D}\u{1F469}!", 0.0f32)
+    state.select_range(family.layout, 2u32, 3u32)
+    assert state.selected_text(family.layout) == "\u{1F468}\u{200D}\u{1F469}"
+}
+
+test "a text of nothing takes everything calmly" {
+    let (v, p, state) = (stage_view(), prose_page_of("", 100.0f32), ProseState {})
+    for nav in [prose_mouse_free(5.0f32, 5.0f32), prose_mouse_press(5.0f32, 5.0f32), prose_mouse_held(50.0f32, 30.0f32), prose_mouse_free(50.0f32, 30.0f32), dir(.Right), confirm()] { assert prose_frame(mut v, p, mut state, [nav]).is_empty() }
+    state.select_all(p.layout)
+    assert !state.has_selection() && state.selected_text(p.layout).is_empty() && v.prose_hit(state, p.layout, p.links, 5.0f32, 5.0f32) == .Some(ProseHit {})
+    assert ProseLink.find(p.layout, 1u64, "a") is .None && ProseLink.find(p.layout, 1u64, "") is .None && v.ctx.faults.is_empty() && is_sound(v.ctx.draws)
+}
+
+test "a link that is on no glyphs is told and does nothing" {
+    let (v, p, state) = (stage_view(), prose_guide(), ProseState {})
+    p.links = [ProseLink { id: 1u64, from: 5u32, to: 5u32 }, ProseLink { id: 2u64, from: 8u32, to: 999u32 }]
+    for nav in [SeatNav { active: true }, SeatNav { active: true }, dir(.Right), prose_mouse_press(15.0f32, 30.0f32), prose_mouse_free(15.0f32, 30.0f32)] { assert prose_frame(mut v, p, mut state, [nav]).is_empty() }
+    assert has_fault(v, "ui.bad_prose_link") && state.chosen_link() is .None && is_sound(v.ctx.draws)
+}
+
+test "the state of a text crosses a save" {
+    let (v, p, state) = (stage_view(), prose_guide(), ProseState {})
+    for nav in [prose_mouse_free(2.0f32, 10.0f32), prose_mouse_press(2.0f32, 10.0f32), prose_mouse_held(70.0f32, 30.0f32)] { let _ = prose_frame(mut v, p, mut state, [nav]) }
+    let back: ProseState = std.json.decode(std.json.encode(state))?
+    assert back == state && back.selected_text(p.layout) == state.selected_text(p.layout) && back.has_selection()
+}
+
+test "a link that a typewriter has not shown to its end is none yet" {
+    let (v, p, state) = (stage_view(), prose_guide(), ProseState {})
+    let idle = SeatNav { active: true }
+    p.typed = text.Typewriter.new(p.layout)
+    for _ in 0..2 { let _ = prose_frame(mut v, p, mut state, [idle]) }
+    let _ = prose_frame(mut v, p, mut state, [dir(.Right)])
+    assert state.chosen_link() is .None
+    // Right had nowhere to go in the text, and may have left it.
+    v.ctx.focus[0] = prose_id("read")
+    assert prose_frame(mut v, p, mut state, [confirm()]).is_empty()
+    // "big " shows, of "big guide page".
+    p.typed.shown = 12u32
+    for nav in [prose_mouse_free(15.0f32, 30.0f32), prose_mouse_press(15.0f32, 30.0f32), prose_mouse_free(15.0f32, 30.0f32)] {
+        assert prose_frame(mut v, p, mut state, [nav]).is_empty() && state.hovered_link() is .None
+    }
+    // It went down before the end was there, and comes up after.
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_press(15.0f32, 30.0f32)])
+    p.typed.shown = 22u32
+    assert prose_frame(mut v, p, mut state, [prose_mouse_free(15.0f32, 30.0f32)]).is_empty() && state.hovered_link() == .Some(7u64)
+    let _ = prose_frame(mut v, p, mut state, [dir(.Right)])
+    assert state.chosen_link() == .Some(7u64) && prose_frame(mut v, p, mut state, [confirm()]) == [ProseEvent.Activated { link: 7u64, seat: 0u32 }].to_vec()
+    // The text is typed anew: what was chosen is not there.
+    p.typed.shown = 0u32
+    v.ctx.focus[0] = prose_id("read")
+    assert prose_frame(mut v, p, mut state, [confirm()]).is_empty()
+}
+
+/// One line with one link, stretched 4 times across and pressed to a quarter down: a letter is 40 by 5 on the screen.
+priv fn prose_stretched(mut v: View<StageMsg>, p: ProsePage, mut state: ProseState, nav: SeatNav) -> Vec<ProseEvent> {
+    let (msgs, events) = (Vec.new<StageMsg>(), Vec.new<ProseEvent>())
+    v.begin(600.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.transform("t", core.Transform2D.scale(4.0f32, 0.25f32), core.V2 {}) { mut v => v.prose("read", p.layout, p.kit.effects, p.typed, p.links, mut state, sized(120.0f32, 44.0f32)) } }
+    v.finish_draws([nav], mut msgs)
+    v.read_prose([nav], p.layout, p.links, mut state, mut events)
+    events
+}
+
+test "a drag is as long as it is on the screen, also where that is stretched one way" {
+    let (v, p, state) = (stage_view(), prose_page_of("a long link", 0.0f32), ProseState {})
+    p.links = [ProseLink { id: 5u64, from: 0u32, to: 11u32 }]
+    let _ = prose_stretched(mut v, p, mut state, prose_mouse_free(100.0f32, 2.5f32))
+    // 12 pixels across are 3 units of the text.
+    let _ = prose_stretched(mut v, p, mut state, prose_mouse_press(100.0f32, 2.5f32))
+    assert state.held && state.hovered_link() == .Some(5u64)
+    assert !prose_link_used(prose_stretched(mut v, p, mut state, prose_mouse_free(112.0f32, 2.5f32))) && state.hovered_link() == .Some(5u64)
+    // 2 pixels down are 8 of them, and no drag.
+    let _ = prose_stretched(mut v, p, mut state, prose_mouse_press(100.0f32, 1.0f32))
+    assert prose_stretched(mut v, p, mut state, prose_mouse_free(100.0f32, 3.0f32)) == [ProseEvent.Activated { link: 5u64, seat: 0u32 }].to_vec()
+}
+
+/// The text of `prose_guide` with a dialog that may be over it, for all seats or for one.
+priv fn prose_asked(mut v: View<StageMsg>, p: ProsePage, mut state: ProseState, open: bool, mut st: DialogState, seat: Option<u32>, nav: SeatNav) -> Vec<ProseEvent> {
+    let (msgs, events) = (Vec.new<StageMsg>(), Vec.new<ProseEvent>())
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.prose("read", p.layout, p.kit.effects, p.typed, p.links, mut state, sized(120.0f32, 44.0f32)) }
+    v.dialog("ask", open, mut st, seat) { mut v => v.pane("box", core.Rect.new(300.0f32, 200.0f32, 80.0f32, 40.0f32), .None) { mut v => v.button("yes", "YES", Box { w: .Fill, h: .Fill }, .A) } }
+    v.finish_draws([nav], mut msgs)
+    v.read_prose([nav], p.layout, p.links, mut state, mut events)
+    events
+}
+
+test "a dialog that comes over a press ends it" {
+    let (rest, down, held) = (prose_mouse_free(15.0f32, 30.0f32), prose_mouse_press(15.0f32, 30.0f32), prose_mouse_held(15.0f32, 30.0f32))
+    // One of another seat is not over the mouse.
+    for (seat, used) in [(Option.None<u32>, false), (Option.Some(0u32), false), (Option.Some(1u32), true)] {
+        let (v, p, state, st) = (stage_view(), prose_guide(), ProseState {}, DialogState {})
+        let _ = prose_asked(mut v, p, mut state, false, mut st, seat, rest)
+        let _ = prose_asked(mut v, p, mut state, false, mut st, seat, down)
+        assert prose_asked(mut v, p, mut state, true, mut st, seat, held).is_empty() && state.held == used
+        assert prose_asked(mut v, p, mut state, false, mut st, seat, held).is_empty()
+        assert prose_link_used(prose_asked(mut v, p, mut state, false, mut st, seat, rest)) == used
+    }
+    // Nor does a drag go on scrolling behind it, or after it.
+    let (v, p, state, st) = (stage_view(), prose_guide(), ProseState {}, DialogState {})
+    let _ = prose_asked(mut v, p, mut state, false, mut st, .None, rest)
+    let _ = prose_asked(mut v, p, mut state, false, mut st, .None, down)
+    let _ = prose_asked(mut v, p, mut state, false, mut st, .None, prose_mouse_held(15.0f32, 54.0f32))
+    assert near(state.scroll.y, 10.0f32)
+    for open in [true, true, false, false] { let _ = prose_asked(mut v, p, mut state, open, mut st, .None, prose_mouse_held(15.0f32, 100.0f32)) }
+    assert near(state.scroll.y, 10.0f32) && !state.held
+}
+
+test "a pad stops once at a link of several parts" {
+    let (v, p, state) = (stage_view(), prose_page_of("aa bb cc dd", 0.0f32), ProseState {})
+    p.links = [ProseLink { id: 1u64, from: 0u32, to: 2u32 }, ProseLink { id: 2u64, from: 3u32, to: 5u32 }, ProseLink { id: 1u64, from: 6u32, to: 8u32 }, ProseLink { id: 3u64, from: 9u32, to: 11u32 }]
+    for _ in 0..2 { let _ = prose_frame(mut v, p, mut state, [SeatNav { active: true }]) }
+    for (d, want) in [(Dir.Right, 1u64), (.Right, 2u64), (.Right, 3u64), (.Left, 2u64), (.Left, 1u64), (.Right, 2u64)] {
+        let _ = prose_frame(mut v, p, mut state, [dir(d)])
+        assert state.chosen_link() == .Some(want) && v.ctx.focus[0] == prose_id("read")
+    }
+    // The mouse uses it at its second part as well.
+    let _ = prose_frame(mut v, p, mut state, [prose_mouse_press(65.0f32, 10.0f32)])
+    assert prose_frame(mut v, p, mut state, [prose_mouse_free(65.0f32, 10.0f32)]) == [ProseEvent.Activated { link: 1u64, seat: 0u32 }].to_vec()
+}
+
+test "a voicing mark of kana stays with its letter" {
+    for (word, whole) in [("か\u{3099}き", "か\u{3099}"), ("は\u{309A}き", "は\u{309A}")] {
+        let (v, p, state) = (stage_view(), prose_page_of(word, 0.0f32), ProseState {})
+        for (from, to) in [(0u32, 1u32), (1u32, 2u32)] {
+            state.select_range(p.layout, from, to)
+            assert state.selection() == (0u32, 2u32) && state.selected_text(p.layout) == whole
+        }
+        for nav in [prose_mouse_free(2.0f32, 10.0f32), prose_mouse_press(2.0f32, 10.0f32), prose_mouse_held(25.0f32, 10.0f32)] { let _ = prose_frame(mut v, p, mut state, [nav]) }
+        assert state.selection() == (0u32, 2u32) && state.selected_text(p.layout) == whole
+    }
+    // One that begins a line has no letter, and does not take the line break along.
+    let (alone, state) = (prose_page_of("a\n\u{3099}b", 0.0f32), ProseState {})
+    state.select_range(alone.layout, 2u32, 4u32)
+    assert state.selected_text(alone.layout) == "\u{3099}b"
+}
+
+/// "go there", with a link on "there", as `options` place it, in a window of 60 by 100 at the top left.
+priv fn prose_placed(options: text.LayoutOptions) -> ProsePage {
+    let kit = text.Kit.new()
+    let layout = kit.lay_out(kit.format_markup("go there"), text.FontMetrics.fixed(0.5f32), text.LayoutOptions { size: 20.0f32, ..options })
+    let typed = text.Typewriter.done(layout)
+    ProsePage { kit, layout, typed, links: [ProseLink { id: 4u64, from: 3u32, to: 8u32 }] }
+}
+priv fn prose_window(mut v: View<StageMsg>, p: ProsePage, mut state: ProseState, nav: SeatNav) -> Vec<ProseEvent> {
+    let (msgs, events) = (Vec.new<StageMsg>(), Vec.new<ProseEvent>())
+    v.begin(400.0f32, 300.0f32, Insets.zero())
+    top(mut v) { mut v => v.prose("read", p.layout, p.kit.effects, p.typed, p.links, mut state, sized(60.0f32, 100.0f32)) }
+    v.finish_draws([nav], mut msgs)
+    v.read_prose([nav], p.layout, p.links, mut state, mut events)
+    events
+}
+
+test "a text is reached, drawn and hit wherever its alignment puts it" {
+    // How far it can go, and where the link's line is once it is chosen, on the screen.
+    for (options, max_x, max_y, x, y) in [
+        (text.LayoutOptions { valign: .BoxCenter, box_height: 300.0f32, ..text.LayoutOptions {} }, 20.0f32, 60.0f32, 10.0f32, 80.0f32),
+        (text.LayoutOptions { align: .Right, max_width: 300.0f32, ..text.LayoutOptions {} }, 240.0f32, 0.0f32, 10.0f32, 0.0f32),
+        // It begins 16 above the corner, and in the middle of no room 10.
+        (text.LayoutOptions { valign: .Baseline, ..text.LayoutOptions {} }, 20.0f32, 0.0f32, 10.0f32, 0.0f32),
+        (text.LayoutOptions { valign: .BoxCenter, ..text.LayoutOptions {} }, 20.0f32, 0.0f32, 10.0f32, 0.0f32),
+    ] {
+        let (v, p, state) = (stage_view(), prose_placed(options), ProseState {})
+        for nav in [SeatNav { active: true }, SeatNav { active: true }, dir(.Right), SeatNav { active: true }] { let _ = prose_window(mut v, p, mut state, nav) }
+        assert near(state.scroll.max_x, max_x) && near(state.scroll.max_y, max_y) && near(state.scroll.x, max_x) && near(state.scroll.y, max_y)
+        // All seven letters are there, the "t" where the link begins, and so are the marks.
+        let d = v.ctx.draws
+        assert d.glyphs.len() == 7 && near(d.glyphs[2].x, x) && near(d.glyphs[2].y, y) && !d.verts.is_empty()
+        for p in d.verts { assert p.x > x - 2.0f32 && p.x < x + 52.0f32 && p.y > y - 2.0f32 && p.y < y + 22.0f32 }
+        assert v.prose_hit(state, p.layout, p.links, x + 2.0f32, y + 10.0f32) == .Some(ProseHit { caret: 3u32, link: .Some(4u64) })
+        let _ = prose_window(mut v, p, mut state, prose_mouse_press(x + 2.0f32, y + 10.0f32))
+        assert prose_window(mut v, p, mut state, prose_mouse_free(x + 2.0f32, y + 10.0f32)) == [ProseEvent.Activated { link: 4u64, seat: 0u32 }].to_vec()
+    }
+}
+
+/// The text of `prose_guide` at (60, 40), seen through a corner with its square angle at the top left: of the window of 120 by 44
+/// shows what is above its diagonal. `turn` moves both about that angle.
+priv fn prose_in_corner(mut v: View<StageMsg>, p: ProsePage, mut state: ProseState, turn: core.Transform2D) {
+    v.begin(600.0f32, 400.0f32, Insets.zero())
+    // So that the shape of the mask is not the first in the vectors.
+    v.canvas("before", sized(10.0f32, 10.0f32), square_shape)
+    v.anchor("a", .TopLeft, Insets { left: 60.0f32, top: 40.0f32 }) { mut v => v.transform("t", turn, core.V2 {}) { mut v =>
+        v.clip_shape("m", sized(120.0f32, 44.0f32), corner_shape) { mut v => v.prose("read", p.layout, p.kit.effects, p.typed, p.links, mut state, sized(120.0f32, 44.0f32)) }
+    } }
+}
+priv fn prose_corner_frame(mut v: View<StageMsg>, p: ProsePage, mut state: ProseState, turn: core.Transform2D, plain: bool, nav: SeatNav) -> Vec<ProseEvent> {
+    let events = Vec.new<ProseEvent>()
+    prose_in_corner(mut v, p, mut state, turn)
+    let _ = end_frame(mut v, plain, [nav])
+    v.read_prose([nav], p.layout, p.links, mut state, mut events)
+    events
+}
+/// Where a place of the window in the corner is on the target.
+priv fn prose_corner_place(turn: core.Transform2D, x: f32, y: f32) -> core.V2 { core.Transform2D.around_pivot(core.V2.new(60.0f32, 40.0f32), turn).point(core.V2.new(60.0f32 + x, 40.0f32 + y)) }
+
+@budget(max_heap_allocs: 0)
+priv fn prose_ask(v: View<StageMsg>, state: ProseState, p: ProsePage, at: core.V2) -> Option<ProseHit> { v.prose_hit(state, p.layout, p.links, at.x, at.y) }
+
+test "after a frame a text in a mask is hit where the shape shows it, and not in the rest of its box" {
+    // Without the mask there is a letter of the link at (72, 30).
+    let (open, p, seen) = (stage_view(), prose_guide(), ProseState {})
+    let _ = prose_frame(mut open, p, mut seen, [prose_mouse_free(72.0f32, 30.0f32)])
+    assert prose_ask(open, seen, p, core.V2.new(72.0f32, 30.0f32)) == .Some(ProseHit { caret: 15u32, link: .Some(7u64) })
+    // One view for all, so that each frame follows one that ended the other way.
+    let (v, state) = (stage_view(), ProseState {})
+    for turn in [
+        core.Transform2D {}, core.Transform2D.translate(30.0f32, 12.0f32), core.Transform2D.scale(2.0f32, 2.0f32), core.Transform2D { a: 1.5f32, d: 0.5f32, tx: 25.0f32, ty: 7.0f32 },
+        core.Transform2D.rotate_deg(33.0f32).mul(core.Transform2D { a: 1.2f32, c: 0.3f32, d: 0.8f32, tx: 12.0f32, ty: 9.0f32 }),
+    ] {
+        for plain in [false, true] {
+            let _ = prose_corner_frame(mut v, p, mut state, turn, plain, SeatNav { active: true, mouse_x: -1000.0f32, mouse_y: -1000.0f32 })
+            assert prose_ask(v, state, p, prose_corner_place(turn, 12.0f32, 30.0f32)) == .Some(ProseHit { caret: 9u32, link: .Some(7u64) })
+            assert prose_ask(v, state, p, prose_corner_place(turn, 62.0f32, 10.0f32)) == .Some(ProseHit { caret: 6u32, link: .None })
+            // In the box but not in the shape, on the link and beside it; then below the box.
+            for (x, y) in [(72.0f32, 30.0f32), (110.0f32, 30.0f32), (12.0f32, 50.0f32)] { assert prose_ask(v, state, p, prose_corner_place(turn, x, y)) is .None }
+        }
+    }
+}
+
+test "a link that a mask hides is not used, nor one that the mouse leaves for what is hidden" {
+    for turn in [core.Transform2D.translate(30.0f32, 12.0f32), core.Transform2D.scale(2.0f32, 2.0f32)] {
+        for plain in [false, true] {
+            let (v, p, state) = (stage_view(), prose_guide(), ProseState {})
+            let (shown, hidden) = (prose_corner_place(turn, 12.0f32, 30.0f32), prose_corner_place(turn, 72.0f32, 30.0f32))
+            // On both sides of the shape's edge, nearer to each other than a drag is long.
+            let (inside, beyond) = (prose_corner_place(turn, 37.5f32, 30.0f32), prose_corner_place(turn, 39.0f32, 30.0f32))
+            let _ = prose_corner_frame(mut v, p, mut state, turn, plain, prose_mouse_free(hidden.x, hidden.y))
+            for (down, up, used) in [(hidden, hidden, false), (shown, shown, true), (inside, inside, true), (inside, beyond, false), (beyond, inside, false)] {
+                assert prose_corner_frame(mut v, p, mut state, turn, plain, prose_mouse_press(down.x, down.y)).is_empty()
+                assert state.held == (down != hidden && down != beyond) && (state.hovered_link() == .Some(7u64)) == state.held
+                let events = prose_corner_frame(mut v, p, mut state, turn, plain, prose_mouse_free(up.x, up.y))
+                assert prose_link_used(events) == used && events.len() == (if used { 1u64 } else { 0u64 }) && !state.has_selection()
+            }
+        }
+    }
+}
+
+test "a place in a masked text is of the frame that ended last, and of none while the next is made" {
+    let still = core.Transform2D {}
+    let (place, first_line) = (prose_corner_place(still, 12.0f32, 30.0f32), prose_corner_place(still, 12.0f32, 10.0f32))
+    let rest = prose_mouse_free(place.x, place.y)
+    for plain in [false, true] {
+        let (v, p, state) = (stage_view(), prose_guide(), ProseState {})
+        let _ = prose_corner_frame(mut v, p, mut state, still, plain, rest)
+        let on_link = Option.Some(ProseHit { caret: 9u32, link: .Some(7u64) })
+        assert prose_ask(v, state, p, place) == on_link
+        // A shorter text than the one that was shown gives a place of its own, and no link of the other.
+        let short = prose_page_of("see that", 0.0f32)
+        assert v.prose_hit(state, short.layout, p.links, place.x, place.y) == .Some(ProseHit { caret: 8u32, link: .None })
+        // The wheel after the frame moves the text and not the mask around it: "page" is on top now.
+        turn_wheel(mut v.ctx, SeatNav { scroll_y: -1.0f32, ..rest })
+        assert prose_ask(v, state, p, first_line) == .Some(ProseHit { caret: 19u32, link: .Some(7u64) }) && prose_ask(v, state, p, prose_corner_place(still, 110.0f32, 10.0f32)) is .None
+        // Only `finish_draws` has the mask in the list.
+        v.ctx.draws.clear()
+        if plain { assert prose_ask(v, state, p, first_line) is .Some(_) } else { assert prose_ask(v, state, p, first_line) is .None }
+        v.begin(600.0f32, 400.0f32, Insets.zero())
+        assert prose_ask(v, state, p, place) is .None
+        prose_in_corner(mut v, p, mut state, still)
+        assert prose_ask(v, state, p, place) is .None
+        let _ = end_frame(mut v, plain, [rest])
+        assert prose_ask(v, state, p, place) == on_link
+        // A frame without the text.
+        v.begin(600.0f32, 400.0f32, Insets.zero())
+        let _ = end_frame(mut v, plain, [rest])
+        assert prose_ask(v, state, p, place) is .None
+    }
+}
+
+test "the tree tells a reader from a button, and confirm on it sends no message" {
+    let (v, p, state, msgs, events) = (stage_view(), prose_guide(), ProseState {}, Vec.new<StageMsg>(), Vec.new<ProseEvent>())
+    for nav in [SeatNav { active: true }, SeatNav { active: true }, dir(.Right), confirm()] { prose_draw(mut v, p, mut state, [nav], mut msgs, mut events) }
+    assert msgs.is_empty() && events == [ProseEvent.Activated { link: 7u64, seat: 0u32 }].to_vec()
+    let seen = 0u32
+    for n in v.dump_tree().nodes {
+        if n.id == prose_id("read") { seen += 1u32; assert n.kind == "scroll" && n.focusable && n.open_to.len() == 4 && n.focused_by == [0u32].to_vec() }
+        if n.id == prose_id("ok") { seen += 1u32; assert n.kind == "button" && n.focusable }
+    }
+    assert seen == 2u32
+}
+
+@budget(max_heap_allocs: 0)
+priv fn prose_steady(mut v: View<StageMsg>, p: ProsePage, mut state: ProseState, seats: [SeatNav], mut msgs: Vec<StageMsg>, mut events: Vec<ProseEvent>) { prose_draw(mut v, p, mut state, seats, mut msgs, mut events) }
+
+test "a text that is read allocates nothing once it runs" {
+    let (v, p, state) = (stage_view(), prose_guide(), ProseState {})
+    let (msgs, events) = (Vec.with_capacity<StageMsg>(4), Vec.with_capacity<ProseEvent>(4))
+    let ways = [prose_mouse_press(2.0f32, 10.0f32), prose_mouse_held(60.0f32, 60.0f32), prose_mouse_held(60.0f32, 60.0f32), prose_mouse_free(60.0f32, 60.0f32), SeatNav { scroll_y: 1.0f32, ..prose_mouse_free(15.0f32, 30.0f32) }, confirm()]
+    // The link is chosen before; the mouse then goes out to the button and comes back.
+    for nav in [SeatNav { active: true }, SeatNav { active: true }, dir(.Right)] { prose_draw(mut v, p, mut state, [nav], mut msgs, mut events) }
+    for _ in 0..3 { for nav in ways { prose_draw(mut v, p, mut state, [nav, dir(.Down)], mut msgs, mut events) } }
+    for _ in 0..3 { for nav in ways { prose_steady(mut v, p, mut state, [nav, dir(.Down)], mut msgs, mut events) } }
+    assert events == [ProseEvent.Activated { link: 7u64, seat: 0u32 }].to_vec() && state.has_selection() && v.ctx.faults.is_empty()
+}
